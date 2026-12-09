@@ -245,9 +245,9 @@ Numpad works too (8 / 2 / 4 / 6 move, 5 open or run, 0 back). Your settings are 
 | Button | |
 |---|---|
 | **RB + D-pad left** | open / close the menu (the controller drives it) |
-| **D-pad ↑ ↓** | move (hold to scroll) |
+| **D-pad ↑ ↓ / left stick ↑ ↓** | move (hold to scroll) |
 | **D-pad → / A** | open, run, switch |
-| **D-pad ←** | back, or less on a slider |
+| **D-pad ← / left stick ←** | back, or less on a slider |
 | **B** | back (closes on the first page) |
 | **Y** | search |
 | **RB + D-pad down** | first person (not while the controller drives the menu; Menu › Keys: pick another or Off) |
