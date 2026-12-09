@@ -252,6 +252,10 @@ Numpad works too (8 / 2 / 4 / 6 move, 5 open or run, 0 back). Your settings are 
 | **Y** | search |
 | **RB + D-pad down** | first person (not while the controller drives the menu; Menu › Keys: pick another or Off) |
 
+**PlayStation pads** (DualSense, DualSense Edge, DualShock 4, over USB or Bluetooth) work without
+Steam Input or DS4Windows: Cross = A, Circle = B, Square = X, Triangle = Y, L1 / R1 = LB / RB,
+L2 / R2 = LT / RT, so **R1 + D-pad left** opens the menu.
+
 While the controller drives the menu, the game ignores those buttons (no phone, no jumping) and
 your character stands still; the right stick still looks around. A menu opened with F8 leaves the
 controller to the game.
