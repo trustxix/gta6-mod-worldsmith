@@ -2,7 +2,7 @@
 
 worldsmith (this menu, its features, its loader, its installer scripts, and the addresses, signatures
 and methods worked out for it) is by **worldsmithh and the worldsmith contributors**
-(<https://github.com/worldsmithh/WorldSmithTrainerVI>). Banner, logo and menu theme art by **Cavs**.
+(<https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI>). Banner, logo and menu theme art by **Cavs**.
 Licence: GPL-3.0-or-later (see `LICENSE`). Code and facts it takes from other projects keep their own
 credits and licences, named in the code and in the README.
 
