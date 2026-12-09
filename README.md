@@ -256,6 +256,12 @@ Numpad works too (8 / 2 / 4 / 6 move, 5 open or run, 0 back). Your settings are 
 Steam Input or DS4Windows: Cross = A, Circle = B, Square = X, Triangle = Y, L1 / R1 = LB / RB,
 L2 / R2 = LT / RT, so **R1 + D-pad left** opens the menu.
 
+**Quick menu**: press **Q** (controller: **X**) on any menu row (teleport to waypoint, god mode,
+noclip, ...), page (Clothes, Vehicle tuning, ...) or saved look, position or person to add it to
+your quick menu, up to 10; again takes it off. A page there jumps straight into it. Give
+the quick menu an F-key and / or a controller combo in Menu › Keys › Quick menu, and that one press
+opens just your rows from the game (press it again to close).
+
 While the controller drives the menu, the game ignores those buttons (no phone, no jumping) and
 your character stands still; the right stick still looks around. A menu opened with F8 leaves the
 controller to the game.
