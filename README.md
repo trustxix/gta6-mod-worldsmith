@@ -122,7 +122,7 @@ uses that `winmm.dll`.
 - **Larp builds load the mod by themselves**: CNF Larp, LarpCity and the others need no loader window any more ([Install › B](#b-cnf-larp-and-other-larp-builds)). `Install.cmd` works with VI-DLL-Loader and with builds that have their own `mods` folder, and never replaces another mod's files.
 - **Wardrobe & Appearance**: any clothing piece, hair and tattoos for the character you play; **What you wear**, **Saved looks**, **Body shape**, **Jiggle fine tune**.
 - **Weapons**: every weapon and variant, loadouts, carry all, no spread, infinite ammo.
-- **Vehicles**: **Customise** like the customs shop, **Flying car**, **My music** as the radio.
+- **Vehicles**: **Customise** like the customs shop and **Flying car**.
 - **Bodyguards** page (presets, invincible), **Play as an animal**, **Dances & emotes**, **Teleport gun**, **Into the nearest train**, **Go back**.
 - **World**: clock & date, every weather type, interiors, traffic switches, the whole props catalogue; **Skip intro movies**, **Skip mission**.
 - **Camera**: **Field of view**, **Graphics** sliders (depth of field, motion blur, colour filter, chromatic aberration), **Game speed**, **Hide me**.
