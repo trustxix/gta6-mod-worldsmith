@@ -47,7 +47,7 @@ copies the mod in, and tells you where it went:
   Done. Start the game and press F8 to open the menu.
 ```
 
-**3. Start the game and press F8** (controller: **RB + D-pad left**). The menu opens at the top left.
+**3. Start the game and press F8** (controller: **RB + D-pad left**). The menu opens at the top left. The first time, a banner at the top names the key until you open the menu once.
 
 **Updating:** download the new zip and run its `Install.cmd`. It replaces the old version and keeps
 your settings.
