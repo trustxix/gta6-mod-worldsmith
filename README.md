@@ -15,6 +15,7 @@
 <p align="center">Not a cheat list: a menu that reads the room, built on the game's own commands.</p>
 <p align="center">
   <a href="https://fluxer.gg/Knn07zsL"><img src="https://img.shields.io/badge/JOIN%20THE%20COMMUNITY-help%20%C2%B7%20bug%20reports%20%C2%B7%20announcements-4641D9?style=for-the-badge" alt="Join the community: help, bug reports, announcements"></a>
+  <br><a href="https://fluxer.gg/Knn07zsL">https://fluxer.gg/Knn07zsL</a>
   <br><sub>on <b>Fluxer</b>, a free chat app like Discord: in your browser or its app</sub>
 </p>
 
@@ -33,6 +34,8 @@
 - 📸 **Screenshots** and clips (#showcase)
 
 ### ➜ [Join WorldSmith Trainer VI](https://fluxer.gg/Knn07zsL)
+
+https://fluxer.gg/Knn07zsL
 
 </td></tr></table>
 
