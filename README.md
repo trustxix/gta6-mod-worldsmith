@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD-latest-e5533d?style=for-the-badge" alt="Download"></a>
-  <a href="https://fluxer.gg/Knn07zsL"><img src="https://img.shields.io/badge/COMMUNITY-FLUXER-4641D9?style=for-the-badge" alt="Join the community on Fluxer"></a>
+  <a href="https://fluxer.gg/e7FK0YRM"><img src="https://img.shields.io/badge/COMMUNITY-FLUXER-4641D9?style=for-the-badge" alt="Join the community on Fluxer"></a>
   <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20VODKA%20%C2%B7%20EVERY%20VICTORY%20FORK-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp, VODKA and every VIctory fork"></a>
   <img src="https://img.shields.io/badge/MENU-F8-f2b134?style=for-the-badge&labelColor=16130f" alt="F8">
   <img src="https://img.shields.io/badge/ONE-DLL-3d7be5?style=for-the-badge" alt="One DLL">
@@ -14,8 +14,8 @@
 <h3 align="center">Press F8. It knows what you need.</h3>
 <p align="center">Not a cheat list: a menu that reads the room, built on the game's own commands.</p>
 <p align="center">
-  <a href="https://fluxer.gg/Knn07zsL"><img src="https://img.shields.io/badge/JOIN%20THE%20COMMUNITY-help%20%C2%B7%20bug%20reports%20%C2%B7%20announcements-4641D9?style=for-the-badge" alt="Join the community: help, bug reports, announcements"></a>
-  <br><a href="https://fluxer.gg/Knn07zsL">https://fluxer.gg/Knn07zsL</a>
+  <a href="https://fluxer.gg/e7FK0YRM"><img src="https://img.shields.io/badge/JOIN%20THE%20COMMUNITY-help%20%C2%B7%20bug%20reports%20%C2%B7%20announcements-4641D9?style=for-the-badge" alt="Join the community: help, bug reports, announcements"></a>
+  <br><a href="https://fluxer.gg/e7FK0YRM">https://fluxer.gg/e7FK0YRM</a>
   <br><sub>on <b>Fluxer</b>, a free chat app like Discord: in your browser or its app</sub>
 </p>
 
@@ -33,9 +33,9 @@
 - 💡 **Ideas** for new features (#suggestions)
 - 📸 **Screenshots** and clips (#showcase)
 
-### ➜ [Join WorldSmith Trainer VI](https://fluxer.gg/Knn07zsL)
+### ➜ [Join WorldSmith Trainer VI](https://fluxer.gg/e7FK0YRM)
 
-https://fluxer.gg/Knn07zsL
+https://fluxer.gg/e7FK0YRM
 
 </td></tr></table>
 

@@ -1649,8 +1649,8 @@ pub(crate) fn left(_g: &Game, e: u64) {
     }
 }
 
-const COMMUNITY_URL: &str = "https://fluxer.gg/Knn07zsL";
-const COMMUNITY_SHORT: &str = "fluxer.gg/Knn07zsL";
+const COMMUNITY_URL: &str = "https://fluxer.gg/e7FK0YRM";
+const COMMUNITY_SHORT: &str = "fluxer.gg/e7FK0YRM";
 const COMMUNITY_COLOR: u32 = 0xa79cff;
 
 fn open_community() -> String {
@@ -2722,7 +2722,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             201 => "Left / Right: Off, Fire, Explosion, Water or Firework where each shot hits (saved)",
             275 => "Left / Right: buttons held together open and close the menu, the controller then drives it (saved)",
             247 => "Into the nearest train within the train reach: the driver's seat if nobody drives it, else a free passenger seat; nobody is pulled out",
-            276 => "Our community on Fluxer, a chat app like Discord: help, bug reports, announcements and ideas. Enter opens it in your browser: fluxer.gg/Knn07zsL",
+            276 => "Our community on Fluxer, a chat app like Discord: help, bug reports, announcements and ideas. Enter opens it in your browser: fluxer.gg/e7FK0YRM",
             248 => "Back to the spot your last teleport left (waypoint, objective, saved position, forward, up, train, teleport gun, minigame map); press again to go forward",
             245 => "Off, logos and intros, or every video (the menu's background videos too): the launcher's own movie skip (Darner, VIctory), from its next start",
             246 => "The opening scenes play at 100 times speed, the game's own switch; it only matters while the opening is ahead (saved)",
