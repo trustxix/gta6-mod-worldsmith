@@ -32,25 +32,22 @@ Your settings, saved positions and saved people are shared by every launcher: sw
 they come along.
 
 <details>
-<summary><b>Launchers we test with</b> (and what we saw)</summary>
+<summary><b>Launchers worldsmith works with</b></summary>
 
 | Launcher | How worldsmith loads | Checked |
 |---|---|---|
 | **Darner** v2026.12.08 and newer | its `mods` folder, with `DARNER_MODS=1` in `darner-settings.txt` (`Install.cmd` adds it) | works, in game 2026-12-10 |
 | **Darner**, earlier builds (also started by **Americas Launcher**) | its `mods` folder | works |
 | **VIctory-NVIDIA** (and upstream-final, the LowSpec 8 GB edition) | its `mods` folder | works, in game 2026-12-02 |
-| **VIctory**, **ReVictory** and other VIctory forks | their `mods` folder | `Install.cmd` covers them |
 | **Larp** (community build) | its `mods` folder | works: our main test launcher |
 | **LarpCity** v1.3.0 | its `mods` folder | works |
 | **CNF Larp** v1 / v2 | `winmm.dll` beside `larp.exe` | works, in game 2026-12-09 |
 | **GIMZZY larp** V4.5.1 | `winmm.dll` beside `larp.exe` | works, in game 2026-12-10 |
 | **bandaid** | `winmm.dll` beside `bandaid.exe` ([wiki](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Running-on-bandaid)) | works, confirmed by a player |
-| **foxhound** | a `mods` folder like VIctory's | started, worldsmith not checked yet |
-| **Kelvaroq** | not known yet | not tried yet |
-| **mandy** | no DLL mods | does not load mods |
-| **XCL** | — | stopped at world load on our NVIDIA card |
 
-Using one that isn't here? Tell us in an issue how it went.
+`Install.cmd` also covers VIctory, ReVictory and other VIctory forks (their `mods` folder).
+Not working: **mandy** (it loads no DLL mods) and **XCL** (stopped at world load on our NVIDIA card).
+Using worldsmith on another launcher? Tell us in an issue.
 
 </details>
 
