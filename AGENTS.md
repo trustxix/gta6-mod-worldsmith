@@ -37,6 +37,22 @@ built outside this repository.
 
 Not in code, comments, docs, file names, commits or logs. Say "the game".
 
+## 3a. Game addresses: only what is already public
+
+Game addresses, struct offsets, hook bytes and script command hashes live in the game data files, not in the
+Rust code. This repository carries only the ones the community already publishes. Some features of the released
+DLL need data that is not here: the code builds and the tests pass without it, and those features are simply off
+in a build from this repository.
+
+**Why: to keep this repository safe to host and to share for the long run.** It is a menu built on what is already
+public knowledge, not a place where new research about the game is published. Facts the community already
+publishes change nothing; new findings stay out.
+
+So in a pull request:
+- New game data goes in the data files, never as a number in the code.
+- Add only what is already public, and say where (a project, a native database).
+- Your own new finding: don't put it in the pull request. Open an issue or contact the maintainer instead.
+
 ## 4. Where the code comes from
 
 `core/`, `loader/`, `tools/`, `assets/`, `Cargo.*` are exported from the maintainer's source on
