@@ -47,6 +47,12 @@ copies the mod in, and tells you where it went:
   Done. Start the game and press F8 to open the menu.
 ```
 
+> **Darner v2026.12.08 or newer:** start the new Darner **once** before you run `Install.cmd`.
+> This Darner loads mods only with the line `DARNER_MODS=1` in its `darner-settings.txt`, which
+> `Install.cmd` adds. But its first start resets that file once (your old file is kept as
+> `darner-settings.txt.before-v3`) and removes the line. Installed first? Run `Install.cmd` again
+> after that first start. Older Darners load the mod either way.
+
 **3. Start the game and press F8** (controller: **RB + D-pad left**). The menu opens at the top left. The first time, a banner at the top names the key until you open the menu once.
 
 **Updating:** download the new zip and run its `Install.cmd`. It replaces the old version and keeps
@@ -60,7 +66,7 @@ address bar). **No `mods` folder yet? Just create it.**
 
 | Launcher | Folder |
 |---|---|
-| Darner | `%LOCALAPPDATA%\darner\mods\` |
+| Darner | `%LOCALAPPDATA%\darner\mods\`; v2026.12.08 or newer also needs the line `DARNER_MODS=1` in `%LOCALAPPDATA%\darner\darner-settings.txt` (after its first start) |
 | VIctory and its forks | `%LOCALAPPDATA%\victory\mods\` (ReVictory: `%LOCALAPPDATA%\revictory\mods\`) |
 | Larp | `%LOCALAPPDATA%\larp\mods\` |
 
