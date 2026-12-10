@@ -6,7 +6,7 @@
 <p align="center">
   <a href="../../releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD-latest-e5533d?style=for-the-badge" alt="Download"></a>
   <a href="https://fluxer.gg/Knn07zsL"><img src="https://img.shields.io/badge/COMMUNITY-FLUXER-4641D9?style=for-the-badge" alt="Join the community on Fluxer"></a>
-  <a href="../../wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20EVERY%20VICTORY%20FORK-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp and every VIctory fork"></a>
+  <a href="../../wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20VODKA%20%C2%B7%20EVERY%20VICTORY%20FORK-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp, VODKA and every VIctory fork"></a>
   <img src="https://img.shields.io/badge/MENU-F8-f2b134?style=for-the-badge&labelColor=16130f" alt="F8">
   <img src="https://img.shields.io/badge/ONE-DLL-3d7be5?style=for-the-badge" alt="One DLL">
 </p>
@@ -43,7 +43,7 @@ https://fluxer.gg/Knn07zsL
 
 Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › EXPORT SAVE).
 
-**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, VIctory-NVIDIA, Larp, LarpCity, CNF Larp, GIMZZY larp, bandaid...).
+**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, VIctory-NVIDIA, Larp, LarpCity, CNF Larp, GIMZZY larp, VODKA, bandaid...).
 
 **Which launcher do you start the game with?** Find your row, then follow only that section.
 
@@ -53,6 +53,7 @@ Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › E
 | **VIctory**, VIctory-NVIDIA, ReVictory and the launchers built on them | `victory.exe` | [A. `Install.cmd`](#a-darner-victory-and-its-forks-larp-installcmd) |
 | **Larp** | `larp.exe`, installed by its own installer | [A. `Install.cmd`](#a-darner-victory-and-its-forks-larp-installcmd) |
 | **CNF Larp** and other larp builds (LarpCity, larp-amd, ...) | `series-x.cmd` | [B. Drag the larp folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
+| **VODKA** | `vodka.exe` or `vodka-launcher.exe` | [B. Drag the VODKA folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
 
 Your settings, saved positions and saved people are shared by every launcher: switch launchers and
 they come along.
@@ -109,7 +110,7 @@ right-click it › **Extract All**, and open the `worldsmith` folder inside.
 **2. Close the game, then drag your larp folder** (the one with `series-x.cmd` and `bin`) **onto
 `Install.cmd`.** It finds `larp.exe` and picks the right spot by itself:
 
-- a build with its **own `mods` folder** (LarpCity and the like): `worldsmith.dll` goes into `mods`;
+- a build with its **own `mods` folder** (LarpCity, VODKA and the like): `worldsmith.dll` goes into `mods` (VODKA: created beside `vodka.exe`);
 - a **[VI-DLL-Loader](https://github.com/outcome/VI-DLL-Loader)** install (a `DLL_Loader` folder
   beside `larp.exe`): `worldsmith.dll` goes into `DLL_Loader\dlls`, next to your other mods;
 - otherwise: a **`winmm.dll`** next to `larp.exe` (the same file as `worldsmith.dll`), which the
