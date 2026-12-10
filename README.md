@@ -5,13 +5,15 @@
 
 <p align="center">
   <a href="../../releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD-latest-e5533d?style=for-the-badge" alt="Download"></a>
-  <img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20EVERY%20VICTORY%20FORK-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp and every VIctory fork">
+  <a href="https://fluxer.gg/Knn07zsL"><img src="https://img.shields.io/badge/COMMUNITY-FLUXER-4641D9?style=for-the-badge" alt="Join the community on Fluxer"></a>
+  <a href="../../wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20EVERY%20VICTORY%20FORK-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp and every VIctory fork"></a>
   <img src="https://img.shields.io/badge/MENU-F8-f2b134?style=for-the-badge&labelColor=16130f" alt="F8">
   <img src="https://img.shields.io/badge/ONE-DLL-3d7be5?style=for-the-badge" alt="One DLL">
 </p>
 
 <h3 align="center">Press F8. It knows what you need.</h3>
 <p align="center">Not a cheat list: a menu that reads the room, built on the game's own commands.</p>
+<p align="center"><b>Questions, bugs, ideas, screenshots:</b> join <a href="https://fluxer.gg/Knn07zsL"><b>WorldSmith Trainer VI on Fluxer</b></a>.</p>
 
 ---
 
