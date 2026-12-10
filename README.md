@@ -4,9 +4,9 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD-latest-e5533d?style=for-the-badge" alt="Download"></a>
+  <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD-latest-e5533d?style=for-the-badge" alt="Download"></a>
   <a href="https://fluxer.gg/Knn07zsL"><img src="https://img.shields.io/badge/COMMUNITY-FLUXER-4641D9?style=for-the-badge" alt="Join the community on Fluxer"></a>
-  <a href="../../wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20VODKA%20%C2%B7%20EVERY%20VICTORY%20FORK-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp, VODKA and every VIctory fork"></a>
+  <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20VODKA%20%C2%B7%20EVERY%20VICTORY%20FORK-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp, VODKA and every VIctory fork"></a>
   <img src="https://img.shields.io/badge/MENU-F8-f2b134?style=for-the-badge&labelColor=16130f" alt="F8">
   <img src="https://img.shields.io/badge/ONE-DLL-3d7be5?style=for-the-badge" alt="One DLL">
 </p>
@@ -62,7 +62,7 @@ they come along.
 
 <p align="center"><img src="images/install.svg" alt="Download, double-click Install.cmd, press F8" width="100%"></p>
 
-**1. Download.** Open **[Releases](../../releases/latest)** and, under *Assets*, click the
+**1. Download.** Open **[Releases](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/latest)** and, under *Assets*, click the
 **`worldsmith-….zip`**. Right-click it › **Extract All**, then open the `worldsmith` folder inside. (Or click just
 **`worldsmith.dll`** and **`Install.cmd`**: they land side by side in Downloads.)
 
@@ -104,7 +104,7 @@ address bar). **No `mods` folder yet? Just create it.**
 These builds keep no mods folder in `%LOCALAPPDATA%`, so `Install.cmd` needs to be told where your
 larp folder is. After that **the game loads the mod by itself**: nothing to run before each play.
 
-**1. Download.** From **[Releases](../../releases/latest)**, download the **`worldsmith-….zip`**,
+**1. Download.** From **[Releases](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/latest)**, download the **`worldsmith-….zip`**,
 right-click it › **Extract All**, and open the `worldsmith` folder inside.
 
 **2. Close the game, then drag your larp folder** (the one with `series-x.cmd` and `bin`) **onto
