@@ -48,6 +48,9 @@ in a build from this repository.
 public knowledge, not a place where new research about the game is published. Facts the community already
 publishes change nothing; new findings stay out.
 
+The files: `core/data/<build>/public.tsv` (tab-separated `kind name value source`, named in the code as
+`crate::gd::NAME`) and `core/data/<build>/private.tsv` (names only, values withheld); `core/data/current` names the build.
+
 So in a pull request:
 - New game data goes in the data files, never as a number in the code.
 - Add only what is already public, and say where (a project, a native database).
