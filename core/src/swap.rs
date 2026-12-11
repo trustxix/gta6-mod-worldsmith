@@ -76,10 +76,6 @@ pub(crate) fn story_character(p: [u64; 2]) -> bool {
     native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &p).filter(|r| r[0] != 0).and_then(|i| native(GET_PERSCHAR_INFO_HASH, &[i[0], i[1]])).is_some_and(|r| r[0] as u32 != 0)
 }
 
-fn ambient(p: [u64; 2]) -> bool {
-    native(crate::gd::GET_ENTITY_POPULATION_TYPE, &p).is_some_and(|r| (1..=5).contains(&(r[0] as u32)))
-}
-
 fn become_ped(me: [u64; 2], p: [u64; 2]) -> bool {
     let side = crate::scriptthread::v3([1.5, 0.0, 0.0]);
     if let Some(w) = native(GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS, &[me[0], me[1], side[0], side[1]]) {
@@ -126,9 +122,11 @@ pub fn play_from(g: &Game, near: Vec<u64>, none: &str) -> String {
         if let Some(why) = busy(me) {
             return Some(Err(why.to_string()));
         }
-        let p = near.into_iter().map(|e| crate::scriptthread::handle_of(base, e)).find(|&p| {
-            p[0] != 0 && yes(DOES_ENTITY_EXIST, &p) && !yes(IS_PED_DEAD_OR_DYING, &[p[0], p[1], 1]) && yes(IS_PED_HUMAN, &p) && !story_character(p) && (ambient(p) || p[1] == last)
-        })?;
+        let live: Vec<[u64; 2]> = near.into_iter().map(|e| crate::scriptthread::handle_of(base, e)).filter(|&p| p[0] != 0 && yes(DOES_ENTITY_EXIST, &p) && !yes(IS_PED_DEAD_OR_DYING, &[p[0], p[1], 1]) && yes(IS_PED_HUMAN, &p)).collect();
+        let _ = last;
+        let p = *live.first()?;
+        let kind = native(crate::gd::GET_ENTITY_POPULATION_TYPE, &p).map(|r| r[0] as u32);
+        log!("swap: play as: population type {kind:?}, story {}", story_character(p));
         Some(if become_ped(me, p) { Ok(me) } else { Err(tr("the game refused it").to_string()) })
     })
     .flatten();
@@ -191,6 +189,7 @@ pub enum AnimalAct {
 const BITE_WEAPON: u64 = 0x4c9e_f866;
 const BITE: u64 = 40;
 const BITE_REACH: f32 = 2.0;
+const BITE_FIND: f32 = 5.0;
 
 pub fn animal(g: &Game, what: AnimalAct) -> String {
     if !not_human() {
@@ -198,16 +197,10 @@ pub fn animal(g: &Game, what: AnimalAct) -> String {
     }
     let Ok(me_e) = crate::game::player_ped(g) else { return tr("No character is played").into() };
     let Some(at) = crate::game::world_position(me_e) else { return tr("No character is played").into() };
-    let reach = if what == AnimalAct::Attack { BITE_REACH } else { 20.0 };
-    let fw = crate::mem::read::<[f32; 2]>(me_e + crate::gd::ENTITY_FORWARD).unwrap_or([0.0, 1.0]);
-    let in_front = |q: [f32; 3]| {
-        let (dx, dy) = (q[0] - at[0], q[1] - at[1]);
-        let d = dx.hypot(dy).max(0.01);
-        what != AnimalAct::Attack || (dx * fw[0] + dy * fw[1]) / d > 0.5
-    };
+    let reach = if what == AnimalAct::Attack { BITE_FIND } else { 20.0 };
     let mut near: Vec<(f32, u64)> = crate::people::peds_near(g, me_e, at, reach)
         .into_iter()
-        .filter_map(|e| crate::game::world_position(e).filter(|&q| in_front(q)).map(|q| ((q[0] - at[0]).hypot(q[1] - at[1]), e)))
+        .filter_map(|e| crate::game::world_position(e).map(|q| ((q[0] - at[0]).hypot(q[1] - at[1]), e)))
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     let base = g.base;
@@ -231,11 +224,18 @@ pub fn animal(g: &Game, what: AnimalAct) -> String {
                 native(crate::gd::GET_ENTITY_HEALTH, &t).map_or(0, |r| r[0] as u32)
             })
             .unwrap_or(0);
-            crate::nap(std::time::Duration::from_millis(400));
-            let d = match (crate::game::player_ped(g).ok().and_then(crate::game::world_position), crate::game::world_position(te)) {
+            let gap = || match (crate::game::player_ped(g).ok().and_then(crate::game::world_position), crate::game::world_position(te)) {
                 (Some(a), Some(b)) => (a[0] - b[0]).hypot(a[1] - b[1]),
                 _ => f32::MAX,
             };
+            let mut d = f32::MAX;
+            for _ in 0..20 {
+                crate::nap(std::time::Duration::from_millis(100));
+                d = gap();
+                if d <= BITE_REACH + 0.5 {
+                    break;
+                }
+            }
             if d > BITE_REACH + 0.5 {
                 crate::log!("swap: bite missed: {d:.1} m away after the charge");
                 return tr("Missed: get closer").into();

@@ -26,7 +26,7 @@ pub fn data_file(name: &str) -> Option<PathBuf> {
 }
 
 pub fn data_text(name: &str) -> Option<String> {
-    data_file(name).and_then(|p| std::fs::read_to_string(p).ok()).or_else(|| embedded(name).and_then(|v| String::from_utf8(v).ok()))
+    data_file(name).and_then(|p| std::fs::read_to_string(p).ok()).filter(|t| !t.trim().is_empty()).or_else(|| embedded(name).and_then(|v| String::from_utf8(v).ok()))
 }
 
 #[cfg(feature = "embed")]

@@ -106,6 +106,18 @@ enum Key {
 }
 
 static KEYS: Mutex<std::collections::VecDeque<Key>> = Mutex::new(std::collections::VecDeque::new());
+static DROPPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static HOOK_TID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static HOOK_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+fn queue(k: Key) {
+    match KEYS.lock() {
+        Ok(mut q) if q.len() < 64 => q.push_back(k),
+        _ => {
+            DROPPED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
 static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static TYPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ENTRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -161,20 +173,26 @@ unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
 }
 
 unsafe fn keyboard_inner(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 && crate::game_focused() {
+        let k = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
+        let (vk, down) = (k.vkCode as u16, wp == WM_KEYDOWN as usize || wp == WM_SYSKEYDOWN as usize);
+        let capturing = OPEN.load(Ordering::Relaxed) && CAPTURE.load(Ordering::Relaxed) != 0;
+        if !(capturing && down) {
+            crate::note_key(vk, down);
+        }
+    }
     if code == HC_ACTION as i32 && OPEN.load(Ordering::Relaxed) && crate::game_focused() {
         let k = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
         let (vk, down, typing) = (k.vkCode as u16, wp == WM_KEYDOWN as usize || wp == WM_SYSKEYDOWN as usize, TYPING.load(Ordering::Relaxed));
         let alt = k.flags & LLKHF_ALTDOWN != 0;
         if CAPTURE.load(Ordering::Relaxed) != 0 && !alt && !matches!(vk, 0x10..=0x12 | 0x5b | 0x5c | 0xa0..=0xa5) {
             if down {
-                if let Ok(mut q) = KEYS.try_lock() && q.len() < 32 {
-                    q.push_back(Key::Bind(vk));
-                }
+                queue(Key::Bind(vk));
                 return 1;
             }
         } else if let Some(m) = key_of(vk, typing).filter(|_| !alt) {
-            if down && let Ok(mut q) = KEYS.try_lock() && q.len() < 32 {
-                q.push_back(m);
+            if down {
+                queue(m);
             }
             if down || matches!(m, Key::Move(_)) {
                 return 1;
@@ -345,7 +363,7 @@ fn row_name(m: &Menu, i: usize) -> String {
     on_off_name(m, i).unwrap_or_else(|| row_view(row_label(m, &Row::Action(i))).0.trim().to_string())
 }
 
-const SECTIONS: [(&str, &str, &[usize]); 41] = [
+const SECTIONS: [(&str, &str, &[usize]); 42] = [
     ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, 290, TOGGLE + 3, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 29, 51, TOGGLE + 16, SUB + 27]),
     ("Weapons", "Pick any weapon, give all, ammo, bullets, weapons anywhere, carry all, no spread, loadout, care", &[190, 49, 27, TOGGLE, 292, 293, 199, SUB + 13, TOGGLE + 24, 192, 191, 197, 198, 200, 194, 195, SUB + 32]),
     ("Vehicles", "My vehicles, customise, tuning, looks, controls; spawn, air spawn, spawn on the road, get in, bring, lock, remove", &[SUB + 14, 202, SUB + 15, SUB + 16, SUB + 17, 2, 203, 296, 277, 10, 204, 3, 40, 4, 11, SUB + 33]),
@@ -366,7 +384,7 @@ const SECTIONS: [(&str, &str, &[usize]); 41] = [
     ("Controls", "Engine, lights, doors, hazard lights, sirens, stop, invisible vehicle, seatbelt, speedometer, flying car", &[67, 68, 69, 70, 297, 298, 295, 311, 322, TOGGLE + 31, 219]),
     ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
     ("Clothes", "Your outfits, wardrobe, appearance and saved looks; take off / put back; the nearby person's outfit and pieces", &[160, 173, 175, 170, 243, 171, 172, 60, 90, 174, 57, 58, 59]),
-    ("Body", "Body shape, chest and butt jiggle, the game's fitness levels", &[183, 83, 84, SUB + 30, SUB + 31]),
+    ("Body", "Body shape, chest and butt jiggle, the game's fitness levels", &[183, SUB + 41, 83, 84, SUB + 30, SUB + 31]),
     ("Traffic", "Remove people, remove traffic, no trains, boats or random police, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, 223, 224, 225, TOGGLE + 34, 73, 75, 319]),
     ("Spawn", "Props and buildings", &[0, 1]),
     ("Money", "Cash, bank, wallet & bank status, no wallet limit, lock cash, empty the bank", &[85, 13, TOGGLE + 30, 315, 35, 86]),
@@ -387,7 +405,9 @@ const SECTIONS: [(&str, &str, &[usize]); 41] = [
     ("Bodyguards", "Presets or any model, one at a time (up to 10), recruit, follow, hold, attack, weapon, invincible, heal, no clothes, dismiss", &[SUB + 39, 269, 302, 316, 299, 300, 301, 234, 270, 233, 61, 48]),
     ("Presets", "One bodyguard each: soldier, SWAT, Mandy, Vicki, both, bear, panther, attack dog, alligator", &[260, 261, 262, 263, 264, 265, 266, 267, 268]),
     ("Quick menu", "Up to 10 menu rows you pick, opened from the game with one key or controller combo", &[271, 272, 273, 274]),
+    ("Wetness", "Everything, skin, hair, clothes, dry off", &[323, 324, 325, 326, 327]),
 ];
+const WETNESS: [(&str, u8); 4] = [("Everything", crate::shape::ALL_WET), ("Skin", crate::shape::SKIN), ("Hair", crate::shape::HAIR), ("Clothes", crate::shape::CLOTHES)];
 const CLOTHES: usize = 19;
 const BODY: usize = 20;
 const FITNESS: usize = 30;
@@ -1143,6 +1163,11 @@ fn row_label(m: &Menu, r: &Row) -> String {
             }
             321 => crate::toggles::look_label(),
             322 => tr("Radio: next track").into(),
+            k @ 323..=326 => {
+                let (name, parts) = WETNESS[k - 323];
+                format!("{}: {}", tr(name), if crate::shape::is_wet(parts) { tr("on") } else { tr("off") })
+            }
+            327 => tr("Dry off").into(),
             k @ 290..=293 => format!("{}: {}", tr(crate::toggles::NAMES[crate::toggles::FIRST_ROWED + k - 290]), if crate::toggles::is_on(crate::toggles::FIRST_ROWED + k - 290) { tr("on") } else { tr("off") }),
             284 => format!("{}: {}", tr("Become"), crate::people::model_name()),
             285 => tr("Become a copy of the nearest person").into(),
@@ -1378,6 +1403,12 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         }
         321 => crate::toggles::step_look(true),
         322 => crate::world::radio_next(),
+        k @ 323..=326 => {
+            let (name, parts) = WETNESS[k - 323];
+            let r = crate::shape::wet_toggle(g, parts);
+            if r == tr("No character is played") { r } else { format!("{}: {}", tr(name), if crate::shape::is_wet(parts) { tr("on") } else { tr("off") }) }
+        }
+        327 => crate::shape::wet_all(g, false),
         316 => match crate::people::looked_at(g) {
             Some(e) => crate::people::recruit_one(g, e),
             None => tr("Nobody in your sights").into(),
@@ -1993,7 +2024,11 @@ fn row_key(r: &Row) -> usize {
 }
 
 pub fn tick(g: &Game) {
-    let now = [crate::pressed(KEY_OPEN.load(Ordering::Relaxed)), false, false, false, false, false];
+    let now = [crate::pressed_or_tapped(KEY_OPEN.load(Ordering::Relaxed)), false, false, false, false, false];
+    let dropped = DROPPED.swap(0, Ordering::Relaxed);
+    if dropped > 0 {
+        log!("menu: {dropped} key presses dropped (queue full)");
+    }
     let presses: Vec<Key> = KEYS.lock().unwrap().drain(..).collect();
     let mut jobs: Vec<Box<dyn FnOnce() -> String>> = Vec::new();
     crate::outfit::note_player(g);
@@ -2181,6 +2216,14 @@ const PAGES: &[Pages] = &[
     Pages { first: crate::places::PAGE, last: crate::places::LAST, rows: crate::places::rows, back: crate::places::back, title: crate::places::title, label: crate::places::label, hint: crate::places::hint, act: crate::places::act, run: crate::places::run },
 ];
 const _: () = assert!(crate::shape::NUM == PAGE_NUM && crate::custom::NUM == PAGE_NUM);
+const _: () = {
+    let r = [(crate::shape::PAGE, crate::shape::LAST), (crate::custom::PAGE, crate::custom::LAST), (crate::npcs::PAGE, crate::npcs::LAST), (crate::animal::PAGE, crate::animal::LAST), (crate::places::PAGE, crate::places::LAST)];
+    let mut i = 1;
+    while i < r.len() {
+        assert!(r[i - 1].1 < r[i].0 && r[i].0 <= r[i].1);
+        i += 1;
+    }
+};
 
 fn pages(tag: usize) -> Option<&'static Pages> {
     PAGES.iter().find(|p| (p.first..=p.last).contains(&tag))
@@ -2594,9 +2637,10 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             if p.first == crate::npcs::PAGE && crate::npcs::is_dress(id) {
                 match crate::npcs::dress(g) {
                     Ok(fits) => {
+                        let look = crate::npcs::is_looks(id);
                         m.cars = None;
-                        m.cats[Kind::Wardrobe as usize] = wardrobe_entries(false, fits);
-                        m.at = Some(Kind::Wardrobe);
+                        m.cats[Kind::Wardrobe as usize + usize::from(look)] = wardrobe_entries(look, fits);
+                        m.at = Some(if look { Kind::Look } else { Kind::Wardrobe });
                         m.path.clear();
                         m.sel.push(0);
                         rebuild(m);
@@ -2932,6 +2976,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             320 => "A power cut: street lights, lit windows, signs, the glow over the city and the distant lights go dark (see it at night); off brings them back; not saved",
             321 => "The game's own screen looks: black and white, old film, film noir, vivid, flashback, party, drug trip and more; Enter picks the next, Game takes it off. A mission's own look wins while it runs",
             322 => "The radio you hear skips to its next song (in a car with the radio on)",
+            323..=326 => "Wet from head to toe, as after a swim; Dry off ends it",
             317 => "While you play an animal: it jumps ahead the way the game jumps it (frogs, toads, the horse; most others have no jump)",
             318 => "While you play a bird: it takes off and flies where the camera looks (turn the camera to steer); again: it lands 10 m ahead",
             281 => "Clears the fog from the whole pause map; press twice. It stays in your save and cannot be undone",
@@ -4086,6 +4131,7 @@ pub fn remote(what: &str) -> String {
         "right" => Key::Move(4),
         "enter" => Key::Move(4),
         "run" => Key::Move(5),
+        "select" => Key::Move(5),
         "tab" => Key::Tab,
         "esc" => Key::Esc,
         "bksp" => Key::Bksp,
@@ -4185,22 +4231,29 @@ pub fn install() {
         }
         SetTimer(h, 1, IDLE_TICK, None);
         HWND_.store(h as usize, Ordering::Relaxed);
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), inst, 0);
-        if hook.is_null() {
-            log!("menu: keyboard hook not set: menu keys also reach the game");
-        }
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             DispatchMessageW(&msg);
-        }
-        if !hook.is_null() {
-            UnhookWindowsHookEx(hook);
         }
         OPEN.store(false, Ordering::Relaxed);
         TYPING.store(false, Ordering::Relaxed);
         UnregisterClassW(class.as_ptr(), inst);
     });
     *THREAD.lock().unwrap() = Some(t);
+    let k = std::thread::spawn(|| unsafe {
+        let mut msg: MSG = std::mem::zeroed();
+        PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+        HOOK_TID.store(windows_sys::Win32::System::Threading::GetCurrentThreadId(), Ordering::Relaxed);
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), GetModuleHandleW(std::ptr::null()), 0);
+        if hook.is_null() {
+            log!("menu: keyboard hook not set: menu keys also reach the game");
+        }
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
+        if !hook.is_null() {
+            UnhookWindowsHookEx(hook);
+        }
+    });
+    *HOOK_THREAD.lock().unwrap() = Some(k);
     log!("menu: F8 opens the menu (arrows or numpad: up/down move, right/Enter/5 open or run (right/6 also: more on a slider), left/4 back or less on a slider, Backspace or numpad 0 back, PgUp/PgDn 10 rows, Home/End, Tab search)");
 }
 
@@ -4212,10 +4265,33 @@ pub fn remove() {
     if let Some(t) = THREAD.lock().unwrap().take() {
         let _ = t.join();
     }
+    if let Some(t) = HOOK_THREAD.lock().unwrap().take() {
+        while HOOK_TID.load(Ordering::Relaxed) == 0 && !t.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        unsafe { PostThreadMessageW(HOOK_TID.swap(0, Ordering::Relaxed), WM_QUIT, 0, 0) };
+        let _ = t.join();
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn list_pages_go_back() {
+        for p in super::PAGES {
+            for t in p.first..=p.last {
+                let mut at = t;
+                let mut steps = 0;
+                while let Some(b) = (p.back)(at) {
+                    assert!((p.first..=p.last).contains(&b) && super::pages(b).is_some_and(|q| q.first == p.first), "page {t} goes back to {b}");
+                    at = b;
+                    steps += 1;
+                    assert!(steps < 8, "page {t} never gets back");
+                }
+            }
+        }
+    }
+
     #[test]
     fn prop_parts_and_search() {
         let mut t = String::from("# header\n");
@@ -4416,7 +4492,7 @@ other=1
             v.extend(crate::owned::english());
             v.extend(crate::toggles::LOOKS.iter().map(|l| l.0));
             v.extend(["Mixed", "Mixed (each guard his own)", "Auto", "Glassy calm", "Gentle", "Rough", "Storm", "Hurricane", "Race catch-up", "Off", "Game"]);
-            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 287, 288, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322]).map(Row::Action));
+            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 287, 288, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327]).map(Row::Action));
             for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Pick(0, 0), Row::Pick(0, 1)]) {
                 v.push(help_en(&m, &r));
             }

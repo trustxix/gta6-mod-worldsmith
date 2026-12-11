@@ -5,15 +5,15 @@ use crate::locate::Game;
 use crate::shape::Act;
 use std::sync::Mutex;
 
-pub const PAGE: usize = 480;
-const NEAREST: usize = 481;
-const REGIONS: usize = 482;
-const KINDS: usize = 483;
-const DISTRICTS: usize = 490;
-const IN_DISTRICT: usize = 491;
-const OF_KIND: usize = 492;
-const FOUND: usize = 493;
-pub const LAST: usize = 499;
+pub const PAGE: usize = 500;
+const NEAREST: usize = 501;
+const REGIONS: usize = 502;
+const KINDS: usize = 503;
+const DISTRICTS: usize = 510;
+const IN_DISTRICT: usize = 511;
+const OF_KIND: usize = 512;
+const FOUND: usize = 513;
+pub const LAST: usize = 519;
 
 const SEARCH: u64 = 2 << 32;
 const NEAREST_ROW: u64 = 3 << 32;

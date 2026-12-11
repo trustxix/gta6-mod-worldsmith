@@ -85,6 +85,35 @@ pub(crate) fn pressed(vk: u16) -> bool {
     game_focused() && unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
 }
 
+static TAPS: [std::sync::atomic::AtomicU32; 256] = [const { std::sync::atomic::AtomicU32::new(0) }; 256];
+static HELD_KEYS: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+static TAP_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn tap_ms() -> u32 {
+    TAP_START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u32 + 1
+}
+
+pub(crate) fn note_key(vk: u16, down: bool) {
+    let Some(h) = HELD_KEYS.get(vk as usize) else { return };
+    if down && !h.swap(true, Ordering::Relaxed) {
+        TAPS[vk as usize].store(tap_ms(), Ordering::Relaxed);
+    } else if !down {
+        h.store(false, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn tapped(vk: u16) -> bool {
+    TAPS.get(vk as usize).is_some_and(|t| {
+        let at = t.swap(0, Ordering::Relaxed);
+        at != 0 && tap_ms().wrapping_sub(at) < 1000
+    })
+}
+
+pub(crate) fn pressed_or_tapped(vk: u16) -> bool {
+    let held = pressed(vk);
+    tapped(vk) || held
+}
+
 pub(crate) fn game_focused() -> bool {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};

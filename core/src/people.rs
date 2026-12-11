@@ -103,7 +103,11 @@ pub(crate) fn name_of(_g: &Game, key: u64) -> String {
 }
 
 pub(crate) fn adult(_g: &Game, key: u64) -> bool {
-    models().iter().find(|m| m.0 == key).is_some_and(|m| m.1 != "?" && !["baby", "toddler", "kid", "child", "teen", "minor"].iter().any(|w| m.1.contains(w)))
+    models().iter().find(|m| m.0 == key).is_some_and(|m| m.1 != "?" && !child_name(&m.1))
+}
+
+fn child_name(name: &str) -> bool {
+    name.split('_').any(|w| ["baby", "toddler", "kid", "child", "teen", "minor"].contains(&w))
 }
 
 fn chosen() -> (u64, String) {
@@ -1521,6 +1525,12 @@ pub fn saved_activate(g: &Game, k: usize, over: bool) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn child_names_by_whole_word() {
+        assert!(super::child_name("cs_tomas_kid") && super::child_name("cs_kat_baby") && super::child_name("cs_tomas_toddler"));
+        assert!(!super::child_name("a_f_y_aa_sugarbaby_swim_mixed_high_00") && !super::child_name("cs_nicole_kidnap1"));
+    }
+
+    #[test]
     fn rejects_vacated_ped_slot_with_retained_id() {
         let mut entity = [0u32; 0xa0 / size_of::<u32>()];
         let id = 42;
@@ -1681,11 +1691,28 @@ pub fn looked_at(g: &Game) -> Option<u64> {
     let me = crate::game::player_ped(g).ok()?;
     let p = crate::game::world_position(me)?;
     let to = [from[0] + dir[0] * 60.0, from[1] + dir[1] * 60.0, from[2] + dir[2] * 60.0];
-    let hit = crate::scriptthread::call(move || crate::weapons::probe_from_me(from, to)).flatten()?;
+    let hit = crate::scriptthread::call(move || crate::weapons::probe_from_me(from, to)).flatten();
     let base = g.base;
-    let near = peds_near(g, me, p, 70.0);
-    let e = crate::scriptthread::call(move || near.into_iter().find(|&e| crate::scriptthread::handle_of(base, e) == hit)).flatten()?;
-    (adult(g, crate::outfit::model_of(e)) && !live_people(g, vec![e]).is_empty()).then_some(e)
+    let near: Vec<u64> = peds_near(g, me, p, 70.0).into_iter().filter(|&e| adult(g, crate::outfit::model_of(e))).collect();
+    let ok = |e: u64| !live_people(g, vec![e]).is_empty();
+    if let Some(hit) = hit {
+        let list = near.clone();
+        if let Some(e) = crate::scriptthread::call(move || list.into_iter().find(|&e| crate::scriptthread::handle_of(base, e) == hit)).flatten().filter(|&e| ok(e)) {
+            return Some(e);
+        }
+    }
+    let mut cone: Vec<(f32, u64)> = near.into_iter().filter_map(|e| crate::game::world_position(e).map(|q| (cone_cos(from, dir, q), e))).filter(|c| c.0 > CONE_COS).collect();
+    cone.sort_by(|a, b| b.0.total_cmp(&a.0));
+    cone.into_iter().map(|c| c.1).find(|&e| ok(e))
+}
+
+const CONE_COS: f32 = 0.985;
+
+fn cone_cos(from: [f32; 3], dir: [f32; 3], q: [f32; 3]) -> f32 {
+    let v = [q[0] - from[0], q[1] - from[1], q[2] + 0.4 - from[2]];
+    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.01);
+    let m = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(0.01);
+    (v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2]) / (n * m)
 }
 
 pub fn put_in_view(g: &Game, e: u64) -> String {

@@ -74,6 +74,14 @@ fn worn(g: &Game, e: u64, all: bool) -> Vec<(u32, u32, u32)> {
 }
 
 pub(crate) fn target(g: &Game, me_only: bool) -> Option<(u64, [u64; 2], bool)> {
+    if let Some(e) = NPC.get() {
+        let base = g.base;
+        return crate::scriptthread::call(move || {
+            let h = crate::scriptthread::handle_of(base, e);
+            (h[0] != 0 && native(crate::gd::IS_PED_DEAD_OR_DYING, &[h[0], h[1], 1]).is_some_and(|r| r[0] & 0xff == 0)).then_some((e, h, false))
+        })
+        .flatten();
+    }
     let me = crate::game::player_ped(g).ok()?;
     let p = crate::game::world_position(me)?;
     let near = crate::people::peds_near(g, me, p, 50.0);
@@ -416,22 +424,92 @@ fn toggle_on_person(g: &Game, (e, ped, m, _): (u64, [u64; 2], u64, u32), kit: u3
     if ok && is_worn(kit) { tr("Put on").into() } else { format!("{}: {}", tr("Not put on"), tr("the game refused it")) }
 }
 
+pub fn npc_piece(g: &Game, e: u64, kit: u32, var: u32) -> String {
+    let base = g.base;
+    let Some(ped) = crate::scriptthread::call(move || crate::scriptthread::handle_of(base, e)).filter(|h| h[0] != 0) else { return tr("That NPC is gone").into() };
+    let was = worn(g, e, true).iter().any(|x| x.0 == kit);
+    with_npc(g, e, || note_worn(g));
+    let r = toggle_on_person(g, (e, ped, model_of(e), 0), kit);
+    if was {
+        with_npc(g, e, || note_worn(g));
+        let now = SLOTS.lock().unwrap().clone();
+        let gone: Vec<(u32, u32)> = SKIN.lock().unwrap().1.iter().filter(|s| s.2 != 0 && !now.contains(&s.2)).map(|s| (s.0, s.1)).collect();
+        for (k, v) in &gone {
+            let (k, v) = (*k, *v);
+            put_on(g, ped, REQUEST_OUTFIT_FOR_PED_FROM_KIT, 1, move |t| vec![ped[0], ped[1], u64::from(k), u64::from(v), 0, u64::from(t)]);
+        }
+        if !gone.is_empty() {
+            crate::log!("outfit: person {e:x}: {} skin layers back on: {gone:08x?}", gone.len());
+        }
+        add_detail(g, e, ped);
+    }
+    if let Some(b) = NPC_BEFORE.lock().unwrap().as_mut().filter(|b| b.0 == ped) {
+        b.2.retain(|o| o.0 != kit);
+        if was {
+            b.2.push((kit, var));
+        }
+    }
+    r
+}
+
 pub fn person_outfit_back(g: &Game, e: u64) -> String {
     let base = g.base;
     let Some(ped) = crate::scriptthread::call(move || crate::scriptthread::handle_of(base, e)) else { return tr("That NPC is gone").into() };
     let d = *DRESSING.lock().unwrap();
-    let Some((_, _, _, o)) = d.filter(|d| d.1 == ped) else { return tr("Nothing changed on them").into() };
+    let off = NPC_BEFORE.lock().unwrap().as_mut().filter(|b| b.0 == ped).map(|b| std::mem::take(&mut b.2)).unwrap_or_default();
+    if !off.is_empty() && d.is_none_or(|d| d.1 != ped) && NPC_BEFORE.lock().unwrap().as_ref().is_none_or(|b| b.1 == 0) {
+        for (kit, _) in off {
+            toggle_on_person(g, (e, ped, model_of(e), 0), kit);
+        }
+        return tr("Their own clothes back").into();
+    }
+    let before = d.filter(|d| d.1 == ped).map(|d| d.3).or_else(|| NPC_BEFORE.lock().unwrap().as_ref().filter(|b| b.0 == ped).map(|b| b.1));
+    let Some(o) = before else { return tr("Nothing changed on them").into() };
     if wear_hash(g, ped, o) { tr("Their own clothes back").into() } else { tr("the game refused it").into() }
 }
 
+static NPC_BEFORE: Mutex<Option<([u64; 2], u32, Vec<(u32, u32)>)>> = Mutex::new(None);
+
+fn npc_off() -> Vec<(u32, u32)> {
+    NPC_BEFORE.lock().unwrap().as_ref().map_or_else(Vec::new, |b| b.2.clone())
+}
+
+thread_local! {
+    static NPC: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn with_npc<R>(g: &Game, e: u64, f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            NPC.set(None);
+        }
+    }
+    let _reset = Reset;
+    NPC.set(Some(e));
+    let base = g.base;
+    if let Some(h) = crate::scriptthread::call(move || crate::scriptthread::handle_of(base, e)).filter(|h| h[0] != 0) {
+        let mut b = NPC_BEFORE.lock().unwrap();
+        if b.as_ref().is_none_or(|b| b.0 != h) {
+            *b = Some((h, equipped(h), Vec::new()));
+        }
+    }
+    f()
+}
+
 pub fn worn_pieces(g: &Game) -> Vec<(u64, String)> {
-    let Some(fits) = note_worn(g) else { return Vec::new() };
+    let Some(fits) = note_worn(g) else {
+        crate::log!("outfit: worn pieces: no target or not an adult ({:?})", NPC.get().map(|e| format!("{e:x}")));
+        return Vec::new();
+    };
     let Some((e, _, _)) = target(g, true) else { return Vec::new() };
     let cloth = garments(g, e);
     let all = items(false);
-    worn(g, e, true)
-        .into_iter()
+    let now = worn(g, e, true);
+    let off: Vec<(u32, u32, u32)> = if NPC.get().is_some() { npc_off().into_iter().filter(|o| !now.iter().any(|x| x.0 == o.0)).map(|o| (o.0, o.1, 1)).collect() } else { Vec::new() };
+    now.into_iter()
         .filter(|x| x.2 != 0 && (cloth.iter().any(|c| c.0 == x.0) || all.iter().any(|i| i.0 == x.0)))
+        .chain(off)
         .map(|(kit, var, _)| {
             let label = all.iter().find(|x| x.0 == kit).and_then(|x| {
                 let n = all.iter().filter(|y| y.1 == x.1 && y.2 == x.2 && y.3.chars().any(|c| fits.contains(c))).position(|y| y.0 == kit)?;
@@ -447,7 +525,9 @@ pub fn toggle_variant(g: &Game, kit: u32, var: u32) -> String {
     if !grown(g, e) {
         return tr("Not available for this character").into();
     }
-    keep_before(ped, model_of(e));
+    if NPC.get().is_none() {
+        keep_before(ped, model_of(e));
+    }
     let before: Vec<(u32, u32)> = worn(g, e, true).into_iter().map(|x| (x.0, x.1)).collect();
     if before.iter().any(|x| x.0 == kit) {
         let back = {
@@ -511,6 +591,9 @@ fn load_skin(m: u64) -> Vec<(u32, u32, u32, u32)> {
 static SLOTS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 fn mend_skin(g: &Game, ped: [u64; 2]) {
+    if NPC.get().is_some() {
+        return;
+    }
     let now = SLOTS.lock().unwrap().clone();
     let gone: Vec<(u32, u32)> = SKIN.lock().unwrap().1.iter().filter(|s| s.2 != 0 && !now.contains(&s.2)).map(|s| (s.0, s.1)).collect();
     if !gone.is_empty() {
@@ -995,6 +1078,8 @@ const MALE_UPPER: u64 = 0x84f9_e7fa_4e1f_616d;
 const BODY_UPPERS: u32 = 0x3817_131d;
 const DETAIL: [(u32, u32); 2] = [(0x768f_20fb, 0x560b_fb65), (0xb3ac_d627, 0x0458_b227)];
 const BASE: u32 = 0x44e2_1c90;
+const CHEST_BY_TONE: [(u32, u32); 4] = [(0xbcd9_9747, 0x768f_20fb), (0xa15a_e0a2, 0x42d6_759a), (0x9311_440f, 0xc132_81a0), (0xc68a_aaa9, 0x1e03_60b1)];
+const CHEST_SLOT: u32 = 0x560b_fb65;
 const DETAIL_MODEL: u64 = 0x0c33_6006_df26_28f4;
 type Donors = &'static [(u32, &'static [u64])];
 const LOWER: [(u64, u32, Donors); 2] = [
@@ -1036,19 +1121,29 @@ fn parts(g: &Game, e: u64) -> (u64, Vec<(u32, u32, u32, u32)>) {
 }
 
 fn add_detail(g: &Game, e: u64, ped: [u64; 2]) {
+    let lower = LOWER_ON.load(std::sync::atomic::Ordering::Relaxed);
     if !crate::people::adult(g, model_of(e)) {
         return;
     }
     let (mesh, worn) = parts(g, e);
     let has = |s: u32| worn.iter().any(|x| x.2 == s);
     if mesh == FEMALE_UPPER && hold_kits(g, DETAIL_MODEL) {
+        let her = tone(g, e);
+        let chest = CHEST_BY_TONE.iter().find(|t| t.0 == her).map_or(DETAIL[0].0, |t| t.1);
+        let mut has_chest = has(CHEST_SLOT);
+        if let Some(w) = worn.iter().find(|x| x.2 == CHEST_SLOT && x.0 != chest && CHEST_BY_TONE.iter().any(|t| t.1 == x.0)) {
+            take_off(ped, w.0);
+            ADDED.lock().unwrap().retain(|a| !(a.0 == ped && a.1 == w.0));
+            has_chest = false;
+        }
         for (kit, slot) in DETAIL {
-            if !has(slot) && dress(g, ped, &[(kit, BASE)]) == 1 {
+            let (kit, there) = if slot == CHEST_SLOT { (chest, has_chest) } else { (kit, has(slot)) };
+            if !there && dress(g, ped, &[(kit, BASE)]) == 1 {
                 ADDED.lock().unwrap().push((ped, kit));
             }
         }
     }
-    if LOWER_ON.load(std::sync::atomic::Ordering::Relaxed)
+    if lower
         && let Some(&(_, slot, donors)) = LOWER.iter().find(|x| x.0 == mesh)
         && !has(slot)
     {
@@ -1451,7 +1546,23 @@ pub fn toggle_skin(g: &Game, kit: u32, var: u32) -> String {
     if !grown(g, e) {
         return tr("Not available for this character").into();
     }
-    keep_before(ped, model_of(e));
+    if NPC.get().is_none() {
+        keep_before(ped, model_of(e));
+    }
+    if NPC.get().is_some() {
+        let on = !is_worn(kit);
+        if on {
+            OFF_SKIN.lock().unwrap().retain(|o| o.0 != kit);
+            put_on(g, ped, REQUEST_OUTFIT_FOR_PED_FROM_KIT, 1, move |t| vec![ped[0], ped[1], u64::from(kit), u64::from(var), 0, u64::from(t)]);
+        } else {
+            let slot = parts(g, e).1.iter().find(|p| p.0 == kit).map_or(0, |p| p.2);
+            OFF_SKIN.lock().unwrap().push((kit, var, slot));
+            take_off(ped, kit);
+        }
+        crate::nap(std::time::Duration::from_millis(300));
+        note_worn(g);
+        return if is_worn(kit) == on { if on { tr("Put on").into() } else { tr("Taken off").into() } } else { tr("the game refused it").into() };
+    }
     let r = if is_worn(kit) {
         let slot = parts(g, e).1.iter().find(|p| p.0 == kit).map_or(0, |p| p.2);
         OFF_SKIN.lock().unwrap().push((kit, var, slot));

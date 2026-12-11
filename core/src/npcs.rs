@@ -9,6 +9,8 @@ use std::sync::Mutex;
 
 pub const PAGE: usize = 460;
 const PERSON: usize = 461;
+const PIECES: usize = 462;
+const SKINS: usize = 463;
 pub const LAST: usize = 469;
 
 const ROW: u64 = 2 << 32;
@@ -24,6 +26,12 @@ const DRESS: u64 = 11 << 32;
 const OWN: u64 = 12 << 32;
 const RECRUIT: u64 = 13 << 32;
 const NOSIGHT: u64 = 14 << 32;
+const PIECES_ROW: u64 = 15 << 32;
+const SKINS_ROW: u64 = 16 << 32;
+const PIECE: u64 = 17 << 32;
+const SKIN: u64 = 18 << 32;
+const LOOKS: u64 = 19 << 32;
+static LAYERS: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
 
 pub static RADIUS: F32 = F32::new(40.0);
 pub static MAX: F32 = F32::new(20.0);
@@ -101,12 +109,18 @@ fn scan(g: &Game) -> Vec<Near> {
 pub fn title(tag: usize) -> String {
     match tag {
         PERSON => PICKED.lock().unwrap().as_ref().map_or_else(|| tr("The person I look at").into(), |n| n.desc.clone()),
+        PIECES => tr("Clothes").into(),
+        SKINS => tr("Skin pieces").into(),
         _ => tr("NPCs near me").into(),
     }
 }
 
 pub fn back(tag: usize) -> Option<usize> {
-    (tag == PERSON).then_some(PAGE)
+    match tag {
+        PERSON => Some(PAGE),
+        PIECES | SKINS => Some(PERSON),
+        _ => None,
+    }
 }
 
 pub fn rows(g: &Game, tag: usize) -> Vec<(u64, String)> {
@@ -117,7 +131,15 @@ pub fn rows(g: &Game, tag: usize) -> Vec<(u64, String)> {
         if PICKED.lock().unwrap().is_none() {
             return vec![(NOSIGHT, String::new())];
         }
-        return [PLAY, COPY, HANDS, COWER, WANDER, GIVE, DRESS, OWN, RECRUIT].iter().map(|&id| (id, String::new())).collect();
+        return [PLAY, COPY, HANDS, COWER, WANDER, GIVE, DRESS, LOOKS, PIECES_ROW, SKINS_ROW, OWN, RECRUIT].iter().map(|&id| (id, String::new())).collect();
+    }
+    if tag == PIECES || tag == SKINS {
+        let Some(n) = picked(g) else { return vec![(NOSIGHT, String::new())] };
+        let l = crate::outfit::with_npc(g, n.ent, || if tag == PIECES { crate::outfit::worn_pieces(g) } else { crate::outfit::skin_pieces(g) });
+        let kind = if tag == PIECES { PIECE } else { SKIN };
+        let rows = (0..l.len() as u64).map(|i| (kind | i, String::new())).collect();
+        *LAYERS.lock().unwrap() = l;
+        return rows;
     }
     let list = scan(g);
     let n = list.len() as u64;
@@ -147,6 +169,10 @@ pub fn label(id: u64, _: &str) -> String {
         LOOK => tr("The person I look at").into(),
         GIVE => tr("Give a gun").into(),
         DRESS => tr("Wardrobe pieces on them").into(),
+        LOOKS => format!("{}  \u{25b8}", tr("Appearance")),
+        PIECES_ROW => format!("{}  \u{25b8}", tr("Clothes")),
+        SKINS_ROW => format!("{}  \u{25b8}", tr("Skin pieces")),
+        PIECE | SKIN => LAYERS.lock().unwrap().get((id & 0xffff_ffff) as usize).map_or(String::new(), |l| l.1.clone()),
         OWN => tr("Their own clothes back").into(),
         RECRUIT => tr("Recruit as a bodyguard").into(),
         NOSIGHT => tr("Nobody in your sights").into(),
@@ -165,6 +191,11 @@ pub fn hint(id: u64) -> &'static str {
         LOOK => "Opens the person in the middle of your view (up to 60 m): turn the camera onto them first",
         GIVE => "They get the gun in your hands (a revolver if you hold none) and keep it drawn",
         DRESS => "Opens the Wardrobe: each piece you pick goes on (or off) this person instead of you",
+        LOOKS => "Hair, makeup, nails, tattoos, body hair, skin details and teeth, the Wardrobe's way",
+        PIECES_ROW => "Every piece you wear, one row each: Enter takes it off, Enter again puts it back on",
+        SKINS_ROW => "Every layer of your body that is not clothing (pubic hair, skin, details): Enter takes it off, again puts it back",
+        PIECE => "Enter: take this piece off; again: put it back on",
+        SKIN => "Enter: take this layer off (it stays off); again: put it back on",
         OWN => "The outfit they wore before the first Wardrobe piece, back on",
         RECRUIT => "They join your bodyguards (not story characters or police)",
         NOSIGHT => "Nobody adult in the middle of your view: turn the camera onto a person and open this again",
@@ -184,6 +215,8 @@ pub fn act(id: u64) -> Act {
             Act::Page(PERSON)
         }
         NOSIGHT => Act::Say(tr("Nobody in your sights").into()),
+        PIECES_ROW => Act::Page(PIECES),
+        SKINS_ROW => Act::Page(SKINS),
         _ => Act::Run,
     }
 }
@@ -200,7 +233,11 @@ fn picked(g: &Game) -> Option<Near> {
 }
 
 pub fn is_dress(id: u64) -> bool {
-    id & !0xffff_ffff == DRESS
+    matches!(id & !0xffff_ffff, DRESS | LOOKS)
+}
+
+pub fn is_looks(id: u64) -> bool {
+    id & !0xffff_ffff == LOOKS
 }
 
 pub fn dress(g: &Game) -> Result<&'static str, String> {
@@ -218,6 +255,10 @@ pub fn run(g: &Game, id: u64) -> String {
         GIVE => crate::people::arm_person(g, n.ent),
         OWN => crate::outfit::person_outfit_back(g, n.ent),
         RECRUIT => crate::people::recruit_one(g, n.ent),
+        k @ (PIECE | SKIN) => {
+            let Some(&(id, _)) = LAYERS.lock().unwrap().get((id & 0xffff_ffff) as usize) else { return String::new() };
+            if k == PIECE { crate::outfit::npc_piece(g, n.ent, id as u32, (id >> 32) as u32) } else { crate::outfit::with_npc(g, n.ent, || crate::outfit::toggle_skin(g, id as u32, (id >> 32) as u32)) }
+        }
         _ => {
             let base = g.base;
             let outfit = crate::scriptthread::call(move || crate::outfit::equipped(crate::scriptthread::handle_of(base, n.ent))).unwrap_or(0);
@@ -228,7 +269,7 @@ pub fn run(g: &Game, id: u64) -> String {
 
 #[cfg(test)]
 pub fn english() -> Vec<&'static str> {
-    let mut v: Vec<&str> = [ROW, EMPTY, PLAY, COPY, HANDS, COWER, WANDER, LOOK, GIVE, DRESS, OWN, RECRUIT, NOSIGHT].iter().map(|&id| hint(id)).collect();
+    let mut v: Vec<&str> = [ROW, EMPTY, PLAY, COPY, HANDS, COWER, WANDER, LOOK, GIVE, DRESS, OWN, RECRUIT, NOSIGHT, PIECES_ROW, SKINS_ROW, PIECE, SKIN, LOOKS].iter().map(|&id| hint(id)).collect();
     v.extend(["The person I look at", "Give a gun", "Wardrobe pieces on them", "Their own clothes back", "Recruit as a bodyguard", "Nobody in your sights"]);
     v.extend(["NPCs near me", "Nobody listed", "Play as this NPC", "Spawn a copy", "Hands up", "Cower", "Wander", "No NPC found within {r} m", "That NPC is gone"]);
     v.extend(["Woman, young", "Woman, middle-aged", "Woman, older", "Woman", "Man, young", "Man, middle-aged", "Man, older", "Man"]);

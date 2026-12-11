@@ -582,6 +582,10 @@ hash	SET_PED_WETNESS_HEIGHT	0x2da8e55fbb349bb8	VISE profiles/natives.1.0.2.1.jso
 hash	_SET_PED_WETNESS_FADE_TARGET	0xfd9c071918446fc4	VISE profiles/natives.1.0.2.1.json
 hash	CLEAR_PED_WETNESS	0x255bc181638df889	VISE profiles/natives.1.0.2.1.json
 hash	_GET_PED_WETNESS_LEVEL	0x0d0b08d30a857c71	VISE profiles/natives.1.0.2.1.json
+hash	_SET_PED_WETNESS_AMOUNT	0x8f175d3406300a44	VISE profiles/natives.1.0.2.1.json
+hash	_SET_PED_HAIR_WETNESS	0x10128fd6a87ee4a5	VISE profiles/natives.1.0.2.1.json
+hash	_SET_OUTFIT_WETNESS_LEVEL	0xf035151831499b64	VISE profiles/natives.1.0.2.1.json
+hash	_SET_MESH_WETNESS_LOCKED	0x1de2344762d1ae35	VISE profiles/natives.1.0.2.1.json
 hash	REQUEST_COLLISION_AT_COORD	0x9d5fcc36f5c8df0e	VISE profiles/natives.1.0.2.1.json
 hash	HAS_COLLISION_LOADED_AROUND_ENTITY	0xad4630a3414e9ff6	VISE profiles/natives.1.0.2.1.json
 hash	SET_MINIMAP_FOW_REVEAL_COORDINATE	0xa99134918ccb7bfd	VISE profiles/natives.1.0.2.1.json

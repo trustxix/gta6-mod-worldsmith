@@ -539,26 +539,59 @@ fn hold_away(g: &Game) {
     }
 }
 
+static WET_PARTS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub const SKIN: u8 = 1;
+pub const HAIR: u8 = 2;
+pub const CLOTHES: u8 = 4;
+pub const ALL_WET: u8 = 7;
+
+pub fn is_wet(parts: u8) -> bool {
+    WET_PARTS.load(std::sync::atomic::Ordering::Relaxed) & parts == parts
+}
+
+pub fn wet_toggle(g: &Game, parts: u8) -> String {
+    let now = WET_PARTS.load(std::sync::atomic::Ordering::Relaxed);
+    set_wet(g.base, if now & parts == parts { now & !parts } else { now | parts })
+}
+
+pub fn wet_all(g: &Game, on: bool) -> String {
+    set_wet(g.base, if on { ALL_WET } else { 0 })
+}
+
 fn wet(base: u64, on: bool) -> String {
+    set_wet(base, if on { ALL_WET } else { 0 })
+}
+
+fn set_wet(base: u64, parts: u8) -> String {
     use crate::scriptthread::{PLAYER_PED_ID, native};
+    let f = |on: bool| u64::from(if on { 1.0f32 } else { 0.0f32 }.to_bits());
     let level = crate::scriptthread::call(move || {
         let p = native(PLAYER_PED_ID, &[]).map(|r| [r[0], r[1]])?;
-        let one = u64::from(if on { 1.0f32 } else { 0.0f32 }.to_bits());
-        if on {
-            native(crate::gd::SET_PED_WETNESS_HEIGHT, &[p[0], p[1], one])?;
+        let skin = parts & SKIN != 0;
+        native(crate::gd::_SET_MESH_WETNESS_LOCKED, &[p[0], p[1], 0])?;
+        if skin {
+            native(crate::gd::SET_PED_WETNESS_HEIGHT, &[p[0], p[1], f(true)])?;
         } else {
             native(crate::gd::CLEAR_PED_WETNESS, &p)?;
         }
-        native(crate::gd::_SET_PED_WETNESS_FADE_TARGET, &[p[0], p[1], one])?;
+        native(crate::gd::_SET_PED_WETNESS_FADE_TARGET, &[p[0], p[1], f(skin)])?;
+        native(crate::gd::_SET_PED_WETNESS_AMOUNT, &[p[0], p[1], f(skin)])?;
+        native(crate::gd::_SET_PED_HAIR_WETNESS, &[p[0], p[1], f(parts & HAIR != 0)])?;
+        native(crate::gd::_SET_OUTFIT_WETNESS_LEVEL, &[p[0], p[1], f(parts & CLOTHES != 0)])?;
+        if parts != 0 {
+            native(crate::gd::_SET_MESH_WETNESS_LOCKED, &[p[0], p[1], 1])?;
+        }
         native(crate::gd::_GET_PED_WETNESS_LEVEL, &p).map(|r| f32::from_bits(r[0] as u32))
     })
     .flatten();
-    log!("body: wet {on}: level {level:?}");
+    log!("body: wet {parts:#x}: level {level:?}");
     match level {
         None => tr("No character is played").into(),
         Some(l) => {
-            let _ = base;
-            if on { tr("Wet skin").into() } else { tr("Dry").into() }
+            WET_PARTS.store(parts, std::sync::atomic::Ordering::Relaxed);
+            let on = parts & SKIN != 0;
+            let _ = (base, l);
+            if parts == 0 { tr("Dry").into() } else { tr("Wet skin").into() }
         }
     }
 }
