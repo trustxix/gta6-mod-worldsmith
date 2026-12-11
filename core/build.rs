@@ -17,6 +17,7 @@ fn gamedata() {
     let mut out = format!("pub const BUILD: &str = {build:?};\n");
     let mut names = BTreeMap::new();
     let mut missing = Vec::new();
+    let mut sigs = Vec::new();
     for path in &files {
         println!("cargo:rerun-if-changed={}", path.display());
         let fname = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -33,6 +34,25 @@ fn gamedata() {
             };
             if name.is_empty() || !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
                 fail("the name must be UPPER_CASE");
+            }
+            if kind == "sig" {
+                if !value.starts_with('-') {
+                    let mut probes = Vec::new();
+                    for p in value.split_whitespace() {
+                        let (rva, hex) = p.split_once(':').unwrap_or_else(|| fail("a signature is <rva>:<hex>"));
+                        let rva = u32::from_str_radix(rva.trim_start_matches("0x"), 16).unwrap_or_else(|_| fail(&format!("{rva:?} is not an rva")));
+                        let (mut pat, mut mask) = (String::new(), String::new());
+                        for k in (0..hex.len()).step_by(2) {
+                            let b = hex.get(k..k + 2).unwrap_or_else(|| fail("odd hex length"));
+                            let (p, m) = if b == "??" { (0, 0) } else { (u8::from_str_radix(b, 16).unwrap_or_else(|_| fail(&format!("{b:?} is not a hex byte"))), 0xff) };
+                            write!(pat, "\\x{p:02x}").unwrap();
+                            write!(mask, "\\x{m:02x}").unwrap();
+                        }
+                        probes.push(format!("({rva:#x}, b\"{pat}\", b\"{mask}\")"));
+                    }
+                    sigs.push(format!("({name:?}, &[{}])", probes.join(", ")));
+                }
+                continue;
             }
             if let Some(prev) = names.insert(name.to_string(), fname.clone()) {
                 fail(&format!("{name} is defined twice (also in {prev})"));
@@ -106,6 +126,7 @@ fn gamedata() {
         off.extend(more);
     }
     off.sort();
+    writeln!(out, "/// (RVA of the first byte, bytes, mask: 0xff = must match).\npub type Probe = (u32, &'static [u8], &'static [u8]);\n/// Signatures of the game addresses at their known places (`sig` rows), by address name.\npub const SIGNATURES: &[(&str, &[Probe])] = &[{}];", sigs.join(",\n")).unwrap();
     writeln!(out, "/// Names whose values this build does not have (the private file is not here).\npub const MISSING: &[&str] = &{missing:?};").unwrap();
     writeln!(out, "/// Modules that are off for want of game data.\npub const MODULES_OFF: &[&str] = &{off:?};").unwrap();
     println!("cargo:rustc-check-cfg=cfg(gd_withheld)");

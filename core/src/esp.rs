@@ -40,6 +40,9 @@ const DEAD: u8 = 4;
 const MINE: u8 = 8;
 
 static TAGS: Mutex<Option<HashMap<(u64, u32), u8>>> = Mutex::new(None);
+static HP: Mutex<Option<HashMap<(u64, u32), u8>>> = Mutex::new(None);
+const GET_ENTITY_HEALTH: u64 = crate::gd::GET_ENTITY_HEALTH;
+const GET_PED_MAX_HEALTH: u64 = crate::gd::GET_PED_MAX_HEALTH;
 static HWND_: AtomicUsize = AtomicUsize::new(0);
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
@@ -200,6 +203,20 @@ pub fn tick(g: &Game) {
                 ((e.ptr, e.generation), tag)
             })
             .collect();
+        let hp: HashMap<(u64, u32), u8> = if crate::toggles::is_on(crate::toggles::ESP_HEALTH) {
+            ents.iter()
+                .filter(|e| !e.vehicle)
+                .filter_map(|e| {
+                    let h = handle_of(g.base, e.ptr);
+                    let cur = native(GET_ENTITY_HEALTH, &h)?[0] as u32 as i32;
+                    let max = native(GET_PED_MAX_HEALTH, &h)?[0] as u32 as i32;
+                    (max > 0).then(|| ((e.ptr, e.generation), (cur.max(0) * 100 / max).min(100) as u8))
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        *HP.lock().unwrap() = Some(hp);
         Some((tags, t.elapsed()))
     })
     .flatten();
@@ -339,6 +356,23 @@ impl Surface {
         self.drawn.push(*r);
     }
 
+    fn bar(&mut self, r: &RECT, pct: u8) {
+        self.fill(r, 0xff20_2020);
+        let w = ((r.right - r.left) * i32::from(pct.min(100)) / 100).max(1);
+        let c = if pct > 60 { 0xff30_d050 } else if pct > 30 { 0xffe0_c020 } else { 0xffe0_3030 };
+        self.fill(&RECT { left: r.left, top: r.top, right: r.left + w, bottom: r.bottom }, c);
+        self.drawn.push(*r);
+    }
+
+    fn line(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), k: i32, c: u32) {
+        let steps = (x1 - x0).abs().max((y1 - y0).abs()).clamp(1, 4000);
+        for i in 0..=steps {
+            let (x, y) = (x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps);
+            self.fill(&RECT { left: x - k / 2, top: y - k / 2, right: x - k / 2 + k, bottom: y - k / 2 + k }, c | 0xff00_0000);
+        }
+        self.drawn.push(RECT { left: x0.min(x1) - k, top: y0.min(y1) - k, right: x0.max(x1) + k + 1, bottom: y0.max(y1) + k + 1 });
+    }
+
     fn text(&mut self, x: i32, y: i32, s: &str, c: u32) -> RECT {
         let w: Vec<u16> = s.encode_utf16().collect();
         let mut sz = SIZE { cx: 0, cy: 0 };
@@ -412,7 +446,18 @@ unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool) 
             if tag & MINE != 0 {
                 continue;
             }
-            let Some(r) = screen_box(&cam, e, w, hh) else { continue };
+            let Some(r) = screen_box(&cam, e, w, hh) else {
+                if !e.vehicle && crate::toggles::is_on(crate::toggles::ESP_ARROWS) {
+                    let d = sub(e.pos, cam.pos);
+                    let (dx, dy) = (dot(d, cam.right), -dot(d, cam.up));
+                    let n = dx.hypot(dy).max(1e-3);
+                    let (cx, cy, reach) = (s.w / 2, s.h / 2, (s.h.min(s.w) as f32) * 0.45);
+                    let tip = (cx + (dx / n * reach) as i32, cy + (dy / n * reach) as i32);
+                    let tail = (cx + (dx / n * (reach - 18.0 * k as f32)) as i32, cy + (dy / n * (reach - 18.0 * k as f32)) as i32);
+                    s.line(tail, tip, 3 * k, if tag & HOSTILE != 0 { 0xff3030 } else if tag & POLICE != 0 { 0x3c8cff } else { 0xffffff });
+                }
+                continue;
+            };
             let colour = match (e.vehicle, tag) {
                 (_, t) if t & DEAD != 0 => 0x8a8a8a,
                 (_, t) if t & POLICE != 0 => 0x3c8cff,
@@ -429,7 +474,20 @@ unsafe fn render(g: &Game, h: HWND, s: &mut Surface, origin: POINT, full: bool) 
                 }
             }
             let cx = (r.left + r.right) / 2;
+            if !e.vehicle && crate::toggles::is_on(crate::toggles::ESP_TRACERS) {
+                s.line((s.w / 2, s.h - 1), (cx, r.bottom), k, colour);
+            }
+            if !e.vehicle && crate::toggles::is_on(crate::toggles::ESP_HEALTH) {
+                if let Some(pct) = HP.lock().unwrap().as_ref().and_then(|m| m.get(&(e.ptr, e.generation))).copied() {
+                    s.bar(&RECT { left: r.left, top: (r.top - 5 * k).max(0), right: r.right.max(r.left + 12 * k), bottom: (r.top - 5 * k).max(0) + 3 * k }, pct);
+                }
+            }
             let below = s.text(cx, r.bottom + k, &l, colour);
+            if !e.vehicle && crate::toggles::is_on(crate::toggles::ESP_NAMES)
+                && let Some(n) = read::<u64>(e.arch + crate::gd::MODEL_INFO_KEY).map(|key| crate::people::name_of(g, key))
+            {
+                s.text(cx, below.bottom, &n, colour);
+            }
             if e.vehicle
                 && let Some(n) = read::<u64>(e.arch + crate::gd::MODEL_INFO_KEY).and_then(vehicle_name)
             {

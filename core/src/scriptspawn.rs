@@ -128,18 +128,18 @@ pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOn
     let started = st::call_in(0, want, Duration::from_secs(5), move || {
         let token = token_for(ty);
         if token == 0 {
-            return Err(tr("no such task type in this script program"));
+            return Err(tr("the game did not answer"));
         }
         let c = cells(token);
-        let task = native(id, &c).ok_or(tr("command not bound"))?[0];
+        let task = native(id, &c).ok_or(tr("the game did not answer"))?[0];
         if read::<u64>(task).is_none() {
-            return Err(tr("the create command gave no task"));
+            return Err(tr("the game did not answer"));
         }
         let mut holder = [0u64; 4];
         let pin: unsafe extern "system" fn(*mut u64, u64) = unsafe { std::mem::transmute(base + PIN) };
         unsafe { pin(holder.as_mut_ptr(), task) };
         if holder[0] as u32 == 0 {
-            return Err(tr("could not hold the task"));
+            return Err(tr("Not done"));
         }
         Ok(holder)
     });

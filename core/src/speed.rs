@@ -177,6 +177,10 @@ pub fn stop() -> String {
     stop_label()
 }
 
+pub fn is_stopped() -> bool {
+    STOP_WANTED.load(Ordering::Relaxed)
+}
+
 pub fn stop_label() -> String {
     format!("{}: {}", tr("Stop time"), if STOP_WANTED.load(Ordering::Relaxed) { tr("on") } else { tr("off") })
 }
@@ -184,7 +188,7 @@ pub fn stop_label() -> String {
 pub fn reset() -> String {
     STOP_WANTED.store(false, Ordering::Relaxed);
     set(None);
-    format!("{}: {}", tr("Game speed"), tr("game"))
+    format!("{}: {}", tr("Game speed"), tr("Game"))
 }
 
 pub fn remove() {

@@ -70,7 +70,7 @@ pub fn label(id: u64, text: &str) -> String {
     match id & !0xffff_ffff {
         BACK => tr("Back to yourself").into(),
         MODE => format!("{}: {}", tr("Picking an animal"), tr(if AT_SIDE.load(Ordering::Relaxed) { "attacks at your side" } else { "play as it" })),
-        NONE => format!("{}\t{}", tr("Animals"), tr("none found")),
+        NONE => format!("{}\t{}", tr("Animals"), tr("Nothing found")),
         _ => text.into(),
     }
 }
@@ -85,11 +85,11 @@ fn wet(id: u64) -> bool {
 
 pub fn hint(id: u64) -> &'static str {
     tr(match id & !0xffff_ffff {
-        BACK => "Back into your own character, where you stand now",
+        BACK => "Back into your own character",
         MODE => "Enter switches: play as the animal you pick, or have it at your side, attacking your enemies with its own bites (People > Dismiss bodyguards sends it away)",
         NONE => "No animal model found: the release's animal list is missing",
         GROUP_ROW if wet(id) => "Pick one to play as it. Fish and sea life die at once on land: try them by the water. No weapons; the map may not open",
-        GROUP_ROW => "Pick one to play as it. Animals carry no weapons, and the map may not open: go back to yourself first",
+        GROUP_ROW => "You become this animal; Back to yourself returns. Animals carry no weapons; the map may not open",
         _ if wet(id) => "You become this animal beside where you stand; it dies at once on land. Back to yourself returns",
         _ => "You become this animal; Back to yourself returns. Animals carry no weapons; the map may not open",
     })
@@ -123,7 +123,7 @@ pub fn english() -> Vec<&'static str> {
     let mut v: Vec<&str> = [BACK, MODE, NONE, GROUP_ROW, GROUP_ROW | 4, ANIMAL | 0xffff].iter().map(|&id| hint(id)).collect();
     v.push("You become this animal beside where you stand; it dies at once on land. Back to yourself returns");
     v.extend(GROUPS);
-    v.extend(["Play as an animal", "Back to yourself", "Animals", "none found", "No animal model found"]);
+    v.extend(["Play as an animal", "Back to yourself", "Animals", "Nothing found", "No animal model found"]);
     v.extend(["Picking an animal", "attacks at your side", "play as it", "Animals you pick now attack at your side", "Animals you pick now become you", "{name} is at your side and attacks your enemies"]);
     v
 }

@@ -38,6 +38,7 @@ mod gamethread;
 mod hotkey;
 mod scriptthread;
 mod shape;
+mod pose;
 mod settings;
 mod scriptspawn;
 mod jiggle;
@@ -46,6 +47,7 @@ mod locate;
 mod log;
 mod mem;
 mod menu;
+mod travel;
 mod npcs;
 mod owned;
 mod mission;
@@ -54,6 +56,7 @@ mod outfit;
 mod padmenu;
 mod people;
 mod player;
+mod places;
 mod positions;
 mod props;
 mod shot;
@@ -127,6 +130,7 @@ pub extern "C" fn ws_stop() {
     speed::remove();
     dualsense::stop();
     padmenu::stop();
+    swap::remove();
     menu::remove();
     esp::remove();
     events::remove();
@@ -137,14 +141,20 @@ pub extern "C" fn ws_stop() {
     scriptthread::remove();
     gamethread::remove();
     jiggle::remove();
+    pose::remove();
     vmhook::remove();
 }
 
 fn run() {
     log!("core {} started", env!("CARGO_PKG_VERSION"));
+    let mut waited = 0;
     let g = loop {
         if let Some(g) = locate::find_game() {
             break g;
+        }
+        waited += 1;
+        if waited == 60 {
+            log!("unknown build: no game image of a supported build after 60 s; staying off (still looking)");
         }
         if !nap(Duration::from_secs(1)) {
             return;
@@ -168,6 +178,7 @@ fn run() {
     props::load();
     player::install(&g);
     weapons::install(&g);
+    wallet::install(&g);
     vehicle::install(&g);
     people::adopt(&g);
     guard("menu warm-up", || {

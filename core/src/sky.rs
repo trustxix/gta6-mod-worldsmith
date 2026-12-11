@@ -187,7 +187,7 @@ pub fn date_label(old: bool) -> String {
 
 pub fn lightning() -> String {
     match call(|| native(FORCE_LIGHTNING_FLASH, &[])).flatten() {
-        Some(_) => tr("Lightning").into(),
+        Some(_) => tr("Lightning flash").into(),
         None => tr("the game is not ready").into(),
     }
 }

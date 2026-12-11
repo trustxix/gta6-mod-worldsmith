@@ -16,7 +16,7 @@ import argparse, datetime, os, pathlib, shutil, subprocess, sys, zipfile
 ws = pathlib.Path(__file__).resolve().parents[1]
 LISTS = ['names.txt', 'names2.txt', 'vehicles.txt', 'props.txt', 'vehicle-names.txt', 'property-names.tsv',
          'liveries.tsv', 'unique-variants.tsv', 'vehicle-presets.tsv', 'ped-models.tsv', 'weapon-models.txt',
-         'wardrobe.txt', 'appearance.txt', 'emotes.tsv', 'weapon-presets.txt', 'vehicle-slots.tsv', 'prop-catalogue.tsv', 'ipl-names.tsv', 'animals.tsv', 'unique-vehicles.tsv']
+         'wardrobe.txt', 'appearance.txt', 'emotes.tsv', 'weapon-presets.txt', 'vehicle-slots.tsv', 'prop-catalogue.tsv', 'ipl-names.tsv', 'animals.tsv', 'unique-vehicles.tsv', 'places.tsv']
 ap = argparse.ArgumentParser(description='Build the worldsmith release.')
 ap.add_argument('--data', type=pathlib.Path, required=True, help='folder holding the data lists (never in this repo)')
 ap.add_argument('out', nargs='?', type=pathlib.Path, default=ws.parent / 'dist')
@@ -154,7 +154,7 @@ Settings, saved positions, saved people and the log (worldsmith.log) are in
 stays off if it does not know it.
 
 Credits: worldsmith by worldsmithh. Banner, logo and menu art by Cavs (who also tests every build).
-GCSC666 (first person hotkey, Simplified Chinese, ideas), sysrootix (Russian). Controller input gate
+GCSC666 (first person hotkey, Simplified Chinese, ideas), sysrootix (Russian), KingAlcatraz (Italian). Controller input gate
 from Z-ROX plus5. Licence: GPL-3.0-or-later with the attribution term in NOTICE.md (LICENSE).
 ''')
 CRLF = '\r\n'

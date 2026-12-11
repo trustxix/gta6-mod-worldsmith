@@ -109,7 +109,7 @@ pub fn step(base: u64, fwd: bool) -> String {
 
 pub fn label() -> String {
     let k = PICK.load(Ordering::Relaxed) % STEPS.len();
-    if k == GAME { format!("{}: {}", tr("Field of view"), tr("game")) } else { format!("{}: {}%", tr("Field of view"), STEPS[k]) }
+    if k == GAME { format!("{}: {}", tr("Field of view"), tr("Game")) } else { format!("{}: {}%", tr("Field of view"), STEPS[k]) }
 }
 
 pub fn percent() -> u32 {

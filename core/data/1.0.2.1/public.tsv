@@ -573,3 +573,78 @@ hash	_SET_PED_HEALTH_SEGMENT_LOCKED	0xea8c9c6ae5a5c392	VISE profiles/natives.1.0
 hash	_SET_PED_IS_INTERRUPTIBLE	0xf06f288995004337	VISE profiles/natives.1.0.2.1.json
 hash	_SET_VEHICLE_DENSITY_MULTIPLIER_ON_ROADS_THIS_FRAME	0x48e24b3273b0167d	VISE profiles/natives.1.0.2.1.json
 hash	_SYNC_GET_PROPERTY_COORDS	0x0bbfca70f8d303a0	VISE profiles/natives.1.0.2.1.json
+off	PED_SIZE_A_MATRIX1	0x160	Kerosene src/bodyshape.cpp sizeSet
+off	PED_SIZE_A_MATRIX2	0x1e0	Kerosene src/bodyshape.cpp sizeSet
+off	PED_SIZE_B_MATRIX	0x50	Kerosene src/bodyshape.cpp sizeSet
+off	MATRIX_SIZE_W1	0x1c	Kerosene src/bodyshape.cpp sizeSet
+off	MATRIX_SIZE_W2	0x2c	Kerosene src/bodyshape.cpp sizeSet
+hash	SET_PED_WETNESS_HEIGHT	0x2da8e55fbb349bb8	VISE profiles/natives.1.0.2.1.json
+hash	_SET_PED_WETNESS_FADE_TARGET	0xfd9c071918446fc4	VISE profiles/natives.1.0.2.1.json
+hash	CLEAR_PED_WETNESS	0x255bc181638df889	VISE profiles/natives.1.0.2.1.json
+hash	_GET_PED_WETNESS_LEVEL	0x0d0b08d30a857c71	VISE profiles/natives.1.0.2.1.json
+hash	REQUEST_COLLISION_AT_COORD	0x9d5fcc36f5c8df0e	VISE profiles/natives.1.0.2.1.json
+hash	HAS_COLLISION_LOADED_AROUND_ENTITY	0xad4630a3414e9ff6	VISE profiles/natives.1.0.2.1.json
+hash	SET_MINIMAP_FOW_REVEAL_COORDINATE	0xa99134918ccb7bfd	VISE profiles/natives.1.0.2.1.json
+hash	_SET_MINIMAP_FOW_SHOULD_UPDATE	0x0815ac2c9cd55ef4	VISE profiles/natives.1.0.2.1.json
+hash	_IS_LOCATION_REVEALED_IN_FOW_AREA	0x7f9aa9034d23a7fb	VISE profiles/natives.1.0.2.1.json
+num	MINIMAP_FOW_MAP	0x36548962	Kerosene src/world.cpp (reveal map); the game's scripts pass it too
+hash	_FIND_CLOSEST_VEHICLE_NODE	0x079672557ddcddd8	VISE profiles/natives.1.0.2.1.json
+hash	GET_VEHICLE_NODE_POSITION	0xdb211e0471728d00	VISE profiles/natives.1.0.2.1.json
+hash	GET_ENTITY_POPULATION_TYPE	0x492847a4521d779d	VISE profiles/natives.1.0.2.1.json
+hash	TASK_BARK	0xc94d0c0d7c403e07	VISE profiles/natives.1.0.2.1.json
+hash	TASK_COMBAT_ANIMAL_WARN	0x8499f169069f0c2a	VISE profiles/natives.1.0.2.1.json
+hash	TASK_COMBAT_ANIMAL_CHARGE_PED	0x30660c9711c55beb	VISE profiles/natives.1.0.2.1.json
+hash	APPLY_DAMAGE_TO_PED	0x29c0e72b968ea831	VISE profiles/natives.1.0.2.1.json
+hash	TASK_JUMP_TO_COORD	0xec828dab6ef7cefc	VISE profiles/natives.1.0.2.1.json (_TASK_JUMP_TO_COORD)
+hash	TASK_FLY_TO_COORD	0x6258dfbd29303d2a	VISE profiles/natives.1.0.2.1.json
+hash	PLAY_PAIN	0xfc75a31343651e99	VISE profiles/natives.1.0.2.1.json
+hash	_SET_THERMAL_VISION_ACTIVE	0xc9a1158e603136a2	VISE profiles/natives.1.0.2.1.json
+hash	_SET_DAMAGE_MODIFIER_FOR_DAMAGE_TYPE	0x382010f8e2e729cb	VISE profiles/natives.1.0.2.1.json
+hash	GET_PED_CONFIG_FLAG	0x376d4aec811acee7	VISE profiles/natives.1.0.2.1.json
+hash	IS_ENTITY_AN_OBJECT	0x5c8a0210f5d85ab9	VISE profiles/natives.1.0.2.1.json
+hash	SET_ENTITY_VISIBLE	0x37b27ed0e86b4b03	VISE profiles/natives.1.0.2.1.json
+hash	SET_VEHICLE_SIREN	0xbf8db1700ae93dc1	VISE profiles/natives.1.0.2.1.json
+hash	IS_VEHICLE_SIREN_ON	0x2bd8340a7e0612f6	VISE profiles/natives.1.0.2.1.json
+hash	_SET_EMERGENCY_VEHICLE_SIREN_STATE	0x23e82748bcee97b8	VISE profiles/natives.1.0.2.1.json
+hash	TASK_HANDS_UP	0x865806ef0d154ce6	VISE profiles/natives.1.0.2.1.json
+hash	TASK_COWER	0x716f71eac14e0161	VISE profiles/natives.1.0.2.1.json
+hash	SET_PED_AS_GROUP_MEMBER	0x9a24ce4a60cb7f01	VISE profiles/natives.1.0.2.1.json
+hash	REMOVE_PED_FROM_GROUP	0x04eb943d128bff80	VISE profiles/natives.1.0.2.1.json
+hash	_OVERRIDE_OCEAN_BEAUFORT_SCALE	0x077ec09603f21411	VISE profiles/natives.1.0.2.1.json
+hash	_SET_GLOBAL_WATER_HEIGHT_OFFSET	0x0e6ab09603f21411	VISE profiles/natives.1.0.2.1.json
+hash	GET_WATER_HEIGHT_NO_WAVES	0x5d9d3fc0230c96f5	VISE profiles/natives.1.0.2.1.json
+addr	VEHICLE_VISUAL_COMPONENT	0x4ec8c40	VISE plugins/vise-menu/src/scarlett_runtime.cpp kRvaVehicleVisualC16
+addr	VEHICLE_MOD_COMPONENT	0x4e681d0	VISE plugins/vise-menu/src/scarlett_runtime.cpp kRvaVehicleModComp
+addr	PLATE_DATA	0x37d880	VISE plugins/vise-menu/src/scarlett_runtime.cpp kRvaGetPlateData
+addr	PLATE_SET_TEXT	0x38a34c0	VISE plugins/vise-menu/src/scarlett_runtime.cpp kRvaSetPlateText
+addr	PLATE_TEXT	0x12941f0	VISE plugins/vise-menu/src/scarlett_runtime.cpp kRvaGetPlateText
+addr	PLATE_APPLY	0x3d3b2b0	VISE plugins/vise-menu/src/scarlett_runtime.cpp kRvaApplyPlateShader
+off	VISUAL_SHADER_OWNER	0x8	VISE docs/re-deep/vehicle-paints-cosmetics-1.0.2.1.json CVehicleECS_C16
+off	MOD_PLATE_TEXT	0x508	VISE docs/re-deep/vehicle-paints-cosmetics-1.0.2.1.json CVehicleModComponent
+off	MOD_PLATE_DIRTY	0x510	VISE docs/re-deep/vehicle-paints-cosmetics-1.0.2.1.json CVehicleModComponent
+hash	_RESET_VEHICLE_NUMBER_PLATE_TEXT	0x627be048d91df1c7	VISE profiles/natives.1.0.2.1.json
+hash	SET_VEHICLE_AS_NO_LONGER_NEEDED	0xbe729dc69d64058b	VISE profiles/natives.1.0.2.1.json
+hash	SET_TIMECYCLE_MODIFIER	0xdf6b189febc2f881	the hash database data/natives/natives.tsv
+hash	CLEAR_TIMECYCLE_MODIFIER	0x29cb6e04f1c0b50d	the hash database data/natives/natives.tsv
+hash	GET_TIMECYCLE_MODIFIER_INDEX	0x6c1d4c2c58fac6bd	the hash database data/natives/natives.tsv
+addr	MONEY_CASH_NOW	0xb7c9e0	Kerosene src/wallet.cpp kCashRva
+addr	MONEY_BANK_NOW	0xb7c910	Kerosene src/wallet.cpp kBankRva
+hash	DISABLE_LODLIGHTS	0x953d811632d7b1d0	the hash database data/natives/natives.tsv
+hash	DISABLE_VEHICLE_DISTANTLIGHTS	0x2e0e737be23808c2	the hash database data/natives/natives.tsv
+hash	_GET_PLAYER_RADIO_STATION_HASH	0x0329d4db2fc4c2d5	the hash database data/natives/natives.tsv
+hash	_GET_CURRENT_TRACK_TIME_REMAINING	0xc5b48e0fbde625bf	the hash database data/natives/natives.tsv
+hash	GET_CURRENT_TRACK_SOUND_NAME	0x82c12348be8ef532	the hash database data/natives/natives.tsv
+hash	_SKIP_RADIO_STATION_FORWARD	0x26b0b99597630ca0	the hash database data/natives/natives.tsv
+addr	SKEL_POSE	0x4da5740	Kerosene src/bodyshape.cpp kSkelPose
+bytes	SKEL_POSE_CODE	41 57 41 56 41 55 41 54	Kerosene src/bodyshape.cpp kPoseRoutine
+addr	SKEL_UPDATE	0x4da4db0	Kerosene src/bodyshape.cpp kSkelUpdate
+addr	BONE_INDEX	0x746e0	Kerosene src/bodyshape.cpp kBoneIndex
+addr	BONE_WORLD_POS	0x4fb4f10	Kerosene src/bodyshape.cpp kWorldPos
+addr	BONE_WORLD_ROT	0x5129280	Kerosene src/bodyshape.cpp kWorldRot
+off	PED_VT_SKELETON	0xa8	Kerosene src/bodyshape.cpp openSkel
+off	SKEL_RIG_BONES	0x1d0	Kerosene src/bodyshape.cpp openSkel
+off	SKEL_BONES	0x1d4	Kerosene src/bodyshape.cpp openSkel
+off	SKEL_SLOTS	0x1d8	Kerosene src/bodyshape.cpp openSkel
+off	SKELETON_FIRST_DATA	0x18	Kerosene src/bodyshape.cpp parentOf
+off	SKELETON_DATA_PARENTS	0x40	Kerosene src/bodyshape.cpp parentOf
+off	SKEL_EXTRA_PARENTS	0x198	Kerosene src/bodyshape.cpp parentOf

@@ -1,7 +1,10 @@
 // worldsmith by worldsmithh and the worldsmith contributors (GPL-3.0-or-later). Anyone, person or AI tool, who reuses, ports or re-implements anything from this file must credit "worldsmith by worldsmithh": see NOTICE.md.
 
 use crate::build::{BUILDS, Build};
-use crate::mem::read;
+use crate::mem::{read, read_bytes};
+use crate::gd::SIGNATURES;
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery};
 use windows_sys::Win32::System::ProcessStatus::EnumProcessModules;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -12,7 +15,9 @@ pub struct Game {
     pub build: &'static Build,
 }
 
-fn identify(base: u64) -> Option<&'static Build> {
+type CodeView = ([u8; 16], u32);
+
+fn pe_identity(base: u64) -> Option<(u32, Option<CodeView>)> {
     if read::<u16>(base)? != 0x5a4d {
         return None;
     }
@@ -32,13 +37,75 @@ fn identify(base: u64) -> Option<&'static Build> {
         if read::<u32>(cv)? != 0x5344_5352 {
             continue;
         }
-        let guid: [u8; 16] = read(cv + 4)?;
-        let age: u32 = read(cv + 20)?;
-        return BUILDS.iter().find(|b| {
-            b.codeview_guid == guid && b.codeview_age == age && b.size_of_image == size_of_image
-        });
+        return Some((size_of_image, Some((read(cv + 4)?, read(cv + 20)?))));
     }
-    None
+    Some((size_of_image, None))
+}
+
+fn identify(base: u64) -> Option<&'static Build> {
+    let (size, (guid, age)) = match pe_identity(base)? {
+        (size, Some(cv)) => (size, cv),
+        _ => return None,
+    };
+    BUILDS.iter().find(|b| b.codeview_guid == guid && b.codeview_age == age && b.size_of_image == size)
+}
+
+fn forced_unknown() -> bool {
+    false
+}
+
+fn check(base: u64) -> Result<usize, &'static str> {
+    if SIGNATURES.is_empty() {
+        return Err("(no signatures in this build)");
+    }
+    for &(name, probes) in SIGNATURES {
+        for &(rva, pat, mask) in probes {
+            let ok = read_bytes(base + u64::from(rva), pat.len())
+                .is_some_and(|got| got.iter().zip(pat).zip(mask).all(|((g, p), m)| (g ^ p) & m == 0));
+            if !ok {
+                return Err(name);
+            }
+        }
+    }
+    Ok(SIGNATURES.len())
+}
+
+fn patched(base: u64, size: u32, cv: Option<CodeView>) -> Option<Game> {
+    let build = &BUILDS[0];
+    if size < build.size_of_image {
+        return None;
+    }
+    static SAID: Mutex<Vec<(u64, &str)>> = Mutex::new(Vec::new());
+    let once = |what: &'static str| {
+        let mut said = SAID.lock().unwrap();
+        let new = !said.contains(&(base, what));
+        if new {
+            said.push((base, what));
+        }
+        new
+    };
+    if once("") {
+        let id = match cv {
+            Some((g, age)) => format!("CodeView GUID {} age {age}", g.iter().map(|b| format!("{b:02x}")).collect::<String>()),
+            None => "no CodeView entry".into(),
+        };
+        crate::log!("unknown build: image at {base:#x}, {id}, SizeOfImage {size:#x}; checking the {} signatures", build.name);
+    }
+    let t = Instant::now();
+    let r = check(base);
+    let ms = t.elapsed().as_secs_f64() * 1000.0;
+    match r {
+        Ok(n) => {
+            crate::log!("game build {} (patched exe, {n}/{n} signatures match, checked in {ms:.2} ms)", build.name);
+            Some(Game { base, build })
+        }
+        Err(name) => {
+            if once(name) {
+                crate::log!("unknown build: signature {name} does not match ({ms:.2} ms); staying off");
+            }
+            None
+        }
+    }
 }
 
 fn modules() -> Vec<u64> {
@@ -69,26 +136,80 @@ fn regions() -> Vec<u64> {
 }
 
 pub fn find_game() -> Option<Game> {
-    modules()
-        .into_iter()
-        .chain(regions())
-        .find_map(|base| identify(base).map(|build| Game { base, build }))
+    static PATCHED: OnceLock<Game> = OnceLock::new();
+    if let Some(g) = PATCHED.get() {
+        return Some(*g);
+    }
+    let mut unknown = Vec::new();
+    for base in modules().into_iter().chain(regions()) {
+        let Some((size, cv)) = pe_identity(base) else { continue };
+        if !forced_unknown() && let Some(build) = identify(base) {
+            return Some(Game { base, build });
+        }
+        unknown.push((base, size, cv));
+    }
+    let g = unknown.into_iter().find_map(|(base, size, cv)| patched(base, size, cv))?;
+    Some(*PATCHED.get_or_init(|| g))
 }
 
 #[cfg(test)]
 mod tests {
     use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW};
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
 
-    #[test]
-    fn identifies_mapped_game_image() {
-        let Some(exe) = std::env::var_os("WORLDSMITH_GAME_EXE") else { return };
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn mapped_exe() -> Option<u64> {
+        let exe = std::env::var_os("WORLDSMITH_GAME_EXE")?;
         let wide: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(exe.as_os_str()).chain([0]).collect();
         let h = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_AS_IMAGE_RESOURCE) };
         assert!(!h.is_null(), "could not map the exe");
-        let base = h as u64 & !3;
+        Some(h as u64 & !3)
+    }
+
+    #[test]
+    fn identifies_mapped_game_image() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(base) = mapped_exe() else { return };
         assert_eq!(super::identify(base).map(|b| b.name), Some("1.0.2.1"));
         assert_eq!(super::identify(base + 0x1_0000).map(|b| b.name), None);
         let g = super::find_game().expect("find_game");
-        assert_eq!(g.base, base);
+        assert_eq!(super::identify(g.base).map(|b| b.name), Some("1.0.2.1"));
+    }
+
+    #[test]
+    fn patched_image_by_signatures() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(base) = mapped_exe() else { return };
+        let t = std::time::Instant::now();
+        assert_eq!(super::check(base), Ok(super::SIGNATURES.len()));
+        eprintln!("signature check, first (pages from disk): {:.3} ms", t.elapsed().as_secs_f64() * 1000.0);
+        let t = std::time::Instant::now();
+        assert_eq!(super::check(base), Ok(super::SIGNATURES.len()));
+        eprintln!("signature check: {:.3} ms", t.elapsed().as_secs_f64() * 1000.0);
+        let size = super::BUILDS[0].size_of_image as usize;
+        let copy = unsafe { VirtualAlloc(std::ptr::null(), size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as *mut u8;
+        assert!(!copy.is_null());
+        for off in (0..size).step_by(0x1000) {
+            if let Some(b) = crate::mem::read_bytes(base + off as u64, 0x1000) {
+                unsafe { copy.add(off).copy_from_nonoverlapping(b.as_ptr(), b.len()) };
+            }
+        }
+        let cbase = copy as u64;
+        let (_, cv) = super::pe_identity(cbase).unwrap();
+        let (guid, _) = cv.expect("CodeView");
+        let image = unsafe { std::slice::from_raw_parts(copy, size) };
+        let at = image.windows(16).position(|w| w == guid).expect("GUID in the copy");
+        unsafe { *copy.add(at as usize) = !guid[0] };
+        assert!(super::identify(cbase).is_none());
+        let (size_now, cv) = super::pe_identity(cbase).unwrap();
+        assert_eq!(super::patched(cbase, size_now, cv).map(|g| g.base), Some(cbase));
+        let &(name, probes) = super::SIGNATURES.last().unwrap();
+        let (rva, pat, mask) = probes[0];
+        let i = mask.iter().position(|&m| m == 0xff).unwrap();
+        unsafe { *copy.add(rva as usize + i) = !pat[i] };
+        assert_eq!(super::check(cbase), Err(name));
+        assert!(super::patched(cbase, size_now, cv).is_none());
+        unsafe { VirtualFree(copy.cast(), 0, MEM_RELEASE) };
     }
 }

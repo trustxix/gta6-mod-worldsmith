@@ -118,7 +118,7 @@ pub fn refresh(g: &Game) {
             cash[k] += read::<i64>(i.ptr + crate::gd::ITEM_COUNT).unwrap_or(0);
         }
     }
-    let bank: i64 = bank_stacks(&all).iter().map(|x| x.1).sum();
+    let bank: i64 = balance(g, 1).unwrap_or_else(|| bank_stacks(&all).iter().map(|x| x.1).sum());
     *BALANCES.lock().unwrap() = tr("cash ${a} / ${b}, bank ${bank}").replacen("{a}", &cash[0].to_string(), 1).replacen("{b}", &cash[1].to_string(), 1).replacen("{bank}", &bank.to_string(), 1);
 }
 
@@ -161,5 +161,48 @@ mod tests {
         assert_eq!(character_of(&all, 4), Some(1));
         assert_eq!(character_of(&all, 7), None);
         assert_eq!(bank_stacks(&all).iter().map(|x| x.0).collect::<Vec<_>>(), [8]);
+    }
+}
+
+static LOCK_CASH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+fn balance(g: &Game, k: usize) -> Option<i64> {
+    let f = g.base + [crate::gd::MONEY_CASH_NOW, crate::gd::MONEY_BANK_NOW][k];
+    crate::gamethread::call(move || unsafe { std::mem::transmute::<u64, unsafe extern "system" fn() -> i64>(f)() })
+}
+
+pub fn lock(g: &Game) -> String {
+    if LOCK_CASH.swap(-1, Ordering::Relaxed) >= 0 {
+        return format!("{}: {}", tr("Lock cash"), tr("off"));
+    }
+    match balance(g, 0) {
+        Some(v) if v > 0 => {
+            LOCK_CASH.store(v, Ordering::Relaxed);
+            format!("{}: ${v}", tr("Lock cash"))
+        }
+        _ => tr("No cash to hold: get some first").into(),
+    }
+}
+
+pub fn lock_label() -> String {
+    match LOCK_CASH.load(Ordering::Relaxed) {
+        v if v >= 0 => format!("{}: ${v}", tr("Lock cash")),
+        _ => format!("{}: {}", tr("Lock cash"), tr("off")),
+    }
+}
+
+pub fn install(g: &Game) {
+    crate::events::on(g, crate::events::Event::InventoryChanged, on_inventory);
+}
+
+fn on_inventory(g: &Game) {
+    let c = LOCK_CASH.load(Ordering::Relaxed);
+    if c < 0 {
+        return;
+    }
+    let Ok(ped) = crate::game::player_ped(g) else { return };
+    if let Some(now) = balance(g, 0).filter(|&now| now < c) {
+        let back = u32::try_from(c - now).unwrap_or(u32::MAX);
+        crate::log!("wallet: cash {now} under the lock {c}: {back} back: {}", crate::spawn::give_cash(g, ped, back));
     }
 }

@@ -118,7 +118,7 @@ fn put_on(g: &Game, ped: [u64; 2], id: u64, flags: u64, cells: impl FnOnce(u32) 
 }
 
 pub fn next_outfit(g: &Game) -> String {
-    let Some((e, ped, player)) = target(g, false) else { return tr("nobody").into() };
+    let Some((e, ped, player)) = target(g, false) else { return tr("Nobody close enough").into() };
     if player {
         return tr("outfits: spawn a person or stand within 3 m of one (yours come from the wardrobe)").into();
     }
@@ -131,8 +131,8 @@ pub fn next_outfit(g: &Game) -> String {
     let o = u64::from(list[i]);
     OFF.lock().unwrap().retain(|x| x.0 != ped);
     let ok = put_on(g, ped, REQUEST_OUTFIT_FROM_PED, 0, move |t| vec![ped[0], ped[1], o, 0, u64::from(t)]);
-    let text = if ok { tr("{who}: outfit {i} of {n}") } else { tr("{who}: outfit {i} of {n} (not applied)") };
-    text.replacen("{who}", &label(g, e, false), 1).replacen("{i}", &(i + 1).to_string(), 1).replacen("{n}", &list.len().to_string(), 1)
+    let text = tr("{who}: outfit {i} of {n}").replacen("{who}", &label(g, e, false), 1).replacen("{i}", &(i + 1).to_string(), 1).replacen("{n}", &list.len().to_string(), 1);
+    if ok { text } else { format!("{text} ({})", tr("Not put on")) }
 }
 
 const COLLECTION_TASK: u64 = 0xAF22_FD63_D109_E336;
@@ -167,11 +167,11 @@ pub fn my_outfits(g: &Game) -> Vec<(u64, String)> {
 }
 
 pub fn step_mine(g: &Game, d: isize) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
     let m = model_of(me);
     let n = outfits(g, m).len();
     if n == 0 {
-        return tr("no such outfit").into();
+        return tr("Nothing found").into();
     }
     let (nm, k) = *NOW.lock().unwrap();
     let at = if nm == m && k > 0 { k as isize - 1 } else if d > 0 { -1 } else { n as isize };
@@ -183,7 +183,7 @@ pub fn is_now(k: usize) -> bool {
 }
 
 pub fn wear_mine(g: &Game, k: usize) -> String {
-    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let Some((e, ped, _)) = target(g, true) else { return tr("No character is played").into() };
     let m = model_of(e);
     let old = BEFORE.lock().unwrap().take_if(|b| b.0 != m);
     if let Some((_, c)) = old {
@@ -194,16 +194,16 @@ pub fn wear_mine(g: &Game, k: usize) -> String {
         let ok = wear_collection(g, ped, c);
         release_collection(c);
         *NOW.lock().unwrap() = (m, 0);
-        return if ok { tr("back in what you wore before").into() } else { tr("could not put it back").into() };
+        return if ok { tr("What you wore before").into() } else { tr("Not done").into() };
     }
     let list = outfits(g, m);
-    let Some(&o) = list.get(k - 1) else { return tr("no such outfit").into() };
+    let Some(&o) = list.get(k - 1) else { return tr("Nothing found").into() };
     keep_before(ped, m);
     let ok = put_on(g, ped, REQUEST_OUTFIT_FROM_PED, 0, move |t| vec![ped[0], ped[1], u64::from(o), 0, u64::from(t)]);
     if ok {
         *NOW.lock().unwrap() = (m, k);
     }
-    format!("{} {k}/{}{}", tr("Outfit"), list.len(), if ok { String::new() } else { format!(" ({})", tr("not put on")) })
+    format!("{} {k}/{}{}", tr("Outfit"), list.len(), if ok { String::new() } else { format!(" ({})", tr("Not put on")) })
 }
 
 const INSERT_COLLECTION_ITEM: u64 = crate::gd::INSERT_COLLECTION_ITEM;
@@ -223,7 +223,7 @@ pub fn put_item(g: &Game, ped: [u64; 2], kit: u32, var: u32) -> Result<(), &'sta
         Some(Ok(c))
     })
     .flatten()
-    .ok_or(tr("no script thread"))??;
+    .ok_or(tr("the game did not answer"))??;
     let ok = wear_collection(g, ped, c);
     release_collection(c);
     if ok { Ok(()) } else { Err(tr("the game refused it")) }
@@ -316,7 +316,12 @@ pub fn note_worn(g: &Game) -> Option<&'static str> {
 }
 
 pub(crate) fn grown(g: &Game, e: u64) -> bool {
-    crate::people::adult(g, model_of(e)) || crate::scriptthread::call(crate::character::lead).flatten().is_some()
+    let m = model_of(e);
+    let ok = crate::people::adult(g, m) || crate::scriptthread::call(crate::character::lead).flatten().is_some();
+    if !ok {
+        crate::swap::refused("adult check", &format!("model {m:016x} is not a named adult and the player is not a lead"));
+    }
+    ok
 }
 
 fn hold_wardrobe(g: &Game, model: u64) -> Result<(), &'static str> {
@@ -331,17 +336,92 @@ fn hold_wardrobe(g: &Game, model: u64) -> Result<(), &'static str> {
         drop(w);
         release_all(vec![o]);
     }
-    let Some(&o) = outfits(g, model).first() else { return Err(tr("its wardrobe was not found")) };
+    let Some(&o) = outfits(g, model).first() else { return Err(tr("The wardrobe was not found")) };
     let want = || crate::scriptspawn::owns(OUTFIT_TASK);
     let (h, _) = crate::scriptspawn::run_task(g, want, OUTFIT_TASK, REQUEST_OUTFIT_FROM_MODEL, move |t| vec![model, u64::from(o), 0, u64::from(t)])
         .filter(|(h, _)| h[0] as u32 != 0)
-        .ok_or(tr("the item's wardrobe did not load"))?;
+        .ok_or(tr("The wardrobe was not found"))?;
     WARDROBES.lock().unwrap().push((model, h));
     Ok(())
 }
 
 pub fn toggle_item(g: &Game, kit: u32) -> String {
+    if let Some(d) = *DRESSING.lock().unwrap() {
+        return toggle_on_person(g, d, kit);
+    }
     toggle_variant(g, kit, BASE_VARIANT)
+}
+
+static DRESSING: Mutex<Option<(u64, [u64; 2], u64, u32)>> = Mutex::new(None);
+
+pub fn dress_person(g: &Game, e: u64) -> Option<&'static str> {
+    let m = model_of(e);
+    if !crate::people::adult(g, m) {
+        return None;
+    }
+    let base = g.base;
+    let ped = crate::scriptthread::call(move || crate::scriptthread::handle_of(base, e)).filter(|h| h[0] != 0)?;
+    let before = match *DRESSING.lock().unwrap() {
+        Some(d) if d.1 == ped && d.2 == m => d.3,
+        _ => equipped(ped),
+    };
+    *DRESSING.lock().unwrap() = Some((e, ped, m, before));
+    *WORN.lock().unwrap() = worn(g, e, true).iter().map(|x| x.0).collect();
+    Some(match parts(g, e).0 {
+        FEMALE_UPPER => "w",
+        MALE_UPPER => "m",
+        _ => "wm",
+    })
+}
+
+pub fn worn_of(g: &Game, e: u64, kits: &[u32]) -> String {
+    let w = worn(g, e, true);
+    format!("{} kits; {}", w.len(), kits.iter().map(|k| format!("{k:08x}:{}", u8::from(w.iter().any(|x| x.0 == *k)))).collect::<Vec<_>>().join(" "))
+}
+
+pub fn dress_me() {
+    *DRESSING.lock().unwrap() = None;
+}
+
+fn toggle_on_person(g: &Game, (e, ped, m, _): (u64, [u64; 2], u64, u32), kit: u32) -> String {
+    let alive = crate::scriptthread::call(move || native(crate::gd::IS_PED_DEAD_OR_DYING, &[ped[0], ped[1], 1]).is_some_and(|r| r[0] & 0xff == 0)) == Some(true);
+    if model_of(e) != m || !alive {
+        dress_me();
+        return tr("That NPC is gone").into();
+    }
+    let note = |g: &Game| *WORN.lock().unwrap() = worn(g, e, true).iter().map(|x| x.0).collect();
+    if worn(g, e, true).iter().any(|x| x.0 == kit) {
+        take_off(ped, kit);
+        crate::nap(std::time::Duration::from_millis(300));
+        note(g);
+        return tr("Taken off").into();
+    }
+    let mut slot = slot_of(g, kit);
+    let owner = owner_of(kit);
+    if slot == 0 && owner != 0 {
+        if let Err(e) = hold_wardrobe(g, owner) {
+            return format!("{}: {e}", tr("Not put on"));
+        }
+        slot = slot_of(g, kit);
+    }
+    if slot == 0 {
+        return format!("{}: {}", tr("Not put on"), tr("The wardrobe was not found"));
+    }
+    for p in parts(g, e).1.iter().filter(|p| p.2 == slot && p.0 != kit) {
+        take_off(ped, p.0);
+    }
+    let ok = put_on(g, ped, REQUEST_OUTFIT_FOR_PED_FROM_KIT, 1, move |t| vec![ped[0], ped[1], u64::from(kit), u64::from(BASE_VARIANT), 0, u64::from(t)]);
+    crate::nap(std::time::Duration::from_millis(300));
+    note(g);
+    if ok && is_worn(kit) { tr("Put on").into() } else { format!("{}: {}", tr("Not put on"), tr("the game refused it")) }
+}
+
+pub fn person_outfit_back(g: &Game, e: u64) -> String {
+    let base = g.base;
+    let Some(ped) = crate::scriptthread::call(move || crate::scriptthread::handle_of(base, e)) else { return tr("That NPC is gone").into() };
+    let d = *DRESSING.lock().unwrap();
+    let Some((_, _, _, o)) = d.filter(|d| d.1 == ped) else { return tr("Nothing changed on them").into() };
+    if wear_hash(g, ped, o) { tr("Their own clothes back").into() } else { tr("the game refused it").into() }
 }
 
 pub fn worn_pieces(g: &Game) -> Vec<(u64, String)> {
@@ -363,7 +443,7 @@ pub fn worn_pieces(g: &Game) -> Vec<(u64, String)> {
 }
 
 pub fn toggle_variant(g: &Game, kit: u32, var: u32) -> String {
-    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let Some((e, ped, _)) = target(g, true) else { return tr("No character is played").into() };
     if !grown(g, e) {
         return tr("Not available for this character").into();
     }
@@ -393,7 +473,7 @@ pub fn toggle_variant(g: &Game, kit: u32, var: u32) -> String {
         slot = slot_of(g, kit);
     }
     if slot == 0 {
-        return format!("{}: {}", tr("Not put on"), tr("its wardrobe is not known"));
+        return format!("{}: {}", tr("Not put on"), tr("The wardrobe was not found"));
     }
     let same: Vec<u32> = parts(g, e).1.iter().filter(|p| p.2 == slot && p.0 != kit).map(|p| p.0).collect();
     let mut r = change(g, ped, &same, &[(kit, var)]);
@@ -531,7 +611,7 @@ pub fn wear_outfit(g: &Game, ped: [u64; 2], model: u64, nth: usize) {
 }
 
 pub fn remove_piece(g: &Game) -> String {
-    let Some((e, ped, player)) = target(g, false) else { return tr("nobody").into() };
+    let Some((e, ped, player)) = target(g, false) else { return tr("Nobody close enough").into() };
     if player {
         return nobody().into();
     }
@@ -562,7 +642,7 @@ fn dress(g: &Game, ped: [u64; 2], kits: &[(u32, u32)]) -> usize {
 }
 
 pub fn put_back(g: &Game) -> String {
-    let Some((e, ped, player)) = target(g, false) else { return tr("nobody").into() };
+    let Some((e, ped, player)) = target(g, false) else { return tr("Nobody close enough").into() };
     if player {
         return nobody().into();
     }
@@ -649,7 +729,7 @@ pub fn wear_hash(g: &Game, ped: [u64; 2], o: u32) -> bool {
     o != 0 && put_on(g, ped, REQUEST_OUTFIT_FROM_PED, 0, move |t| vec![ped[0], ped[1], u64::from(o), 0, u64::from(t)])
 }
 
-fn entity_of(g: &Game, h: [u64; 2]) -> Option<u64> {
+pub(crate) fn entity_of(g: &Game, h: [u64; 2]) -> Option<u64> {
     let me = crate::game::player_ped(g).ok()?;
     let near = crate::people::peds_near(g, me, crate::game::world_position(me)?, 100.0);
     let base = g.base;
@@ -657,7 +737,7 @@ fn entity_of(g: &Game, h: [u64; 2]) -> Option<u64> {
 }
 
 pub fn toggle(g: &Game) -> String {
-    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let Some((e, ped, _)) = target(g, true) else { return tr("No character is played").into() };
     note_player(g);
     note_worn(g);
     if active() {
@@ -672,7 +752,7 @@ pub fn toggle(g: &Game) -> String {
         if let Some(p) = my_file() {
             let _ = std::fs::remove_file(p);
         }
-        return tr("your clothes: {n}/{total} pieces back on").replacen("{n}", &n.to_string(), 1).replacen("{total}", &off.len().to_string(), 1);
+        return tr("{n}/{total} pieces back on").replacen("{n}", &n.to_string(), 1).replacen("{total}", &off.len().to_string(), 1);
     }
     note_worn(g);
     if let Some(p) = pre_file() {
@@ -775,7 +855,7 @@ pub fn worn_dump(g: &Game, me: bool) -> String {
 }
 
 pub fn wear_near(g: &Game, kit: u32, var: u32, flags: u64) -> String {
-    let Some((_, ped, player)) = target(g, false) else { return tr("nobody near").into() };
+    let Some((_, ped, player)) = target(g, false) else { return tr("Nobody close enough").into() };
     if player {
         return tr("nearest is the player: use wear").into();
     }
@@ -784,7 +864,7 @@ pub fn wear_near(g: &Game, kit: u32, var: u32, flags: u64) -> String {
 }
 
 pub fn near(g: &Game, what: &str, kit: u32) -> String {
-    let Some((e, ped, false)) = target(g, false) else { return tr("nobody near").into() };
+    let Some((e, ped, false)) = target(g, false) else { return tr("Nobody close enough").into() };
     match what {
         "undress" => format!("{} off, detail {:08x?}", undress(g, e, ped), ADDED.lock().unwrap().iter().filter(|x| x.0 == ped).map(|x| x.1).collect::<Vec<_>>()),
         "dress" => format!("{} back on", dress_back(g, ped)),
@@ -800,7 +880,7 @@ pub fn guard_entities(g: &Game) -> String {
 }
 
 pub fn reown(g: &Game, i: usize, flags: u64) -> String {
-    let Some(&h) = crate::people::guards().get(i) else { return tr("no such guard").into() };
+    let Some(&h) = crate::people::guards().get(i) else { return tr("Nothing found").into() };
     let Some(e) = entity_of(g, h) else { return tr("guard not near").into() };
     let list = outfits(g, model_of(e));
     crate::log!("outfit: guard {i} equipped {:08x}, model outfits {list:08x?}", equipped(h));
@@ -810,7 +890,7 @@ pub fn reown(g: &Game, i: usize, flags: u64) -> String {
 }
 
 pub fn plain_guard(i: usize) -> String {
-    let Some(&h) = crate::people::guards().get(i) else { return tr("no such guard").into() };
+    let Some(&h) = crate::people::guards().get(i) else { return tr("Nothing found").into() };
     let mut all = ADDED.lock().unwrap();
     let mine: Vec<u32> = all.iter().filter(|x| x.0 == h).map(|x| x.1).collect();
     all.retain(|x| x.0 != h);
@@ -820,7 +900,7 @@ pub fn plain_guard(i: usize) -> String {
 }
 
 pub fn detail_guard(g: &Game, i: usize) -> String {
-    let Some(&h) = crate::people::guards().get(i) else { return tr("no such guard").into() };
+    let Some(&h) = crate::people::guards().get(i) else { return tr("Nothing found").into() };
     let Some(e) = entity_of(g, h) else { return tr("guard not near").into() };
     add_detail(g, e, h);
     format!("guard {i}: {:08x?}", ADDED.lock().unwrap().iter().filter(|x| x.0 == h).map(|x| x.1).collect::<Vec<_>>())
@@ -828,7 +908,7 @@ pub fn detail_guard(g: &Game, i: usize) -> String {
 
 pub fn wear_at(g: &Game, e: u64, kit: u32, var: u32, flags: u64) -> String {
     let base = g.base;
-    let Some(ped) = crate::scriptthread::call(move || crate::scriptthread::handle_of(base, e)) else { return tr("no handle").into() };
+    let Some(ped) = crate::scriptthread::call(move || crate::scriptthread::handle_of(base, e)) else { return tr("Nothing found").into() };
     if kit == 0 {
         return "usage".into();
     }
@@ -842,7 +922,7 @@ pub fn wear_at(g: &Game, e: u64, kit: u32, var: u32, flags: u64) -> String {
 
 pub fn strip_at(g: &Game, e: u64, on: bool) -> String {
     let base = g.base;
-    let Some(ped) = crate::scriptthread::call(move || crate::scriptthread::handle_of(base, e)) else { return tr("no handle").into() };
+    let Some(ped) = crate::scriptthread::call(move || crate::scriptthread::handle_of(base, e)) else { return tr("Nothing found").into() };
     if on {
         return format!("{} back on", dress_back(g, ped));
     }
@@ -881,7 +961,7 @@ pub fn tone_dump(g: &Game, e: u64, kits: &[u32]) -> String {
 }
 
 pub fn wear(g: &Game, kit: u32, var: u32) -> String {
-    let Some((_, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let Some((_, ped, _)) = target(g, true) else { return tr("No character is played").into() };
     format!("{} on", dress(g, ped, &[(kit, var)]))
 }
 
@@ -1237,7 +1317,7 @@ pub fn look_is_now(k: usize) -> bool {
 pub fn step_look(g: &Game, d: isize) -> String {
     let filled: Vec<usize> = looks().iter().enumerate().filter(|x| x.1.is_some()).map(|x| x.0).collect();
     if filled.is_empty() {
-        return tr("no saved looks yet").into();
+        return tr("none saved").into();
     }
     let now = LOOK_NOW.load(std::sync::atomic::Ordering::Relaxed);
     let at = filled.iter().position(|&k| k + 1 == now).map_or(if d > 0 { -1 } else { filled.len() as isize }, |i| i as isize);
@@ -1249,7 +1329,7 @@ pub fn look_label(k: usize) -> String {
 }
 
 pub fn look_activate(g: &Game, k: usize, over: bool) -> String {
-    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let Some((e, ped, _)) = target(g, true) else { return tr("No character is played").into() };
     let m = model_of(e);
     let saved = looks().get(k).cloned().flatten();
     match saved {
@@ -1302,13 +1382,13 @@ pub fn invisible() -> bool {
 }
 
 pub fn toggle_invisible(g: &Game) -> String {
-    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let Some((e, ped, _)) = target(g, true) else { return tr("No character is played").into() };
     let kept = INVISIBLE.lock().unwrap().take();
     if let Some((_, c)) = kept {
         let ok = wear_collection(g, ped, c);
         release_collection(c);
         note_worn(g);
-        return if ok { format!("{}: {}", tr("Invisible body"), tr("off")) } else { tr("could not put it back").into() };
+        return if ok { format!("{}: {}", tr("Invisible body"), tr("off")) } else { tr("Not done").into() };
     }
     let all = worn(g, e, true);
     let clothes: Vec<(u32, u32)> = all.iter().filter(|x| x.2 != 0).map(|x| (x.0, x.1)).collect();
@@ -1367,7 +1447,7 @@ pub fn skin_pieces(g: &Game) -> Vec<(u64, String)> {
 }
 
 pub fn toggle_skin(g: &Game, kit: u32, var: u32) -> String {
-    let Some((e, ped, _)) = target(g, true) else { return tr("no player").into() };
+    let Some((e, ped, _)) = target(g, true) else { return tr("No character is played").into() };
     if !grown(g, e) {
         return tr("Not available for this character").into();
     }

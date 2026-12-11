@@ -272,7 +272,10 @@ fn carried(g: &Game) -> Vec<u32> {
 
 pub static CARRY: AtomicBool = AtomicBool::new(false);
 const CARRY_FIELDS: [u64; 7] = [crate::gd::CARRY_LIMIT_0, crate::gd::CARRY_LIMIT_1, crate::gd::CARRY_LIMIT_2, crate::gd::CARRY_DEFAULT_0, crate::gd::CARRY_DEFAULT_1, crate::gd::CARRY_MAX_0, crate::gd::CARRY_MAX_1];
-const LIFT: i32 = 0x100;
+const CARRY_CAP: i32 = 50;
+const OLD_LIFT: i32 = 0x100;
+const CARRY_GAME: [i32; 7] = [1, 2, 2, 2, 2, 50, 50];
+static CARRY_ORIG: std::sync::Mutex<Option<[i32; 7]>> = std::sync::Mutex::new(None);
 
 fn lift(g: &Game, on: bool) -> bool {
     let (b, Some(ped)) = (g.base, crate::game::player_ped(g).ok()) else { return false };
@@ -280,25 +283,27 @@ fn lift(g: &Game, on: bool) -> bool {
         return false;
     }
     let id = read::<u32>(ped + crate::gd::PED_ENTITY_ID).unwrap_or(0);
-    crate::gamethread::call(move || unsafe {
+    let orig = *CARRY_ORIG.lock().unwrap();
+    let r = crate::gamethread::call(move || unsafe {
         let get: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(b + INVENTORY_GET.0);
         let inv = get(id);
         if !crate::mem::ptr_ok(inv) {
-            return false;
+            return None;
         }
-        for f in CARRY_FIELDS {
-            let at = (inv + crate::gd::INVENTORY_QUERY + f) as *mut i32;
-            let v = *at;
-            let base = match v {
-                0..LIFT => v,
-                LIFT..0x200 => v - LIFT,
-                _ => continue,
-            };
-            *at = if on { base + LIFT } else { base };
+        let at = |k: usize| (inv + crate::gd::INVENTORY_QUERY + CARRY_FIELDS[k]) as *mut i32;
+        let now: [i32; 7] = std::array::from_fn(|k| *at(k));
+        let seen: [i32; 7] = std::array::from_fn(|k| if (OLD_LIFT..OLD_LIFT * 2).contains(&now[k]) { now[k] - OLD_LIFT } else { now[k] });
+        let base = orig.unwrap_or(if on { seen } else { CARRY_GAME });
+        for k in 0..7 {
+            *at(k) = if on { base[k].max(CARRY_CAP) } else { base[k] };
         }
-        true
+        Some(base)
     })
-    .unwrap_or(false)
+    .flatten();
+    if let Some(base) = r {
+        *CARRY_ORIG.lock().unwrap() = on.then_some(base);
+    }
+    r.is_some()
 }
 
 pub fn toggle_carry(g: &Game) -> String {
@@ -307,7 +312,7 @@ pub fn toggle_carry(g: &Game) -> String {
         return tr("The weapon limit was not changed (no inventory)").into();
     }
     CARRY.store(on, Ordering::Relaxed);
-    if on { tr("Carry every weapon: on").into() } else { tr("Carry every weapon: off (the game's limit again)").into() }
+    format!("{}: {}", tr("Carry every weapon"), if on { tr("on") } else { tr("off") })
 }
 
 fn ensure_carry(g: &Game) -> Option<&'static str> {
@@ -447,7 +452,7 @@ pub fn toggle_wear() -> String {
             native(SET_WEAPON_NEVER_DEGRADE, &[p[0], p[1], u64::from(on)]);
         }
     });
-    if on { tr("No weapon wear: on").into() } else { tr("No weapon wear: off").into() }
+    format!("{}: {}", tr("No weapon wear"), if on { tr("on") } else { tr("off") })
 }
 
 pub static NO_SPREAD: AtomicBool = AtomicBool::new(false);
@@ -471,22 +476,32 @@ fn patch_spread(b: u64, on: bool) -> bool {
 pub fn toggle_spread(g: &Game) -> String {
     let on = !NO_SPREAD.load(Ordering::Relaxed);
     if !patch_spread(g.base, on) {
-        return tr("Not done: the game's code is not as expected").into();
+        return format!("{}: {}", tr("Not done"), tr("this game version's code is not the one expected"));
     }
     NO_SPREAD.store(on, Ordering::Relaxed);
-    if on { tr("No bullet spread: on").into() } else { tr("No bullet spread: off").into() }
+    format!("{}: {}", tr("No bullet spread"), if on { tr("on") } else { tr("off") })
 }
 
 pub static TELEPORT: AtomicBool = AtomicBool::new(false);
 pub static NUKE: AtomicBool = AtomicBool::new(false);
 pub static FUN: AtomicUsize = AtomicUsize::new(0);
-pub const FUN_KINDS: [(&str, u64); 5] = [("Off", 0), ("Fire", 2), ("Explosion", 0), ("Water", 10), ("Firework", 21)];
+pub const FUN_KINDS: [(&str, u64); 8] = [("Off", 0), ("Fire", 2), ("Explosion", 0), ("Water", 10), ("Firework", 21), ("Airstrike", AIRSTRIKE), ("Delete people", DELETE), ("Vehicle cannon", CANNON)];
+const AIRSTRIKE: u64 = u64::MAX;
+const DELETE: u64 = u64::MAX - 1;
+const CANNON: u64 = u64::MAX - 2;
+const CANNON_CAR: u64 = 0x2e0b_7176_d197_8a5c;
+static CANNON_CARS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+const CANNON_KEEP: usize = 6;
+const CANNON_SPEED: f32 = 45.0;
+const CANNON_GAP_MS: u64 = 1000;
+static DELETE_HIT: std::sync::Mutex<Option<[u64; 2]>> = std::sync::Mutex::new(None);
 
 pub static REACH: F32 = F32::new(250.0);
 pub static NUKE_SIZE: F32 = F32::new(1.0);
 pub static NUKE_GAP: F32 = F32::new(1.5);
 pub static FUN_GAP: F32 = F32::new(0.25);
 pub static FUN_NEAR: F32 = F32::new(6.0);
+pub static DAMAGE_MULT: F32 = F32::new(3.0);
 const NUKE_KIND: u64 = 55;
 const NUKE_MIN: f32 = 30.0;
 static NEXT_NUKE: AtomicU64 = AtomicU64::new(0);
@@ -499,12 +514,12 @@ fn now_ms() -> u64 {
 
 pub fn toggle_teleport() -> String {
     let on = !TELEPORT.fetch_xor(true, Ordering::Relaxed);
-    if on { tr("Teleport gun: on").into() } else { tr("Teleport gun: off").into() }
+    format!("{}: {}", tr("Teleport gun"), if on { tr("on") } else { tr("off") })
 }
 
 pub fn toggle_nuke() -> String {
     let on = !NUKE.fetch_xor(true, Ordering::Relaxed);
-    if on { tr("Nuke bullets: on. Shoot far away, or switch Invincible on: the blast reaches far.").into() } else { tr("Nuke bullets: off").into() }
+    if on { tr("Nuke bullets: on. Shoot far away, or switch Invincible on: the blast reaches far.").into() } else { format!("{}: {}", tr("Nuke bullets"), tr("off")) }
 }
 
 pub fn step_fun(up: bool) -> String {
@@ -529,6 +544,10 @@ fn probe(p: [u64; 2], from: [f32; 3], to: [f32; 3]) -> Option<([f32; 3], [u64; 2
     (r[0] as u32 == 2 && hit & 0xff != 0).then(|| ([end.0[0], end.0[1], end.0[2]], ent))
 }
 
+pub fn probe_from_me(from: [f32; 3], to: [f32; 3]) -> Option<[u64; 2]> {
+    probe(me()?, from, to).map(|x| x.1).filter(|e| e[1] != 0)
+}
+
 pub fn aim(g: &Game) -> String {
     let Some((from, dir)) = crate::esp::view(g) else { return "no camera".into() };
     let to = [from[0] + dir[0] * 250.0, from[1] + dir[1] * 250.0, from[2] + dir[2] * 250.0];
@@ -541,7 +560,7 @@ pub fn seat_near(g: &Game, out: bool) -> String {
         return format!("{:?}", crate::scriptthread::call(|| me().map(|p| native(crate::gd::TASK_LEAVE_ANY_VEHICLE, &[p[0], p[1], 0, 0]))));
     }
     let Some(p) = crate::game::player_ped(g).ok().and_then(crate::game::world_position) else { return "no player".into() };
-    let Some(v) = crate::spawn::vehicles_near(g, [p[0], p[1]], 6.0).into_iter().next() else { return "no vehicle within 6 m".into() };
+    let Some(v) = crate::spawn::vehicles_near(g, [p[0], p[1]], 6.0).into_iter().next() else { return tr("No vehicle within {n} m").replacen("{n}", "6", 1) };
     let base = g.base;
     crate::scriptthread::call(move || me().map(|p| format!("{:?}", seat_in(p, crate::scriptthread::handle_of(base, v))))).flatten().unwrap_or_default()
 }
@@ -606,6 +625,7 @@ fn on_shot(g: &Game) {
     let view = if tp || nuke || fun != 0 { crate::esp::view(g) } else { None };
     let (reach, size, near) = (REACH.get().clamp(1.0, 5000.0), NUKE_SIZE.get().max(0.05), FUN_NEAR.get());
     let mine = crate::game::player_ped(g).ok().and_then(crate::game::world_position);
+    let guards = crate::people::guards();
     let hit = crate::scriptthread::call(move || {
         let p = me()?;
         if wear {
@@ -632,13 +652,36 @@ fn on_shot(g: &Game) {
             }
         }
         if fun != 0 && d > near {
+            log!("weapons: fun gun {}", FUN_KINDS[fun % FUN_KINDS.len()].0);
             NEXT_FUN.store(now + (FUN_GAP.get().max(0.0) * 1000.0) as u64, Ordering::Relaxed);
-            boom(at, FUN_KINDS[fun % FUN_KINDS.len()].1, 0.2);
+            match FUN_KINDS[fun % FUN_KINDS.len()].1 {
+                AIRSTRIKE => {
+                    for (dx, dy) in [(0.0, 0.0), (4.5, 0.0), (-4.5, 0.0), (0.0, 4.5), (0.0, -4.5)] {
+                        let v = crate::scriptthread::v3([at[0] + dx, at[1] + dy, at[2] + 0.3]);
+                        native(ADD_EXPLOSION, &[v[0], v[1], 0, f(1.25), 1, 0, f(0.5)]);
+                    }
+                }
+                DELETE => {
+                    let person = ent[1] != 0 && native(crate::gd::IS_ENTITY_A_PED, &ent).is_some_and(|r| r[0] & 0xff != 0) && !crate::swap::story_character(ent) && !guards.iter().any(|g| g[1] == ent[1]);
+                    if person {
+                        *DELETE_HIT.lock().unwrap() = Some(ent);
+                    }
+                }
+                CANNON => {}
+                kind => boom(at, kind, 0.2),
+            }
         }
         let car = (tp && ent[0] != 0 && native(IS_ENTITY_A_VEHICLE, &ent).is_some_and(|r| r[0] & 0xff != 0)).then(|| seat_in(p, ent));
         Some((at, dir, car))
     })
     .flatten();
+    if let Some(person) = DELETE_HIT.lock().unwrap().take() {
+        log!("weapons: delete gun: {}", crate::people::delete(person));
+    }
+    if fun != 0 && FUN_KINDS[fun % FUN_KINDS.len()].1 == CANNON && let (Some((_, dir)), Some(at)) = (view, mine) {
+        NEXT_FUN.store(now + CANNON_GAP_MS.max((FUN_GAP.get().max(0.0) * 1000.0) as u64), Ordering::Relaxed);
+        cannon(g, at, dir);
+    }
     let hit = match hit {
         Some((at, dir, None)) if tp && let Some((from, _)) = view => {
             let till = ((at[0] - from[0]).powi(2) + (at[1] - from[1]).powi(2) + (at[2] - from[2]).powi(2)).sqrt() + 3.0;
@@ -664,7 +707,7 @@ fn on_shot(g: &Game) {
     if let Some((_, _, Some(seat))) = &hit {
         log!("weapons: teleport gun hit a vehicle: {seat:?}");
         match seat {
-            Seat::Driver => crate::menu::toast(tr("Teleport gun: in the driver's seat")),
+            Seat::Driver => crate::menu::toast(&format!("{}: {}", tr("Teleport gun"), tr("In the driver's seat"))),
             Seat::Passenger => crate::menu::toast(tr("Teleport gun: in a passenger seat")),
             Seat::Full => crate::menu::toast(tr("Teleport gun: no free seat in that vehicle, so next to it")),
         }
@@ -679,6 +722,36 @@ fn on_shot(g: &Game) {
             let z = crate::spawn::ground_z(g, to[0], to[1], to[2] + 2.0).filter(|z| (z - to[2]).abs() < 3.0).map_or(to[2], |z| z + 0.1);
             crate::menu::left(g, ent);
             crate::spawn::teleport(g, ent, [to[0], to[1], z]);
+        }
+    }
+}
+
+pub fn cannon(g: &Game, me: [f32; 3], dir: [f32; 3]) {
+    let Some(model) = crate::spawn::model_by_hash(g, CANNON_CAR) else { return };
+    let n = dir[0].hypot(dir[1]).max(1e-3);
+    let flat = [dir[0] / n, dir[1] / n];
+    let at = [me[0] + flat[0] * 6.0, me[1] + flat[1] * 6.0, me[2] + 0.5 + dir[2] * 6.0];
+    let Some(v) = crate::spawn::spawn_vehicle_real(g, model, at, flat) else {
+        log!("weapons: cannon: no car");
+        return;
+    };
+    crate::nap(std::time::Duration::from_millis(1500));
+    crate::spawn::vehicle_to_world(g, v, at, flat);
+    let base = g.base;
+    crate::scriptthread::call(move || {
+        let h = crate::scriptthread::handle_of(base, v);
+        let s = crate::scriptthread::v3([dir[0] * CANNON_SPEED, dir[1] * CANNON_SPEED, dir[2] * CANNON_SPEED]);
+        native(crate::gd::SET_ENTITY_VELOCITY, &[h[0], h[1], s[0], s[1]]);
+    });
+    let old: Vec<u64> = {
+        let mut kept = CANNON_CARS.lock().unwrap();
+        kept.push(v);
+        let n = kept.len().saturating_sub(CANNON_KEEP);
+        kept.drain(..n).collect()
+    };
+    for o in old {
+        if crate::spawn::is_live_vehicle(g, o) && !crate::scriptthread::call(move || crate::world::occupied(base, o)).unwrap_or(true) {
+            crate::spawn::delete_one(g, o);
         }
     }
 }
@@ -765,5 +838,73 @@ mod tests {
         assert_eq!(FUN.load(Ordering::Relaxed), 3);
         assert_eq!(kind_of(0x451B_04BC), 6);
         assert_eq!(kind_of(1), KINDS.len() - 1);
+    }
+}
+
+static CARRIED: Mutex<Option<([u64; 2], f32)>> = Mutex::new(None);
+const CARRY_REACH: f32 = 30.0;
+const THROW_SPEED: f32 = 30.0;
+
+pub fn carry(g: &Game) -> String {
+    let Some((from, dir)) = crate::esp::view(g) else { return tr("the game refused it").into() };
+    if let Some((e, _)) = CARRIED.lock().unwrap().take() {
+        crate::scriptthread::call(move || {
+            native(crate::gd::FREEZE_ENTITY_POSITION, &[e[0], e[1], 0]);
+            native(crate::gd::SET_ENTITY_COLLISION, &[e[0], e[1], 1, 0, 0]);
+            let v = crate::scriptthread::v3([dir[0] * THROW_SPEED, dir[1] * THROW_SPEED, dir[2] * THROW_SPEED]);
+            native(crate::gd::SET_ENTITY_VELOCITY, &[e[0], e[1], v[0], v[1]]);
+        });
+        return tr("Thrown").into();
+    }
+    let to = [from[0] + dir[0] * CARRY_REACH, from[1] + dir[1] * CARRY_REACH, from[2] + dir[2] * CARRY_REACH];
+    let got = crate::scriptthread::call(move || {
+        let p = me()?;
+        let (at, e) = probe(p, from, to)?;
+        if e[1] == 0 || e[1] == p[1] {
+            return None;
+        }
+        if native(IS_ENTITY_A_VEHICLE, &e).is_some_and(|r| r[0] & 0xff != 0) {
+            let mine = native(GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0]).is_some_and(|r| r[1] == e[1]);
+            let passengers = native(GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS, &e).map_or(0, |r| (r[0] as u32 as i32).clamp(0, 16) as u64);
+            let busy = std::iter::once(u64::from(u32::MAX)).chain(0..passengers).any(|s| native(VEHICLE_SEAT_OCCUPANT, &[e[0], e[1], s]).is_some_and(|r| r[0] != 0));
+            if mine || busy {
+                return None;
+            }
+        }
+        native(crate::gd::FREEZE_ENTITY_POSITION, &[e[0], e[1], 1]);
+        native(crate::gd::SET_ENTITY_COLLISION, &[e[0], e[1], 0, 0, 0]);
+        let d = ((at[0] - from[0]).powi(2) + (at[1] - from[1]).powi(2) + (at[2] - from[2]).powi(2)).sqrt();
+        Some((e, d.clamp(4.0, 12.0)))
+    })
+    .flatten();
+    match got {
+        Some(c) => {
+            *CARRIED.lock().unwrap() = Some(c);
+            tr("Carried: Enter again throws it").into()
+        }
+        None => tr("Nothing to carry there: aim at a person, a prop or an empty vehicle").into(),
+    }
+}
+
+pub fn carry_label() -> String {
+    if CARRIED.lock().unwrap().is_some() { tr("Carry / throw: throw").into() } else { tr("Carry / throw: pick up").into() }
+}
+
+pub fn carry_frame() {
+    let Some((e, d)) = *CARRIED.lock().unwrap() else { return };
+    let Some(g) = *GAME.lock().unwrap() else { return };
+    let Some((from, dir)) = crate::esp::view(&g) else { return };
+    if !native(crate::gd::DOES_ENTITY_EXIST, &e).is_some_and(|r| r[0] & 0xff != 0) {
+        CARRIED.lock().unwrap().take();
+        return;
+    }
+    let at = crate::scriptthread::v3([from[0] + dir[0] * d, from[1] + dir[1] * d, from[2] + dir[2] * d]);
+    native(crate::gd::SET_ENTITY_COORDS_NO_OFFSET, &[e[0], e[1], at[0], at[1], 0, 1, 1, f(-1.0)]);
+}
+
+pub fn carry_drop() {
+    if let Some((e, _)) = CARRIED.lock().unwrap().take() {
+        native(crate::gd::FREEZE_ENTITY_POSITION, &[e[0], e[1], 0]);
+        native(crate::gd::SET_ENTITY_COLLISION, &[e[0], e[1], 1, 0, 0]);
     }
 }

@@ -32,6 +32,10 @@ pub fn toggle() -> String {
     .map_or_else(|| "script thread not ready".into(), |()| label())
 }
 
+pub fn is_hidden() -> bool {
+    HIDDEN_ON.load(Ordering::Relaxed) != 0
+}
+
 pub fn label() -> String {
     format!("{}: {}", tr("Hide me"), if HIDDEN_ON.load(Ordering::Relaxed) != 0 { tr("on") } else { tr("off") })
 }

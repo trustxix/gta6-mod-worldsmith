@@ -27,10 +27,10 @@ pub fn create_stack(g: &Game, ped: u64, parent: u64, slot: u32, hash: u32, count
 }
 
 pub fn create_as(g: &Game, ped: u64, parent: u64, slot: u32, hash: u32, count: i64, reason: u32) -> Result<(), String> {
-    let Some(guid) = read::<[u64; 2]>(parent + crate::gd::ITEM_GUID) else { return Err(tr("parent unreadable").into()) };
+    let Some(guid) = read::<[u64; 2]>(parent + crate::gd::ITEM_GUID) else { return Err(tr("Nothing found").into()) };
     let id = read::<u32>(ped + crate::gd::ENTITY_ID).unwrap_or(0);
     let base = g.base;
-    crate::gamethread::call(move || unsafe { add_one(base, id, guid, slot, hash, count, reason) }).unwrap_or_else(|| Err(tr("game thread timeout").into()))
+    crate::gamethread::call(move || unsafe { add_one(base, id, guid, slot, hash, count, reason) }).unwrap_or_else(|| Err(tr("the game did not answer").into()))
 }
 
 pub fn create_many(g: &Game, ped: u64, parent: u64, items: &[(u32, u32)], reason: u32) -> usize {
@@ -51,12 +51,12 @@ unsafe fn add_one(base: u64, id: u32, guid: [u64; 2], slot: u32, hash: u32, coun
         let inv_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + crate::gd::INVENTORY_GET);
         let inv = inv_of(id);
         if !ptr_ok(inv) {
-            return Err(tr("no inventory").to_string());
+            return Err(tr("Nothing found").to_string());
         }
         let begin: unsafe extern "system" fn(u64, u32, u8, u64) -> u64 = std::mem::transmute(base + crate::gd::INV_BEGIN_TXN);
         let mut txn = begin(inv, reason, 0, 0);
         if txn == 0 {
-            return Err(tr("begin refused").to_string());
+            return Err(tr("the game refused it").to_string());
         }
         #[repr(C, align(16))]
         struct Op([u8; crate::gd::INV_ADD_OP_SIZE as usize]);
@@ -84,7 +84,7 @@ pub fn remove_item(g: &Game, ped: u64, item: u64) -> Result<(), String> {
 
 pub fn remove_as(g: &Game, ped: u64, item: u64, reason: u32, tag: u32) -> Result<(), String> {
     let (Some(key), Some(count), Some(def)) = (read::<[u64; 2]>(item + crate::gd::ITEM_GUID), read::<i64>(item + crate::gd::ITEM_COUNT), read::<u64>(item + crate::gd::ITEM_DEFINITION)) else {
-        return Err(tr("item unreadable").into());
+        return Err(tr("Nothing found").into());
     };
     let hash = read::<u32>(def + crate::gd::ITEM_DEFINITION_HASH).unwrap_or(0);
     let id = read::<u32>(ped + crate::gd::ENTITY_ID).unwrap_or(0);
@@ -94,12 +94,12 @@ pub fn remove_as(g: &Game, ped: u64, item: u64, reason: u32, tag: u32) -> Result
         let inv_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + crate::gd::INVENTORY_GET);
         let inv = inv_of(id);
         if !ptr_ok(inv) {
-            return Err(tr("no inventory").to_string());
+            return Err(tr("Nothing found").to_string());
         }
         let begin: unsafe extern "system" fn(u64, u32, u8, u64) -> u64 = std::mem::transmute(base + crate::gd::INV_BEGIN_TXN);
         let mut txn = begin(inv, reason, 0, 0);
         if txn == 0 {
-            return Err(tr("begin refused").to_string());
+            return Err(tr("the game refused it").to_string());
         }
         #[repr(C, align(16))]
         struct Op([u8; crate::gd::REMOVE_OP_SIZE as usize]);
@@ -115,9 +115,9 @@ pub fn remove_as(g: &Game, ped: u64, item: u64, reason: u32, tag: u32) -> Result
         let submit: unsafe extern "system" fn(u64, *mut u32, *mut u64) = std::mem::transmute(base + crate::gd::INV_SUBMIT_TXN);
         let mut out = 0u32;
         submit(inv, &mut out, &mut txn);
-        if ok == 0 { Err(tr("op refused").to_string()) } else { Ok(()) }
+        if ok == 0 { Err(tr("the game refused it").to_string()) } else { Ok(()) }
     })
-    .unwrap_or_else(|| Err(tr("game thread timeout").into()))
+    .unwrap_or_else(|| Err(tr("the game did not answer").into()))
 }
 
 #[derive(Clone, Copy)]
@@ -223,8 +223,8 @@ fn rebuild(g: &Game, ped: u64, hash: u32, data: &VehicleData, parent: u64, slot:
 
 pub fn swap_cars(g: &Game, ped: u64, a: u64, b: u64) -> Result<String, String> {
     let all = items(g, ped);
-    let (Some(ca), Some(cb)) = (all.iter().find(|i| i.ptr == a).copied(), all.iter().find(|i| i.ptr == b).copied()) else { return Err(tr("car not found").into()) };
-    let (Some(pa), Some(pb)) = (place_of(a), place_of(b)) else { return Err(tr("car unreadable").into()) };
+    let (Some(ca), Some(cb)) = (all.iter().find(|i| i.ptr == a).copied(), all.iter().find(|i| i.ptr == b).copied()) else { return Err(tr("Nothing found").into()) };
+    let (Some(pa), Some(pb)) = (place_of(a), place_of(b)) else { return Err(tr("Nothing found").into()) };
     trade(g, ped, ca, cb, pb, pa)?;
     Ok("swapped".into())
 }
@@ -247,7 +247,7 @@ pub(crate) fn add_record(g: &Game, veh: u64, full: bool) -> Option<u32> {
 }
 
 pub fn make_mine(g: &Game, ped: u64, veh: u64) -> Result<String, String> {
-    let name = model_name(veh).ok_or(tr("unknown model (not in vehicles.txt)"))?;
+    let name = model_name(veh).ok_or(tr("unknown model"))?;
     let all = items(g, ped);
     let owner = cars(&all)
         .iter()
@@ -260,7 +260,7 @@ pub fn make_mine(g: &Game, ped: u64, veh: u64) -> Result<String, String> {
 }
 
 pub fn park_world_car(g: &Game, ped: u64, veh: u64, garage: u64, property: u32, slot: u32, owner: u32) -> Result<(u64, u32), String> {
-    let name = model_name(veh).ok_or(tr("unknown model (not in vehicles.txt)"))?;
+    let name = model_name(veh).ok_or(tr("unknown model"))?;
     let hash = joaat(&format!("vehiclespec_{name}_base_spec_item"));
     crate::spawn::clear_slot(g, veh, crate::spawn::TRACKER_SLOT);
     let key = add_record(g, veh, true).ok_or(tr("the game made no record (50 in use?)"))?;
@@ -512,7 +512,7 @@ fn model_hash64(name: &str) -> Option<u64> {
 
 pub fn bring_car(g: &Game, ped: u64, root: u64) -> Result<String, String> {
     let all = items(g, ped);
-    let car = all.iter().find(|i| i.ptr == root).copied().ok_or(tr("car not found"))?;
+    let car = all.iter().find(|i| i.ptr == root).copied().ok_or(tr("Nothing found"))?;
     let key = read::<u32>(root + crate::gd::ITEM_VEH_RECORD_KEY).filter(|&k| k != 0).ok_or(tr("the car has no record yet"))?;
     let (name, veh) = spawn_owned(g, ped, car.hash)?;
     let linked = link_record(g, veh, key);
@@ -524,8 +524,8 @@ pub fn bring_car(g: &Game, ped: u64, root: u64) -> Result<String, String> {
 fn spawn_owned(g: &Game, ped: u64, item_hash: u32) -> Result<(String, u64), String> {
     let names = crate::props::data_text("vehicle-names.txt").unwrap_or_default();
     let name = names.lines().map(str::trim).find(|n| joaat(&format!("vehiclespec_{n}_base_spec_item")) == item_hash).ok_or(tr("unknown model"))?.to_string();
-    let model = model_hash64(&name).and_then(|h| crate::spawn::model_by_hash(g, h)).ok_or(tr("model not spawnable here"))?;
-    let p = crate::game::world_position(ped).ok_or(tr("no player position"))?;
+    let model = model_hash64(&name).and_then(|h| crate::spawn::model_by_hash(g, h)).ok_or(tr("unknown model"))?;
+    let p = crate::game::world_position(ped).ok_or(tr("no position"))?;
     let f = {
         let h = read::<[f32; 2]>(ped + crate::gd::ENTITY_FORWARD).unwrap_or([0.0, 1.0]);
         let l = (h[0] * h[0] + h[1] * h[1]).sqrt().max(1e-3);
@@ -542,19 +542,19 @@ fn spawn_owned(g: &Game, ped: u64, item_hash: u32) -> Result<(String, u64), Stri
 
 pub fn make_item_active(g: &Game, ped: u64, root: u64, veh: u64) -> Result<usize, String> {
     let all = items(g, ped);
-    let car = all.iter().find(|i| i.ptr == root).copied().ok_or(tr("car not found"))?;
-    let owner = character(g).ok_or(tr("no player character"))?;
-    let storage = all.iter().find(|i| i.hash == PERSONAL_STORAGE).copied().ok_or(tr("no personal storage"))?;
+    let car = all.iter().find(|i| i.ptr == root).copied().ok_or(tr("Nothing found"))?;
+    let owner = character(g).ok_or(tr("No character is played"))?;
+    let storage = all.iter().find(|i| i.hash == PERSONAL_STORAGE).copied().ok_or(tr("Nothing found"))?;
     if car.parent == storage.ptr {
         return Err(tr("that is an active car already").into());
     }
     let old = cars(&all).into_iter().find(|c| c.parent == storage.ptr && read::<u32>(c.ptr + crate::gd::ITEM_VEH_OWNER) == Some(owner));
     let active = Place { out: true, property: 0, owner: Some(owner) };
-    let parked = Place { out: false, property: read::<u32>(root + crate::gd::ITEM_VEH_PROPERTY).ok_or(tr("car unreadable"))?, owner: None };
+    let parked = Place { out: false, property: read::<u32>(root + crate::gd::ITEM_VEH_PROPERTY).ok_or(tr("Nothing found"))?, owner: None };
     let mut gone = 0;
     match old {
         Some(o) => {
-            let old_serial = read::<u32>(o.ptr + crate::gd::ITEM_VEH_SERIAL).ok_or(tr("active car unreadable"))?;
+            let old_serial = read::<u32>(o.ptr + crate::gd::ITEM_VEH_SERIAL).ok_or(tr("Nothing found"))?;
             let (item, _) = trade(g, ped, car, o, active, parked)?;
             legitimize(g, veh, item);
             gone = send_away(g, old_serial, veh);
@@ -575,7 +575,7 @@ const REASON_MOVED: u32 = 0xDFAD_CFB3;
 
 pub fn move_item(g: &Game, ped: u64, item: u64, parent: u64, slot: u32) -> Result<(), String> {
     let (Some(key), Some(count), Some(to)) = (read::<[u8; 16]>(item + crate::gd::ITEM_GUID), read::<i64>(item + crate::gd::ITEM_COUNT), read::<[u8; 16]>(parent + crate::gd::ITEM_GUID)) else {
-        return Err(tr("item unreadable").into());
+        return Err(tr("Nothing found").into());
     };
     let id = read::<u32>(ped + crate::gd::ENTITY_ID).unwrap_or(0);
     let g = *g;
@@ -584,7 +584,7 @@ pub fn move_item(g: &Game, ped: u64, item: u64, parent: u64, slot: u32) -> Resul
         let inv_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + crate::gd::INVENTORY_GET);
         let inv = inv_of(id);
         if !ptr_ok(inv) {
-            return Err("no inventory".to_string());
+            return Err("Nothing found".to_string());
         }
         #[repr(C, align(16))]
         struct Req([u8; crate::gd::MOVE_REQ_SIZE as usize]);
@@ -602,7 +602,7 @@ pub fn move_item(g: &Game, ped: u64, item: u64, parent: u64, slot: u32) -> Resul
         let none = read::<u32>(base + crate::gd::INV_NO_TXN).unwrap_or(u32::MAX);
         if txn == none { Err(format!("move refused (txn {txn:#x})")) } else { Ok(()) }
     })
-    .unwrap_or_else(|| Err(tr("game thread timeout").into()))
+    .unwrap_or_else(|| Err(tr("the game did not answer").into()))
 }
 
 #[derive(Clone, Copy)]
@@ -627,7 +627,7 @@ fn put(d: &mut VehicleData, at: usize, v: u32) {
 }
 
 pub fn set_item_data(g: &Game, ped: u64, item: u64, data: &VehicleData) -> Result<(), String> {
-    let (Some(key), Some(def)) = (read::<[u8; 16]>(item + crate::gd::ITEM_GUID), read::<u64>(item + crate::gd::ITEM_DEFINITION)) else { return Err(tr("item unreadable").into()) };
+    let (Some(key), Some(def)) = (read::<[u8; 16]>(item + crate::gd::ITEM_GUID), read::<u64>(item + crate::gd::ITEM_DEFINITION)) else { return Err(tr("Nothing found").into()) };
     let hash = read::<u32>(def + crate::gd::ITEM_DEFINITION_HASH).unwrap_or(0);
     let id = read::<u32>(ped + crate::gd::ENTITY_ID).unwrap_or(0);
     let (g, data) = (*g, *data);
@@ -636,7 +636,7 @@ pub fn set_item_data(g: &Game, ped: u64, item: u64, data: &VehicleData) -> Resul
         let inv_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + crate::gd::INVENTORY_GET);
         let inv = inv_of(id);
         if !ptr_ok(inv) {
-            return Err("no inventory".to_string());
+            return Err("Nothing found".to_string());
         }
         #[repr(C, align(16))]
         struct Obj([u8; crate::gd::SEND_OBJ_SIZE as usize]);
@@ -659,7 +659,7 @@ pub fn set_item_data(g: &Game, ped: u64, item: u64, data: &VehicleData) -> Resul
         let none = read::<u32>(base + crate::gd::INV_NO_TXN).unwrap_or(u32::MAX);
         if txn == none { Err(format!("set data refused (txn {txn:#x})")) } else { Ok(()) }
     })
-    .unwrap_or_else(|| Err(tr("game thread timeout").into()))
+    .unwrap_or_else(|| Err(tr("the game did not answer").into()))
 }
 
 fn wait_key(g: &Game, ped: u64, key: [u8; 16], parent: u64, slot: u32) -> Option<u64> {
@@ -673,10 +673,10 @@ fn wait_key(g: &Game, ped: u64, key: [u8; 16], parent: u64, slot: u32) -> Option
 }
 
 pub fn relocate(g: &Game, ped: u64, root: u64, parent: u64, slot: u32, place: Place) -> Result<u64, String> {
-    let key = read::<[u8; 16]>(root + crate::gd::ITEM_GUID).ok_or(tr("car unreadable"))?;
+    let key = read::<[u8; 16]>(root + crate::gd::ITEM_GUID).ok_or(tr("Nothing found"))?;
     move_item(g, ped, root, parent, slot)?;
     let item = wait_key(g, ped, key, parent, slot).ok_or("the car did not move")?;
-    let mut d = data_of(item).ok_or(tr("car unreadable"))?;
+    let mut d = data_of(item).ok_or(tr("Nothing found"))?;
     d[(crate::gd::ITEM_VEH_FLAGS - crate::gd::ITEM_VEHICLE_DATA) as usize] = 0x30;
     let f = &mut d[(crate::gd::ITEM_VEH_FLAGS_HI - crate::gd::ITEM_VEHICLE_DATA) as usize];
     *f = if place.out { *f | 0x08 } else { *f & !0x08 };

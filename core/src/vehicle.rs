@@ -51,12 +51,72 @@ fn on_change(g: &Game) {
     if LAST_CAR.swap(v, Ordering::Relaxed) == v && PROTECTED.load(Ordering::Relaxed) == v {
         return;
     }
+    untrack(g, v);
     let base = g.base;
     let held = crate::scriptthread::call(move || native(GET_VEHICLE_TYRES_CAN_BURST, &handle_of(base, v)).is_some_and(|r| r[0] & 0xff == 0)).unwrap_or(false);
     TYRES_HELD.store(held, Ordering::Relaxed);
     if NO_DENTS.load(Ordering::Relaxed) {
         protect(g, v, true);
     }
+}
+
+pub fn untrack(g: &Game, v: u64) -> usize {
+    if !crate::spawn::installed(g, v).iter().any(|&(_, slot)| slot == crate::spawn::TRACKER_SLOT) {
+        return 0;
+    }
+    let n = crate::spawn::clear_slot(g, v, crate::spawn::TRACKER_SLOT);
+    crate::log!("vehicle: {n} tracker(s) taken off {v:#x}");
+    n
+}
+
+pub fn sirens(g: &Game) -> String {
+    let Some(v) = my_car(g) else { return tr("Sit in a vehicle first").into() };
+    let base = g.base;
+    let was = crate::scriptthread::call(move || {
+        let h = handle_of(base, v);
+        let on = native(crate::gd::IS_VEHICLE_SIREN_ON, &h).is_some_and(|r| r[0] & 0xff != 0);
+        native(crate::gd::SET_VEHICLE_SIREN, &[h[0], h[1], u64::from(!on)]);
+        native(crate::gd::_SET_EMERGENCY_VEHICLE_SIREN_STATE, &[h[0], h[1], u64::from(!on), 0, 0]);
+        on
+    });
+    crate::nap(std::time::Duration::from_millis(400));
+    let on = was.map(|_| crate::scriptthread::call(move || native(crate::gd::IS_VEHICLE_SIREN_ON, &handle_of(base, v)).is_some_and(|r| r[0] & 0xff != 0)).unwrap_or(false));
+    match on {
+        Some(on) => format!("{}: {}", tr("Sirens"), if on { tr("on") } else { tr("off") }),
+        None => tr("the game is not ready").into(),
+    }
+}
+
+pub fn halt(g: &Game) -> String {
+    let Some(v) = my_car(g) else { return tr("Sit in a vehicle first").into() };
+    let base = g.base;
+    crate::scriptthread::call(move || {
+        let h = handle_of(base, v);
+        native(SET_VEHICLE_FORWARD_SPEED, &[h[0], h[1], u64::from(0f32.to_bits()), 0]);
+    });
+    tr("Stopped").into()
+}
+
+pub fn road_spot(g: &Game, p: [f32; 3], f: [f32; 2]) -> Option<([f32; 3], [f32; 2])> {
+    let a = crate::travel::road_node([p[0] + f[0] * 20.0, p[1] + f[1] * 20.0, p[2]], 200.0)?;
+    let dir = crate::travel::road_node([a[0] + f[0] * 40.0, a[1] + f[1] * 40.0, a[2]], 60.0)
+        .map(|b| [b[0] - a[0], b[1] - a[1]])
+        .filter(|d| d[0].hypot(d[1]) > 3.0)
+        .map(|d| {
+            let n = d[0].hypot(d[1]);
+            let d = [d[0] / n, d[1] / n];
+            if d[0] * f[0] + d[1] * f[1] < 0.0 { [-d[0], -d[1]] } else { d }
+        })
+        .unwrap_or(f);
+    let mut at = a;
+    for _ in 0..6 {
+        if crate::spawn::vehicles_near(g, [at[0], at[1]], 4.5).is_empty() {
+            break;
+        }
+        at = [at[0] + dir[0] * 9.0, at[1] + dir[1] * 9.0, at[2]];
+    }
+    crate::log!("vehicle: road spot {:.0}, {:.0} facing {:.2}, {:.2} (node {:.0}, {:.0})", at[0], at[1], dir[0], dir[1], a[0], a[1]);
+    Some((at, dir))
 }
 
 fn protect(g: &Game, v: u64, on: bool) {
@@ -82,7 +142,7 @@ pub fn toggle_dents(g: &Game) -> String {
         }
         PROTECTED.store(0, Ordering::Relaxed);
     }
-    format!("{} {}", tr("No dents or fires:"), if on { tr("on") } else { tr("off") })
+    format!("{}: {}", tr("No dents or fires"), if on { tr("on") } else { tr("off") })
 }
 
 pub fn dents_label() -> String {
@@ -98,9 +158,9 @@ pub fn toggle_tyres(g: &Game) -> String {
         native(SET_VEHICLE_TYRES_CAN_BURST, &[h[0], h[1], u64::from(held)]);
         native(GET_VEHICLE_TYRES_CAN_BURST, &h).is_some_and(|r| r[0] & 0xff == 0)
     });
-    let Some(held) = held else { return tr("script thread not ready").into() };
+    let Some(held) = held else { return tr("the game is not ready").into() };
     TYRES_HELD.store(held, Ordering::Relaxed);
-    format!("{} {}", tr("Tyres can't burst:"), if held { tr("on") } else { tr("off") })
+    format!("{}: {}", tr("Tyres can't burst"), if held { tr("on") } else { tr("off") })
 }
 
 pub fn tyres_label() -> String {
@@ -113,7 +173,7 @@ pub fn air_label() -> String {
 
 pub fn toggle_air() -> String {
     let on = !AIR.fetch_xor(true, Ordering::Relaxed);
-    format!("{} {}", tr("Spawn aircraft in the air:"), if on { tr("on") } else { tr("off") })
+    format!("{}: {}", tr("Spawn aircraft in the air"), if on { tr("on") } else { tr("off") })
 }
 
 pub static REPLACE: AtomicBool = AtomicBool::new(false);
@@ -128,7 +188,7 @@ pub fn toggle_replace() -> String {
     if !on {
         TRIED.store(0, Ordering::Relaxed);
     }
-    format!("{} {}", tr("Replace the last spawned vehicle:"), if on { tr("on") } else { tr("off") })
+    format!("{}: {}", tr("Replace the last spawned vehicle"), if on { tr("on") } else { tr("off") })
 }
 
 pub fn replace_before(g: &Game) {
@@ -186,8 +246,8 @@ pub fn get_in(g: &Game) -> String {
     if crate::toggles::in_vehicle() {
         return tr("You are in a vehicle already").into();
     }
-    let Ok(ped) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(ped) else { return tr("no player").into() };
+    let Ok(ped) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(ped) else { return tr("No character is played").into() };
     let reach = REACH.get();
     let near = crate::spawn::vehicles_near(g, [p[0], p[1]], reach)
         .into_iter()
@@ -254,5 +314,54 @@ mod tests {
         assert!(super::REPLACE.load(Ordering::Relaxed));
         assert!(!super::NO_DENTS.load(Ordering::Relaxed));
         super::AIR.store(false, Ordering::Relaxed);
+    }
+}
+
+pub fn plate(g: &Game, text: &str) -> String {
+    let Some(v) = my_car(g) else { return tr("Sit in a vehicle first").into() };
+    let clean: String = text.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').map(|c| c.to_ascii_uppercase()).take(8).collect();
+    let base = g.base;
+    let got = if clean.trim().is_empty() {
+        crate::scriptthread::call(move || {
+            native(crate::gd::_RESET_VEHICLE_NUMBER_PLATE_TEXT, &handle_of(base, v))?;
+            plate_text(base, v)
+        })
+    } else {
+        let mut z = clean.clone().into_bytes();
+        z.push(0);
+        crate::scriptthread::call(move || unsafe {
+            let id = u64::from(crate::mem::read::<u32>(v + crate::gd::ENTITY_ID)?);
+            let comp = std::mem::transmute::<u64, extern "system" fn(u64) -> u64>(base + crate::gd::VEHICLE_VISUAL_COMPONENT)(id);
+            let owner = crate::mem::read::<u64>(comp + crate::gd::VISUAL_SHADER_OWNER).filter(|&o| comp != 0 && o != 0)?;
+            let pl = std::mem::transmute::<u64, extern "system" fn(u64) -> u64>(base + crate::gd::PLATE_DATA)(owner);
+            if pl == 0 {
+                return None;
+            }
+            std::mem::transmute::<u64, extern "system" fn(u64, *const u8, i32, i32) -> i32>(base + crate::gd::PLATE_SET_TEXT)(pl, z.as_ptr(), 0, 8);
+            std::mem::transmute::<u64, extern "system" fn(u64, u64)>(base + crate::gd::PLATE_APPLY)(owner, pl);
+            let back = std::mem::transmute::<u64, extern "system" fn(u64) -> u64>(base + crate::gd::PLATE_TEXT)(pl);
+            let letters = crate::mem::read::<[u8; 8]>(back).filter(|_| back != 0)?;
+            let m = std::mem::transmute::<u64, extern "system" fn(u64) -> u64>(base + crate::gd::VEHICLE_MOD_COMPONENT)(id);
+            if let Some(d) = (m != 0).then(|| crate::mem::read::<u8>(m + crate::gd::MOD_PLATE_DIRTY)).flatten() {
+                ((m + crate::gd::MOD_PLATE_TEXT) as *mut [u8; 8]).write_unaligned(letters);
+                ((m + crate::gd::MOD_PLATE_DIRTY) as *mut u8).write(d | 1);
+            }
+            Some(String::from_utf8_lossy(&letters).trim_end_matches('\0').to_string())
+        })
+    };
+    match got.flatten() {
+        Some(t) => format!("{}: {}", tr("Plate text"), t.trim()),
+        None => tr("the game refused it").into(),
+    }
+}
+
+pub fn plate_text(base: u64, v: u64) -> Option<String> {
+    unsafe {
+        let id = u64::from(crate::mem::read::<u32>(v + crate::gd::ENTITY_ID)?);
+        let comp = std::mem::transmute::<u64, extern "system" fn(u64) -> u64>(base + crate::gd::VEHICLE_VISUAL_COMPONENT)(id);
+        let owner = crate::mem::read::<u64>(comp + crate::gd::VISUAL_SHADER_OWNER).filter(|&o| comp != 0 && o != 0)?;
+        let pl = std::mem::transmute::<u64, extern "system" fn(u64) -> u64>(base + crate::gd::PLATE_DATA)(owner);
+        let back = (pl != 0).then(|| std::mem::transmute::<u64, extern "system" fn(u64) -> u64>(base + crate::gd::PLATE_TEXT)(pl)).filter(|&b| b != 0)?;
+        crate::mem::read::<[u8; 8]>(back).map(|l| String::from_utf8_lossy(&l).trim_end_matches('\0').to_string())
     }
 }

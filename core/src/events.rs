@@ -46,7 +46,9 @@ pub fn on(g: &Game, event: Event, f: Listener) {
         }
     }
     drop(hooks);
-    f(g);
+    if event != Event::PlayerShot {
+        f(g);
+    }
 }
 
 fn install(g: &Game, event: Event) -> Option<Hook> {

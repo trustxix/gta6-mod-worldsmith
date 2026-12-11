@@ -13,7 +13,7 @@ const SET_VEHICLE_DOOR_OPEN: u64 = crate::gd::SET_VEHICLE_DOOR_OPEN;
 const SET_VEHICLE_DOORS_SHUT: u64 = crate::gd::SET_VEHICLE_DOORS_SHUT;
 const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = crate::gd::GET_VEHICLE_DOOR_ANGLE_RATIO;
 
-pub const LIGHTS: [(&str, u64); 3] = [("game", 0), ("on", 2), ("off", 1)];
+pub const LIGHTS: [(&str, u64); 3] = [("Game", 0), ("on", 2), ("off", 1)];
 pub static LIGHT: AtomicUsize = AtomicUsize::new(0);
 pub static HAZARDS: AtomicBool = AtomicBool::new(false);
 
@@ -27,7 +27,7 @@ fn with_car<R: Send + 'static>(f: impl FnOnce([u64; 2]) -> R + Send + 'static) -
 }
 
 fn no_car() -> &'static str {
-    tr("get in a car first")
+    tr("Sit in a vehicle first")
 }
 
 pub fn engine() -> String {
@@ -41,7 +41,7 @@ pub fn engine() -> String {
 }
 
 pub fn lights_label() -> String {
-    format!("{}: {}", tr("Lights"), match LIGHTS[LIGHT.load(Ordering::Relaxed) % LIGHTS.len()].0 { "game" => tr("game"), v => v })
+    format!("{}: {}", tr("Lights"), match LIGHTS[LIGHT.load(Ordering::Relaxed) % LIGHTS.len()].0 { "Game" => tr("Game"), v => v })
 }
 
 pub fn lights() -> String {
@@ -81,7 +81,7 @@ pub fn hazards() -> String {
     }) {
         Some(()) => {
             HAZARDS.store(on, Ordering::Relaxed);
-            format!("{} {}", tr("hazard lights"), if on { tr("on") } else { tr("off") })
+            format!("{} {}", tr("Hazard lights"), if on { tr("on") } else { tr("off") })
         }
         None => no_car().into(),
     }

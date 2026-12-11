@@ -15,6 +15,15 @@ const ROW: u64 = 2 << 32;
 const EMPTY: u64 = 3 << 32;
 const PLAY: u64 = 4 << 32;
 const COPY: u64 = 5 << 32;
+const HANDS: u64 = 6 << 32;
+const COWER: u64 = 7 << 32;
+const WANDER: u64 = 8 << 32;
+const LOOK: u64 = 9 << 32;
+const GIVE: u64 = 10 << 32;
+const DRESS: u64 = 11 << 32;
+const OWN: u64 = 12 << 32;
+const RECRUIT: u64 = 13 << 32;
+const NOSIGHT: u64 = 14 << 32;
 
 pub static RADIUS: F32 = F32::new(40.0);
 pub static MAX: F32 = F32::new(20.0);
@@ -34,6 +43,7 @@ struct Near {
 
 static SHOWN: Mutex<Vec<Near>> = Mutex::new(Vec::new());
 static PICKED: Mutex<Option<Near>> = Mutex::new(None);
+static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn describe(name: &str, male: bool) -> String {
     let t: Vec<&str> = name.split('_').collect();
@@ -90,7 +100,7 @@ fn scan(g: &Game) -> Vec<Near> {
 
 pub fn title(tag: usize) -> String {
     match tag {
-        PERSON => PICKED.lock().unwrap().as_ref().map_or(String::new(), |n| n.desc.clone()),
+        PERSON => PICKED.lock().unwrap().as_ref().map_or_else(|| tr("The person I look at").into(), |n| n.desc.clone()),
         _ => tr("NPCs near me").into(),
     }
 }
@@ -101,12 +111,29 @@ pub fn back(tag: usize) -> Option<usize> {
 
 pub fn rows(g: &Game, tag: usize) -> Vec<(u64, String)> {
     if tag == PERSON {
-        return vec![(PLAY, String::new()), (COPY, String::new())];
+        if LOOKING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            *PICKED.lock().unwrap() = look(g);
+        }
+        if PICKED.lock().unwrap().is_none() {
+            return vec![(NOSIGHT, String::new())];
+        }
+        return [PLAY, COPY, HANDS, COWER, WANDER, GIVE, DRESS, OWN, RECRUIT].iter().map(|&id| (id, String::new())).collect();
     }
     let list = scan(g);
     let n = list.len() as u64;
     *SHOWN.lock().unwrap() = list;
-    if n == 0 { vec![(EMPTY, String::new())] } else { (0..n).map(|i| (ROW | i, String::new())).collect() }
+    let rows = if n == 0 { vec![(EMPTY, String::new())] } else { (0..n).map(|i| (ROW | i, String::new())).collect() };
+    std::iter::once((LOOK, String::new())).chain(rows).collect()
+}
+
+fn look(g: &Game) -> Option<Near> {
+    let e = crate::people::looked_at(g)?;
+    let me = crate::game::player_ped(g).ok().and_then(crate::game::world_position)?;
+    let q = crate::game::world_position(e)?;
+    let model = crate::outfit::model_of(e);
+    let base = g.base;
+    let male = crate::scriptthread::call(move || native(IS_PED_MALE, &crate::scriptthread::handle_of(base, e)).is_some_and(|r| r[0] & 0xff != 0)).unwrap_or(false);
+    Some(Near { ent: e, model, desc: describe(&crate::people::name_of(g, model), male), dist: (q[0] - me[0]).hypot(q[1] - me[1]) })
 }
 
 pub fn label(id: u64, _: &str) -> String {
@@ -114,6 +141,15 @@ pub fn label(id: u64, _: &str) -> String {
         ROW => SHOWN.lock().unwrap().get((id & 0xffff_ffff) as usize).map_or(String::new(), |n| format!("{}\t{:.0} m", n.desc, n.dist)),
         EMPTY => tr("Nobody listed").into(),
         PLAY => tr("Play as this NPC").into(),
+        HANDS => tr("Hands up").into(),
+        COWER => tr("Cower").into(),
+        WANDER => tr("Wander").into(),
+        LOOK => tr("The person I look at").into(),
+        GIVE => tr("Give a gun").into(),
+        DRESS => tr("Wardrobe pieces on them").into(),
+        OWN => tr("Their own clothes back").into(),
+        RECRUIT => tr("Recruit as a bodyguard").into(),
+        NOSIGHT => tr("Nobody in your sights").into(),
         _ => tr("Spawn a copy").into(),
     }
 }
@@ -123,6 +159,15 @@ pub fn hint(id: u64) -> &'static str {
         ROW => "Select to play as them or spawn a copy",
         EMPTY => "No adult NPC within the radius (change it in People values)",
         PLAY => "You take over this person, with everything they wear; Back to yourself returns",
+        HANDS => "They put their hands up for 10 seconds",
+        COWER => "They crouch in fear for 10 seconds",
+        WANDER => "They walk about, ignoring what goes on around them",
+        LOOK => "Opens the person in the middle of your view (up to 60 m): turn the camera onto them first",
+        GIVE => "They get the gun in your hands (a revolver if you hold none) and keep it drawn",
+        DRESS => "Opens the Wardrobe: each piece you pick goes on (or off) this person instead of you",
+        OWN => "The outfit they wore before the first Wardrobe piece, back on",
+        RECRUIT => "They join your bodyguards (not story characters or police)",
+        NOSIGHT => "Nobody adult in the middle of your view: turn the camera onto a person and open this again",
         _ => "The same person, in the same outfit, 3 m in front of you",
     })
 }
@@ -134,6 +179,11 @@ pub fn act(id: u64) -> Act {
             Act::Page(PERSON)
         }
         EMPTY => Act::Say(tr("No NPC found within {r} m").replacen("{r}", &format!("{:.0}", RADIUS.get()), 1)),
+        LOOK => {
+            LOOKING.store(true, std::sync::atomic::Ordering::Relaxed);
+            Act::Page(PERSON)
+        }
+        NOSIGHT => Act::Say(tr("Nobody in your sights").into()),
         _ => Act::Run,
     }
 }
@@ -149,10 +199,25 @@ fn picked(g: &Game) -> Option<Near> {
     ok.then_some(n)
 }
 
+pub fn is_dress(id: u64) -> bool {
+    id & !0xffff_ffff == DRESS
+}
+
+pub fn dress(g: &Game) -> Result<&'static str, String> {
+    let n = picked(g).ok_or_else(|| tr("That NPC is gone").to_string())?;
+    crate::outfit::dress_person(g, n.ent).ok_or_else(|| tr("Not available for this character").to_string())
+}
+
 pub fn run(g: &Game, id: u64) -> String {
     let Some(n) = picked(g) else { return tr("That NPC is gone").into() };
     match id & !0xffff_ffff {
         PLAY => crate::swap::play_from(g, vec![n.ent], tr("That NPC is gone")),
+        HANDS => crate::people::order_one(g, n.ent, 8),
+        COWER => crate::people::order_one(g, n.ent, 9),
+        WANDER => crate::people::order_one(g, n.ent, 10),
+        GIVE => crate::people::arm_person(g, n.ent),
+        OWN => crate::outfit::person_outfit_back(g, n.ent),
+        RECRUIT => crate::people::recruit_one(g, n.ent),
         _ => {
             let base = g.base;
             let outfit = crate::scriptthread::call(move || crate::outfit::equipped(crate::scriptthread::handle_of(base, n.ent))).unwrap_or(0);
@@ -163,8 +228,9 @@ pub fn run(g: &Game, id: u64) -> String {
 
 #[cfg(test)]
 pub fn english() -> Vec<&'static str> {
-    let mut v: Vec<&str> = [ROW, EMPTY, PLAY, COPY].iter().map(|&id| hint(id)).collect();
-    v.extend(["NPCs near me", "Nobody listed", "Play as this NPC", "Spawn a copy", "No NPC found within {r} m", "That NPC is gone"]);
+    let mut v: Vec<&str> = [ROW, EMPTY, PLAY, COPY, HANDS, COWER, WANDER, LOOK, GIVE, DRESS, OWN, RECRUIT, NOSIGHT].iter().map(|&id| hint(id)).collect();
+    v.extend(["The person I look at", "Give a gun", "Wardrobe pieces on them", "Their own clothes back", "Recruit as a bodyguard", "Nobody in your sights"]);
+    v.extend(["NPCs near me", "Nobody listed", "Play as this NPC", "Spawn a copy", "Hands up", "Cower", "Wander", "No NPC found within {r} m", "That NPC is gone"]);
     v.extend(["Woman, young", "Woman, middle-aged", "Woman, older", "Woman", "Man, young", "Man, middle-aged", "Man, older", "Man"]);
     v
 }

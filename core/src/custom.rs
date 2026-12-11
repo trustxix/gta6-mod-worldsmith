@@ -247,7 +247,7 @@ fn page_group(tag: usize) -> Option<(Group, &'static str)> {
         RESPRAY => (Group::Respray, "Respray"),
         LIVERIES => (Group::Liveries, "Liveries"),
         DECALS => (Group::Decals, "Decals"),
-        UNDERGLOW => (Group::Underglow, "Underglow"),
+        UNDERGLOW => (Group::Underglow, "Neon underglow"),
         PLATES => (Group::Plates, "Plates"),
         _ => return None,
     })
@@ -412,7 +412,7 @@ pub fn label(id: u64, text: &str) -> String {
 
 pub fn hint(id: u64) -> &'static str {
     match kind(id) {
-        NONE => "Customise works on the vehicle you sit in",
+        NONE => "Sit in a vehicle first",
         SECTION => match low(id) as usize {
             PRO => "Every performance part at its best, or back to how it came",
             COSMETICS => "Paint, liveries, decals, underglow and plates",
@@ -431,14 +431,14 @@ pub fn hint(id: u64) -> &'static str {
         STOCK_PERF => "Engine, gearbox, induction and boost back to how this vehicle came",
         RESET => "Every part and number back to how this vehicle was before the menu changed it",
         SAVE => "Saves this vehicle's parts and numbers for its model (saved)",
-        LOAD => "Puts the setup saved for this model on this vehicle",
-        DELETE => "Deletes the setup saved for this model",
-        NEON => "Lights on all four sides, in the vehicle's own colour; shows on vehicles that have them",
+        LOAD => "",
+        DELETE => "",
+        NEON => "Lights on all four sides of the vehicle you sit in, in its own colour; shows on vehicles that have them",
         ESTIMATE => "The game's own top speed estimate for this vehicle",
         ACTION => match low(id) {
             14 => "Repaints the car you are in or next to: the next colour",
             15 => "The next paint finish: matte, metallic, pearl...",
-            19 => "A random look for the car you are in",
+            19 => "",
             _ => "Every part slot filled (a random part in each), new paint",
         },
         _ => "",
@@ -527,7 +527,7 @@ fn neon(g: &Game, veh: u64) -> String {
             native(SET_VEHICLE_NEON_SIDES, &[h[0], h[1], b, b, b, b])
         });
         with(|s| if on { s.neon.push(veh) } else { s.neon.retain(|&v| v != veh) });
-        format!("{} {}", tr("Neon underglow:"), if on { tr("on") } else { tr("off") })
+        format!("{}: {}", tr("Neon underglow"), if on { tr("on") } else { tr("off") })
     }
 }
 
@@ -541,7 +541,7 @@ fn run_change(g: &Game, id: u64, veh: u64, slot: u32) -> String {
             } else if put(g, veh, slot, stock) {
                 tr("{slot}: back to stock").replacen("{slot}", &slot_name(slot), 1)
             } else {
-                tr("{slot}: not taken").replacen("{slot}", &slot_name(slot), 1)
+                format!("{}: {}", slot_name(slot), tr("Not done"))
             }
         }
         PART => {
@@ -549,11 +549,11 @@ fn run_change(g: &Game, id: u64, veh: u64, slot: u32) -> String {
             let what = format!("{}: {name}", slot_name(slot));
             if on {
                 put(g, veh, slot, None);
-                format!("{what} {}", tr("taken off"))
+                format!("{} {what}", tr("Taken off"))
             } else if put(g, veh, slot, Some(item)) {
-                format!("{what} {}", tr("put on"))
+                format!("{} {what}", tr("Put on"))
             } else {
-                format!("{what} {}", tr("not taken"))
+                format!("{what}: {}", tr("Not done"))
             }
         }
         MAX_PERF => {
@@ -677,7 +677,7 @@ pub fn tune_set(g: &Game, k: usize, v: Option<f32>) -> Result<(), String> {
     })
     .flatten()
     .map(|_| ())
-    .ok_or_else(|| tr("the game did not take it").into())
+    .ok_or_else(|| tr("the game refused it").into())
 }
 
 pub fn to_settings() -> String {
@@ -711,14 +711,14 @@ pub fn from_settings(text: &str) {
 #[cfg(test)]
 pub fn english() -> Vec<&'static str> {
     let mut v = vec![
-        "Customise", "Pro builds", "Cosmetics", "Bodywork", "Performance", "Wheels", "Interior", "Respray", "Liveries", "Decals", "Underglow", "Plates",
+        "Customise", "Pro builds", "Cosmetics", "Bodywork", "Performance", "Wheels", "Interior", "Respray", "Liveries", "Decals", "Neon underglow", "Plates",
         "Performance tuning", "Presets", "Unnamed slot {h}", "Sit in a vehicle first", "Nothing for this vehicle", "Level {n}", "Option {n}", "Stock",
         "Max all performance", "Back to stock performance", "Reset this vehicle", "Save setup", "Load setup", "Delete setup", "saved", "none saved",
-        "Neon underglow", "Neon underglow:", "Estimated top speed:", "not read", "Max out looks", "{slot}: already stock", "{slot}: back to stock", "{slot}: not taken",
-        "taken off", "put on", "not taken", "No performance parts known (vehicle-slots.tsv is missing)", "Max performance: {n} parts on",
+        "Neon underglow", "Estimated top speed:", "not read", "Max out looks", "{slot}: already stock", "{slot}: back to stock",
+        "Taken off", "Put on", "No performance parts known (vehicle-slots.tsv is missing)", "Max performance: {n} parts on",
         "Stock performance: {n} slots back", "Nothing changed on this vehicle yet", "Reset this vehicle: {n} parts and {m} numbers back",
         "Setup saved for this model: {n} parts, {m} numbers", "No setup saved for this model", "Setup loaded: {n} parts, {m} numbers", "Setup deleted",
-        "the game did not take it",
+        "the game refused it",
     ];
     let ids = [NONE, SLOT_ROW, STOCK, PART, MAX_PERF, STOCK_PERF, RESET, SAVE, LOAD, DELETE, NEON, ESTIMATE, ACTION | 33];
     v.extend(ids.iter().map(|&i| hint(i)));

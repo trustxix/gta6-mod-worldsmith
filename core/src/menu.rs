@@ -16,15 +16,66 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub(crate) static KEY_OPEN: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0x77);
 pub(crate) static KEY_ACT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0x75);
 pub(crate) static SCALE: crate::values::F32 = crate::values::F32::new(1.0);
+pub(crate) static OPACITY: crate::values::F32 = crate::values::F32::new(100.0);
+static LAST_ALPHA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(255);
 
-fn key_name(vk: u16) -> String {
-    format!("F{}", vk.saturating_sub(0x6f))
+pub(crate) fn key_name(vk: u16) -> String {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyNameTextW, MAPVK_VK_TO_VSC, MapVirtualKeyW};
+    if (0x70..=0x87).contains(&vk) {
+        return format!("F{}", vk - 0x6f);
+    }
+    let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) };
+    let ext = if matches!(vk, 0x21..=0x2e | 0x5b..=0x5d | 0x6f | 0x90 | 0xa3 | 0xa5) { 1 << 24 } else { 0 };
+    let mut buf = [0u16; 32];
+    let n = unsafe { GetKeyNameTextW((scan << 16 | ext) as i32, buf.as_mut_ptr(), 32) };
+    if n > 0 { String::from_utf16_lossy(&buf[..n as usize]) } else { format!("VK {vk:02X}") }
+}
+
+static CAPTURE: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn bindable(vk: u16) -> bool {
+    (0x08..0xff).contains(&vk) && nav(vk).is_none() && !matches!(vk, 0x09 | 0x0d | 0x10..=0x12 | 0x1b | 0x51 | 0x5b..=0x5d | 0xa0..=0xa5)
+}
+
+fn bound(vk: u16) -> bool {
+    vk != 0 && (vk == KEY_OPEN.load(Ordering::Relaxed) || vk == KEY_ACT.load(Ordering::Relaxed) || key_used(vk))
+}
+
+fn capture(slot: usize) -> String {
+    CAPTURE.store(slot, Ordering::Relaxed);
+    tr("Press the key you want (Esc keeps the old one)").into()
+}
+
+fn bind_key(vk: u16) -> String {
+    let slot = CAPTURE.load(Ordering::Relaxed);
+    if vk == 0x1b {
+        CAPTURE.store(0, Ordering::Relaxed);
+        return tr("Key unchanged").into();
+    }
+    let name = key_name(vk);
+    if !bindable(vk) {
+        return tr("{key} moves the menu: press another key").replacen("{key}", &name, 1);
+    }
+    let quick = &std::sync::atomic::AtomicU16::new(0);
+    let keys = [&KEY_OPEN, &KEY_ACT, quick, &crate::hotkey::KEY_FP];
+    let Some(own) = keys.get(slot.wrapping_sub(1)).filter(|_| slot <= 3) else { return String::new() };
+    if keys.iter().any(|k| !std::ptr::eq(*k, *own) && k.load(Ordering::Relaxed) == vk) {
+        return tr("{key} is taken: press another key").replacen("{key}", &name, 1);
+    }
+    own.store(vk, Ordering::Relaxed);
+    CAPTURE.store(0, Ordering::Relaxed);
+    log!("menu: key {slot} bound to {vk:#x} ({name})");
+    format!("{}: {name}", match slot {
+        1 => tr("Open the menu"),
+        2 => tr("Act on a prompt"),
+        _ => tr("Quick menu key"),
+    })
 }
 
 fn request_unload() -> String {
-    let Some(p) = crate::log::beside("unload.request") else { return tr("no folder to write the request").into() };
+    let Some(p) = crate::log::beside("unload.request") else { return tr("Not done").into() };
     if std::fs::write(&p, b"").is_err() {
-        return tr("could not write the request").into();
+        return tr("Not done").into();
     }
     log!("menu: unload requested");
     if crate::nap(std::time::Duration::from_secs(4)) {
@@ -38,16 +89,6 @@ fn key_used(_: u16) -> bool {
     false
 }
 
-fn next_key(key: &std::sync::atomic::AtomicU16, other: &std::sync::atomic::AtomicU16) -> u16 {
-    let mut k = key.load(Ordering::Relaxed);
-    loop {
-        k = if (0x70..0x7b).contains(&k) { k + 1 } else { 0x70 };
-        if k != other.load(Ordering::Relaxed) && !key_used(k) {
-            key.store(k, Ordering::Relaxed);
-            return k;
-        }
-    }
-}
 const NUM: [u16; 6] = [0x68, 0x62, 0x64, 0x66, 0x65, 0x60];
 const ARROWS: [&[u16]; 6] = [&[0x26], &[0x28], &[0x25], &[0x27], &[0x0d], &[0x08]];
 
@@ -61,6 +102,7 @@ enum Key {
     Jump(i32),
     Rename,
     Quick,
+    Bind(u16),
 }
 
 static KEYS: Mutex<std::collections::VecDeque<Key>> = Mutex::new(std::collections::VecDeque::new());
@@ -99,12 +141,13 @@ fn key_of(vk: u16, typing: bool) -> Option<Key> {
         }
     }
     match vk {
+        _ if bound(vk) => None,
         0x09 => Some(Key::Tab),
         0x21 => Some(Key::Jump(-10)),
         0x22 => Some(Key::Jump(10)),
         0x24 => Some(Key::Jump(i32::MIN)),
         0x23 => Some(Key::Jump(i32::MAX)),
-        0x71 if !typing && KEY_OPEN.load(Ordering::Relaxed) != 0x71 && KEY_ACT.load(Ordering::Relaxed) != 0x71 => Some(Key::Rename),
+        0x71 if !typing => Some(Key::Rename),
         0x51 => Some(Key::Quick),
         _ => nav(vk).map(Key::Move),
     }
@@ -122,14 +165,21 @@ unsafe fn keyboard_inner(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let k = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
         let (vk, down, typing) = (k.vkCode as u16, wp == WM_KEYDOWN as usize || wp == WM_SYSKEYDOWN as usize, TYPING.load(Ordering::Relaxed));
         let alt = k.flags & LLKHF_ALTDOWN != 0;
-        if let Some(m) = key_of(vk, typing).filter(|_| !alt) {
+        if CAPTURE.load(Ordering::Relaxed) != 0 && !alt && !matches!(vk, 0x10..=0x12 | 0x5b | 0x5c | 0xa0..=0xa5) {
+            if down {
+                if let Ok(mut q) = KEYS.try_lock() && q.len() < 32 {
+                    q.push_back(Key::Bind(vk));
+                }
+                return 1;
+            }
+        } else if let Some(m) = key_of(vk, typing).filter(|_| !alt) {
             if down && let Ok(mut q) = KEYS.try_lock() && q.len() < 32 {
                 q.push_back(m);
             }
             if down || matches!(m, Key::Move(_)) {
                 return 1;
             }
-        } else if typing && down && !alt && !(0x70..=0x87).contains(&vk) && !matches!(vk, 0x5b | 0x5c) {
+        } else if typing && down && !alt && !(0x70..=0x87).contains(&vk) && !matches!(vk, 0x5b | 0x5c) && !bound(vk) {
             return 1;
         }
     }
@@ -296,45 +346,45 @@ fn row_name(m: &Menu, i: usize) -> String {
 }
 
 const SECTIONS: [(&str, &str, &[usize]); 41] = [
-    ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, TOGGLE + 3, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 29, 51, TOGGLE + 16, SUB + 27]),
-    ("Weapons", "Pick any weapon, give all, ammo, bullets, weapons anywhere, carry all, no spread, loadout, care", &[190, 49, 27, TOGGLE, 199, SUB + 13, TOGGLE + 24, 192, 191, 197, 198, 200, 194, 195, SUB + 32]),
-    ("Vehicles", "My vehicles, customise, tuning, looks, controls; spawn, air spawn, get in, bring, lock, remove", &[SUB + 14, 202, SUB + 15, SUB + 16, SUB + 17, 2, 203, 277, 10, 204, 3, 40, 4, 11, SUB + 33]),
-    ("Character & body", "Switch character, play as someone else or an animal, your clothes, body, dances and emotes", &[76, 77, 242, SUB + 18, SUB + 19, SUB + 20, 181]),
-    ("People", "Spawn people and enemies, copy someone, saved people, bodyguards, nearby, NPCs near me", &[64, 45, 46, 44, 88, 89, 63, SUB + 38, 54, 235, SUB + 36]),
-    ("World", "ESP, weather and its effects, time, clock and date, slow motion, traffic and people, spawn props, interiors, minigame maps, riot, anyone can die, NPCs hostile and armed, chaos", &[55, 41, TOGGLE + 22, SUB + 34, 31, TOGGLE + 15, SUB + 35, SUB + 25, SUB + 21, SUB + 22, 230, 231, TOGGLE + 40, TOGGLE + 41, 236, SUB + 37, SUB + 28]),
-    ("Police", "Wanted level, heat, suspect stars", &[23, 24, 87, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
-    ("Teleport", "Waypoint, mission objective, nuke, forward, up, into the nearest train, go back, 10 saved positions", &[9, 53, 74, 5, 6, 247, 248, 7]),
+    ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, 290, TOGGLE + 3, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 29, 51, TOGGLE + 16, SUB + 27]),
+    ("Weapons", "Pick any weapon, give all, ammo, bullets, weapons anywhere, carry all, no spread, loadout, care", &[190, 49, 27, TOGGLE, 292, 293, 199, SUB + 13, TOGGLE + 24, 192, 191, 197, 198, 200, 194, 195, SUB + 32]),
+    ("Vehicles", "My vehicles, customise, tuning, looks, controls; spawn, air spawn, spawn on the road, get in, bring, lock, remove", &[SUB + 14, 202, SUB + 15, SUB + 16, SUB + 17, 2, 203, 296, 277, 10, 204, 3, 40, 4, 11, SUB + 33]),
+    ("Character & body", "Switch character, play as someone else or an animal, your clothes, body, dances and emotes", &[76, 77, 284, 285, 242, 287, 288, 317, 318, SUB + 18, SUB + 19, SUB + 20, 181]),
+    ("People", "Spawn people and enemies, copy someone, saved people, bodyguards, nearby, NPCs near me", &[64, 45, 46, 44, 88, 89, 283, 63, SUB + 38, 54, 235, SUB + 36]),
+    ("World", "ESP, weather and its effects, time, clock and date, slow motion, traffic and people, spawn props, interiors, minigame maps, riot, anyone can die, NPCs hostile and armed, chaos", &[55, 303, 304, 305, 306, 41, TOGGLE + 22, SUB + 34, 31, TOGGLE + 15, SUB + 35, SUB + 25, SUB + 21, SUB + 22, 230, 231, TOGGLE + 40, TOGGLE + 41, 236, SUB + 37, 310, SUB + 28]),
+    ("Police", "Wanted level, heat, suspect stars", &[23, 24, 87, 294, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
+    ("Teleport", "Waypoint, mission objective, places, coordinates, nearest road, nuke, forward, up, into the nearest train, go back, 10 saved positions, reveal map", &[9, 53, 278, 279, 280, 74, 5, 6, 247, 248, 7, 282, 281]),
     ("Money & Jason & Lucia", "Money; relationship status; Jason's and Lucia's criminal profile", &[SUB + 23, 50, 65, 79]),
     ("Story", "Skip mission, skip checkpoint, auto-skip on fail, skip cutscenes, skip intro movies, fast-forward the opening", &[232, 62, TOGGLE + 28, TOGGLE + 27, 245, 246]),
-    ("Camera & GUI", "First person, free camera, hide HUD, hide prompts, position and FPS, see-through me, no black bars, vignette off or a colour", &[TOGGLE + 29, 144, 145, TOGGLE + 35, 180, TOGGLE + 36, 161, 244, TOGGLE + 33, 146, TOGGLE + 42, SUB + 26]),
-    ("Menu", "Community, menu position, menu size, language, game speed with the menu open, keys, every value, reset everything, unload worldsmith", &[276, 42, 98, NUMBER + crate::values::MENU_SPEED, NUMBER + crate::values::MENU_SCALE, SUB + 24, 80, 91, SUB + ALL_VALUES]),
+    ("Camera & GUI", "First person, free camera, hide HUD, hide prompts, position and FPS, see-through me, night and thermal vision, no black bars, vignette off or a colour", &[TOGGLE + 29, 144, 145, TOGGLE + 35, 180, TOGGLE + 36, 291, 313, 161, 244, TOGGLE + 33, 146, TOGGLE + 42, 309, SUB + 26]),
+    ("Menu", "Community, menu position, menu size, language, game speed with the menu open, keys, every value, reset everything, unload worldsmith", &[276, 42, 98, NUMBER + crate::values::MENU_SPEED, NUMBER + crate::values::MENU_SCALE, NUMBER + crate::values::MENU_OPACITY, SUB + 24, 80, 91, SUB + ALL_VALUES]),
     ("Damage proofs", "Bullets, fire, blasts, staggers, falls", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
-    ("Bullets", "Fire, explosive and nuke bullets, teleport gun, fun guns", &[TOGGLE + 37, TOGGLE + 10, 193, 196, 201]),
+    ("Bullets", "Fire, explosive and nuke bullets, teleport gun, fun guns, carry and throw", &[TOGGLE + 37, TOGGLE + 10, 193, 196, 201, 314]),
     ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot, map mark", &[71, 22, 34, 20, 21, 32, 72, 208, 209]),
     ("Vehicle tuning", "Repair, flip, boost, refuel, fuel, invincible, auto-repair, no dents or fires, tyres, nitrous", &[30, 36, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, 207, 205, TOGGLE + 7]),
-    ("Vehicle looks", "Clean or filthy, neon, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 206, 18, 16, 17, 12]),
-    ("Controls", "Engine, lights, doors, hazard lights, speedometer, flying car", &[67, 68, 69, 70, TOGGLE + 31, 219]),
+    ("Vehicle looks", "Clean or filthy, neon, plate text, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 206, 312, 18, 16, 17, 12]),
+    ("Controls", "Engine, lights, doors, hazard lights, sirens, stop, invisible vehicle, seatbelt, speedometer, flying car", &[67, 68, 69, 70, 297, 298, 295, 311, 322, TOGGLE + 31, 219]),
     ("Playable characters", "Play as Vicki, Mandy, or back to yourself", &[81, 82, 78]),
     ("Clothes", "Your outfits, wardrobe, appearance and saved looks; take off / put back; the nearby person's outfit and pieces", &[160, 173, 175, 170, 243, 171, 172, 60, 90, 174, 57, 58, 59]),
     ("Body", "Body shape, chest and butt jiggle, the game's fitness levels", &[183, 83, 84, SUB + 30, SUB + 31]),
-    ("Traffic", "Remove people, remove traffic, no trains, boats or random police, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, 223, 224, 225, TOGGLE + 34, 73, 75]),
+    ("Traffic", "Remove people, remove traffic, no trains, boats or random police, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, 223, 224, 225, TOGGLE + 34, 73, 75, 319]),
     ("Spawn", "Props and buildings", &[0, 1]),
-    ("Money", "Cash, bank, wallet & bank status, no wallet limit, empty the bank", &[85, 13, TOGGLE + 30, 35, 86]),
+    ("Money", "Cash, bank, wallet & bank status, no wallet limit, lock cash, empty the bank", &[85, 13, TOGGLE + 30, 315, 35, 86]),
     ("Keys", "Rebind the menu keys", &[92, 275, 93, 99, 8, SUB + 40]),
     ("Game speed", "Slow motion, stop time, reset; the speed itself is in World values", &[148, 149, 150]),
     ("Graphics", "Vignette, depth of field, motion blur, colour filter, white balance, chromatic aberration, tint", &[TOGGLE + 43, 151, 152, 153, 154, 155, 156, 157, 158, 159]),
-    ("Player values", "Noclip and fly speed, to the hundredth", &[NUMBER + crate::values::FLY]),
+    ("Player values", "Noclip and fly speed, to the hundredth", &[NUMBER + crate::values::FLY, NUMBER + crate::values::RUN_SPEED]),
     ("World values", "ESP range, game speed, how long a game hour lasts, rain and wind, hostile NPCs, anyone can die, chaos", &[NUMBER + crate::values::ESP_RANGE, NUMBER + crate::values::GAME_SPEED, NUMBER + crate::values::SKY + 2, NUMBER + crate::values::SKY + 6, NUMBER + crate::values::SKY + 7, NUMBER + crate::values::HOSTILE, NUMBER + crate::values::HOSTILE + 1, NUMBER + crate::values::HOSTILE + 2, NUMBER + crate::values::CHAOS, NUMBER + crate::values::CHAOS + 1, NUMBER + crate::values::CHAOS + 2, NUMBER + crate::values::CHAOS + 3]),
     ("All values", "Every section's numbers, page by page", &[SUB + 27, SUB + 32, SUB + 33, SUB + 36, SUB + 28, SUB + 31]),
     ("Fitness levels", "The game's own weight, muscle and body type levels, dressed as waking up does", &[95, 94, 96, 97]),
     ("Jiggle fine tune", "Chest and butt jiggle by the number: amount, butt side to side", &[NUMBER + crate::values::JIGGLE, NUMBER + crate::values::JIGGLE + 1, NUMBER + crate::values::JIGGLE + 2]),
-    ("Weapons values", "Rounds per weapon, shot reach, nuke size and gap, fun guns gap and distance", &[NUMBER + crate::values::WEAPONS, NUMBER + crate::values::WEAPONS + 1, NUMBER + crate::values::WEAPONS + 2, NUMBER + crate::values::WEAPONS + 3, NUMBER + crate::values::WEAPONS + 4, NUMBER + crate::values::WEAPONS + 5]),
+    ("Weapons values", "Rounds per weapon, shot reach, nuke size and gap, fun guns gap and distance", &[NUMBER + crate::values::WEAPONS, NUMBER + crate::values::WEAPONS + 1, NUMBER + crate::values::WEAPONS + 2, NUMBER + crate::values::WEAPONS + 3, NUMBER + crate::values::WEAPONS + 4, NUMBER + crate::values::WEAPONS + 5, NUMBER + crate::values::DAMAGE]),
     ("Vehicle values", "Air spawn height, the get-in reach, the nearest train reach and the flying car", &[NUMBER + crate::values::VEHICLE, NUMBER + crate::values::VEHICLE + 1, NUMBER + crate::values::TRAIN_REACH, NUMBER + crate::values::FLY_CAR, NUMBER + crate::values::FLY_CAR + 1, NUMBER + crate::values::FLY_CAR + 2, NUMBER + crate::values::FLY_CAR + 3, NUMBER + crate::values::FLY_CAR + 4]),
-    ("Weather effects", "A lightning flash; rain and wind held at a strength you pick", &[222, NUMBER + crate::values::SKY + 6, NUMBER + crate::values::SKY + 7]),
+    ("Weather effects", "A lightning flash; rain and wind held at a strength you pick", &[307, 308, 320, 321, 222, NUMBER + crate::values::SKY + 6, NUMBER + crate::values::SKY + 7]),
     ("Clock & date", "The clock to the minute, how long a game hour lasts, the date", &[NUMBER + crate::values::SKY, NUMBER + crate::values::SKY + 1, TOGGLE + 15, NUMBER + crate::values::SKY + 2, NUMBER + crate::values::SKY + 3, NUMBER + crate::values::SKY + 4, NUMBER + crate::values::SKY + 5, 220, 221]),
     ("People values", "How far NPCs near me looks and how many it lists", &[NUMBER + crate::values::PEOPLE, NUMBER + crate::values::PEOPLE + 1]),
     ("Chaos", "Random weapons for NPCs, random vehicles near you (the oldest go first), one row that removes what Chaos made", &[237, 238, 239, 240, 241, NUMBER + crate::values::CHAOS, NUMBER + crate::values::CHAOS + 1, NUMBER + crate::values::CHAOS + 2, NUMBER + crate::values::CHAOS + 3]),
-    ("Bodyguards", "Presets or any model, one at a time (up to 10), weapon, invincible, heal, no clothes, dismiss", &[SUB + 39, 269, 234, 270, 233, 61, 48]),
+    ("Bodyguards", "Presets or any model, one at a time (up to 10), recruit, follow, hold, attack, weapon, invincible, heal, no clothes, dismiss", &[SUB + 39, 269, 302, 316, 299, 300, 301, 234, 270, 233, 61, 48]),
     ("Presets", "One bodyguard each: soldier, SWAT, Mandy, Vicki, both, bear, panther, attack dog, alligator", &[260, 261, 262, 263, 264, 265, 266, 267, 268]),
     ("Quick menu", "Up to 10 menu rows you pick, opened from the game with one key or controller combo", &[271, 272, 273, 274]),
 ];
@@ -347,7 +397,7 @@ const HIDDEN: &[usize] = &[
     SUB + 14, 71, 22, 34, 20, 21, 32, 72, 208, 209,
     SUB + 30, 94, 95, 96, 97,
     SUB + QUICK_SECTION, QUICK_OPEN, QUICK_KEY, QUICK_PAD, QUICK_CLEAR,
-    230, 231, 247, NUMBER + crate::values::TRAIN_REACH, 246, 93, 8, 161, TOGGLE + 42, 155,
+    230, 231, 247, NUMBER + crate::values::TRAIN_REACH, 246, 93, 8, 161, TOGGLE + 42, 155, 310,
 ];
 
 fn shown(i: usize) -> bool {
@@ -451,7 +501,7 @@ fn step_car_body(m: &Menu, fwd: bool) -> String {
     let Some((hash, l, k)) = car_body(m) else { return String::new() };
     let k = if fwd { (k + 1) % (l.len() + 1) } else { (k + l.len()) % (l.len() + 1) };
     crate::spawn::BODY.lock().unwrap().get_or_insert_with(Default::default).insert(hash, k);
-    format!("{}: {}", tr("Car body"), if k == 0 { tr("default") } else { body_word(&l[k - 1]) })
+    format!("{}: {}", tr("Car body"), if k == 0 { tr("Default") } else { body_word(&l[k - 1]) })
 }
 
 const VAR_GROUPS: [&str; 5] = ["Designed looks", "Street looks", "Logos & decals", "Paint liveries", "Props & extras"];
@@ -475,11 +525,11 @@ const ROOT: [&str; 100] = [
     "Invincible (god mode)", "Infinite ammo", "Infinite stamina", "Heal", "Fix vehicle", "Time of day",
     "Remove tracker", "Max out upgrades", "Call a vehicle from a garage", "Fill the bank",
     "Flip upright", "Boost forward", "Refuel", "Make vehicle filthy",
-    "Lock", "Weather", "Menu position", "Fly speed",
+    "Lock", "Weather", "Menu position", "Noclip / fly speed",
     "Spawn person", "Person", "Count", "Bodyguards", "Dismiss bodyguards", "Give weapons",
     "Relationship status", "Armor", "Suspect stars", "To mission objective", "Nearby people", "ESP", "ESP range",
     "Nearby person: next outfit", "Nearby person: take a piece off", "Nearby person: put pieces back",
-    "Take off all clothes", "Bodyguards: no clothes",
+    "Take clothes off", "Bodyguards: no clothes",
     "Skip checkpoint", "Spawn enemies",
     "Quick pick", "Jason", "Guards",
     "Engine on / off", "Lights", "Doors open / shut", "Hazard lights",
@@ -490,7 +540,7 @@ const ROOT: [&str; 100] = [
     "Chest physics", "Butt physics",
     "Wallet & bank", "Empty the bank", "Max wanted level",
     "Spawn a copy of the nearest person", "Saved people",
-    "Put your clothes back on",
+    "Put clothes back",
     "Unload worldsmith", "Open the menu", "Act on a prompt",
     "Weight", "Muscle", "Body type", "Apply body shape",
     "Language", "First person on controller",
@@ -552,6 +602,9 @@ enum Want {
     Name(Named, usize, bool),
     Shape(&'static str),
     PropSearch,
+    Find(fn(&Game, &str) -> usize),
+    Coords,
+    Plate,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -685,7 +738,7 @@ fn load_all(m: &mut Menu) {
 const PROP_GROUPS: [&str; 30] = [
     "Animals and pets", "Barriers and roadworks", "Bathroom and medical", "Beach, camping and leisure", "Books and papers", "Boxes, crates and containers",
     "Clothing and accessories", "Decor and art", "Doors, gates and windows", "Drinks", "Drugs and smoking", "Electronics", "Fences, walls and building parts",
-    "Food", "Furniture", "Industry and utilities", "Kitchen and tableware", "Lights", "Money and valuables", "Music", "Other", "Plants and garden",
+    "Food", "Furniture", "Industrial & Utilities", "Kitchen and tableware", "Lights", "Money and valuables", "Music", "Other", "Plants and garden",
     "Rubbish and clutter", "Shops and displays", "Signs and posters", "Sport and games", "Street furniture", "Tools and construction", "Vehicles and parts",
     "Weapons and ammo",
 ];
@@ -849,7 +902,7 @@ fn person_name(n: &str, k: u64) -> String {
     }
     let mut s = cap(words.join(" "));
     if t[0] == "s" && t.get(1) == Some(&"f") {
-        s += &format!(" ({})", tr("woman"));
+        s += &format!(" ({})", tr("Woman"));
     }
     if let Some(n) = num.filter(|&n| n > 0) {
         s += &format!(" {}", n + 1);
@@ -862,7 +915,7 @@ static MONEY_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 
 fn emote_page() -> Vec<(u64, String)> {
     let who = if crate::emote::NEARBY.load(Ordering::Relaxed) { tr("Who does it: nearby person") } else { tr("Who does it: you") };
-    [(0, who.to_string()), (0, tr("Stop").to_string()), (0, tr("Nearby person: stop").to_string())]
+    [(0, who.to_string()), (0, tr("Stop").to_string()), (0, tr("Nearby person: {x}").replacen("{x}", tr("Stop"), 1))]
         .into_iter()
         .chain(crate::emote::groups().into_iter().map(|(g, n)| (g as u64, format!("{}  \u{25b8}  ({n})", tr(crate::emote::GROUPS[g])))))
         .collect()
@@ -963,7 +1016,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             k => format!("{}\u{1}{k}", e.name),
         }),
         Row::Var(0) => tr("Default (traffic look)").into(),
-        Row::CarBody => car_body(m).map_or(String::new(), |(_, l, k)| format!("{}: {}\u{1}1", tr("Car body"), if k == 0 { tr("default") } else { body_word(&l[k - 1]) })),
+        Row::CarBody => car_body(m).map_or(String::new(), |(_, l, k)| format!("{}: {}\u{1}1", tr("Car body"), if k == 0 { tr("Default") } else { body_word(&l[k - 1]) })),
         Row::Var(k) => m.var.as_ref().and_then(|v| v.1.get(k - 1).map(|x| (v.0, x))).map_or(String::new(), |(i, v)| {
             let label = v.0.trim_start_matches("decal: ").trim_start_matches("paint: ").trim_start_matches("street: ").replace('_', " ");
             let own = m.cats[Kind::Vehicle as usize].get(i).and_then(|e| car_facts_now()?.get(&e.hash)).and_then(|f| f.own_body.iter().find(|o| o.0 == v.1)).map(|o| tr("{body} body").replacen("{body}", body_word(&o.1), 1));
@@ -1065,12 +1118,49 @@ fn row_label(m: &Menu, r: &Row) -> String {
             234 => format!("{}  \u{25b8}", crate::people::guard_weapon_label()),
             235 => format!("{}  \u{25b8}", tr("NPCs near me")),
             242 => format!("{}  \u{25b8}", tr("Play as an animal")),
+            283 => crate::people::saved_mode_label(),
+            294 => crate::wanted::lock_label(),
+            k @ (295 | 296) => format!("{}: {}", tr(crate::toggles::NAMES[crate::toggles::INVISIBLE_CAR + k - 295]), if crate::toggles::is_on(crate::toggles::INVISIBLE_CAR + k - 295) { tr("on") } else { tr("off") }),
+            k @ 303..=306 => format!("{}: {}", tr(crate::toggles::NAMES[crate::toggles::ESP_TRACERS + k - 303]), if crate::toggles::is_on(crate::toggles::ESP_TRACERS + k - 303) { tr("on") } else { tr("off") }),
+            297 => tr("Sirens").into(),
+            311 => format!("{}: {}", tr(crate::toggles::NAMES[crate::toggles::SEATBELT]), if crate::toggles::is_on(crate::toggles::SEATBELT) { tr("on") } else { tr("off") }),
+            312 => tr("Plate text").into(),
+            314 => crate::weapons::carry_label(),
+            315 => crate::wallet::lock_label(),
+            313 => format!("{}: {}", tr(crate::toggles::NAMES[crate::toggles::NIGHT_VISION]), if crate::toggles::is_on(crate::toggles::NIGHT_VISION) { tr("on") } else { tr("off") }),
+            298 => tr("Stop the vehicle").into(),
+            299 => tr("Bodyguards: follow me").into(),
+            307 => crate::world::waves_label(),
+            308 => crate::world::flood_label(),
+            309 => crate::world::ghost_label(),
+            300 => tr("Bodyguards: hold position").into(),
+            301 => tr("Bodyguards: attack the nearest person").into(),
+            302 => tr("Recruit the nearest person").into(),
+            316 => tr("Recruit the person I look at").into(),
+            k @ (319 | 320) => {
+                let t = if k == 319 { crate::toggles::KEEP_CLEAR } else { crate::toggles::BLACKOUT };
+                format!("{}: {}", tr(crate::toggles::NAMES[t]), if crate::toggles::is_on(t) { tr("on") } else { tr("off") })
+            }
+            321 => crate::toggles::look_label(),
+            322 => tr("Radio: next track").into(),
+            k @ 290..=293 => format!("{}: {}", tr(crate::toggles::NAMES[crate::toggles::FIRST_ROWED + k - 290]), if crate::toggles::is_on(crate::toggles::FIRST_ROWED + k - 290) { tr("on") } else { tr("off") }),
+            284 => format!("{}: {}", tr("Become"), crate::people::model_name()),
+            285 => tr("Become a copy of the nearest person").into(),
+            287 => tr("Animal: call").into(),
+            288 => tr("Animal: bite").into(),
+            317 => tr("Animal: jump").into(),
+            318 => crate::swap::fly_label(),
             k @ 260..=268 => if (262..=264).contains(&k) { crate::people::GUARD_PRESETS[k - 260].0.into() } else { tr(crate::people::GUARD_PRESETS[k - 260].0).into() },
             269 => format!("{}  \u{25b8}", tr("Pick from every model")),
             270 => crate::people::guard_god_label(),
             243 => tr("Own all wearable outfits").into(),
             245 => crate::darner::label(),
             247 => tr("Into the nearest train").into(),
+            278 => format!("{}  \u{25b8}", tr("Places")),
+            279 => tr("Go to coordinates").into(),
+            280 => tr("Nearest road").into(),
+            281 => tr("Reveal map").into(),
+            282 => tr("Save the free camera's spot").into(),
             276 => format!("{}  \u{2197}", tr("Community, help & updates")),
             277 => crate::vehicle::replace_label(),
             248 => if BACKED.load(Ordering::Relaxed) { tr("Go forward again").into() } else { tr("Go back to where I was").into() },
@@ -1097,8 +1187,8 @@ fn row_label(m: &Menu, r: &Row) -> String {
             40 => if HERE.lock().unwrap().locked { tr("Unlock car") } else { tr("Lock car") }.into(),
             41 => format!("{}: {}", tr(ROOT[41]), tr(crate::toggles::WEATHERS[crate::toggles::WEATHER.load(Ordering::Relaxed) as usize % crate::toggles::WEATHERS.len()].0)),
             31 => format!("{}: {}", tr(ROOT[31]), time_label()),
-            12 => format!("{}: {}", tr(ROOT[12]), tr(DIRTS.get(DIRT.load(Ordering::Relaxed).wrapping_sub(1)).map_or("game", |d| d.0))),
-            90 => tr("Put your clothes back on").into(),
+            12 => format!("{}: {}", tr(ROOT[12]), tr(DIRTS.get(DIRT.load(Ordering::Relaxed).wrapping_sub(1)).map_or("Game", |d| d.0))),
+            90 => tr("Put clothes back").into(),
             83 => crate::jiggle::label(0),
             84 => crate::jiggle::label(1),
             92 => format!("{}: {}", tr(ROOT[92]), key_name(KEY_OPEN.load(Ordering::Relaxed))),
@@ -1110,10 +1200,10 @@ fn row_label(m: &Menu, r: &Row) -> String {
             68 => crate::car::lights_label(),
             70 => format!("{}: {}", tr(ROOT[70]), if crate::car::HAZARDS.load(Ordering::Relaxed) { tr("on") } else { tr("off") }),
             52 => match HERE.lock().unwrap().crime {
-                0 => format!("{}: {}", tr(ROOT[52]), tr("none")),
+                0 => format!("{}: {}", tr(ROOT[52]), tr("None")),
                 n => format!("{}: {n} / 6", tr(ROOT[52])),
             },
-            64 => format!("{}: {}", tr(ROOT[64]), QUICK_PICKS.get(QUICK.load(Ordering::Relaxed).wrapping_sub(1)).map_or(tr("none"), |q| q.0)),
+            64 => format!("{}: {}", tr(ROOT[64]), QUICK_PICKS.get(QUICK.load(Ordering::Relaxed).wrapping_sub(1)).map_or(tr("None"), |q| q.0)),
             45 => format!("{}: {}  \u{25b8}  ({})", tr(ROOT[45]), crate::people::model_name(), m.cats[3].len()),
             46 => crate::people::count_label(),
             54 => crate::people::near_label(),
@@ -1125,7 +1215,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             42 => format!("{}: {}", tr("Menu"), tr(CORNERS[CORNER.load(Ordering::Relaxed) % 4])),
             98 => format!("{}: {}", tr(ROOT[98]), crate::lang::name()),
             9 if !HERE.lock().unwrap().waypoint => format!("{} {}", tr(ROOT[9]), tr("(none set)")),
-            32 if TRACKED.load(Ordering::Relaxed) => format!("{}  \u{25cf}  {}", tr(ROOT[32]), tr("advanced tracker in this car")),
+            32 if TRACKED.load(Ordering::Relaxed) => format!("{}  \u{25cf}  {}", tr(ROOT[32]), tr("Advanced tracker in this car")),
             _ => tr(ROOT[*i]).to_string(),
         },
     }
@@ -1145,14 +1235,14 @@ pub(crate) fn spawn_unique(g: &Game, name: &str, hash: u64, size: f32, set: &str
     if preset {
         let v = crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed);
         let n = if v != 0 { crate::spawn::apply_vehicle_preset(g, v, item) } else { 0 };
-        return if n > 0 { format!("{r}, {set}") } else { format!("{r} ({set} {})", tr("not applied")) };
+        return if n > 0 { format!("{r}, {set}") } else { format!("{r} ({set}: {})", tr("Not done")) };
     }
     let v = crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed);
     if v != 0 && crate::spawn::install_item(g, v, item) { format!("{r}, {set}") } else { format!("{r} ({set} {})", tr("not installed")) }
 }
 
 pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32) -> String {
-    let Some((_, p, f)) = me(g) else { return tr("no player").into() };
+    let Some((_, p, f)) = me(g) else { return tr("No character is played").into() };
     if kind == Kind::Vehicle {
         crate::spawn::apply_body(g, hash);
     }
@@ -1171,16 +1261,21 @@ pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32
     if kind == Kind::Vehicle {
         crate::vehicle::replace_before(g);
         let bottom = crate::spawn::model_info(g, model).and_then(|mi| crate::mem::read::<f32>(mi + crate::gd::MODEL_INFO_BOX_BOTTOM)).unwrap_or(-0.5);
-        let at = [centre[0], centre[1], p[2] - 1.0 - bottom + 0.05];
-        let dir = [-f[1], f[0]];
+        let mut at = [centre[0], centre[1], p[2] - 1.0 - bottom + 0.05];
+        let mut dir = [-f[1], f[0]];
+        if crate::toggles::is_on(crate::toggles::ROAD_SPAWN) && let Some((spot, along)) = crate::vehicle::road_spot(g, p, [f[0], f[1]]) {
+            at = [spot[0], spot[1], spot[2] - bottom + 0.05];
+            dir = along;
+        }
         if let Some(v) = crate::spawn::spawn_vehicle_real(g, model, at, dir) {
             crate::vehicle::replace_after(v);
             crate::nap(std::time::Duration::from_millis(1500));
             crate::spawn::vehicle_to_world(g, v, at, dir);
+            crate::vehicle::untrack(g, v);
             if crate::vehicle::air_start(g, v, model) {
                 return tr("spawned {name} in the air").replacen("{name}", name, 1);
             }
-            return tr("spawned {name} (drivable)").replacen("{name}", name, 1);
+            return tr("spawned {name}").replacen("{name}", name, 1);
         }
     }
     let dir = if kind == Kind::Vehicle { [-f[1], f[0]] } else { [-f[0], -f[1]] };
@@ -1199,7 +1294,7 @@ pub(crate) fn spawn_entry(g: &Game, kind: Kind, name: &str, hash: u64, size: f32
             }
             if kind == Kind::Vehicle { tr("spawned {name} (static: the real spawn failed)").replacen("{name}", name, 1) } else { tr("spawned {name}").replacen("{name}", name, 1) }
         }
-        None => tr("{name}: spawn failed (see log)").replacen("{name}", name, 1),
+        None => tr("{name}: spawn failed").replacen("{name}", name, 1),
     }
 }
 
@@ -1215,20 +1310,20 @@ fn bring_nearest_vehicle(g: &Game, ped: u64, p: [f32; 3], f: [f32; 2]) -> String
         let d = (q[0] - p[0]).hypot(q[1] - p[1]);
         if (3.0..400.0).contains(&d) && best.is_none_or(|b| d < b.0) { best = Some((d, v)) }
     }
-    let Some((d, v)) = best else { return tr("no vehicle within 400 m").into() };
+    let Some((d, v)) = best else { return tr("No vehicle within {n} m").replacen("{n}", "400", 1) };
     let name = read::<u64>(ptr(v + crate::gd::ENTITY_MODEL_INFO) + crate::gd::MODEL_INFO_KEY).unwrap_or(0);
     let to = [p[0] + f[0] * 4.0, p[1] + f[1] * 4.0, p[2] + 0.3];
     let ok = crate::spawn::teleport(g, v, to);
     let _ = ped;
     log!("menu: brought vehicle {v:#x} (model {name:016x}) from {d:.0} m: {ok}");
-    if ok { tr("brought a vehicle from {d} m (F to enter)").replacen("{d}", &format!("{d:.0}"), 1) } else { tr("teleport failed").into() }
+    if ok { tr("brought a vehicle from {d} m (F to enter)").replacen("{d}", &format!("{d:.0}"), 1) } else { tr("Not done").into() }
 }
 
 pub(crate) fn run_action(g: &Game, i: usize) -> String {
     if i == 98 {
         return crate::lang::step(true);
     }
-    let Some((ped, p, f)) = me(g) else { return tr("no player").into() };
+    let Some((ped, p, f)) = me(g) else { return tr("No character is played").into() };
     match i {
         t @ (105 | 106) => crate::toggles::cycle_level(t - 105),
         143 => crate::toggles::step_vignette(true),
@@ -1257,6 +1352,46 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         270 => crate::people::toggle_guard_god(),
         245 => crate::darner::next(),
         248 => go_back(g),
+        280 => crate::travel::nearest_road(g),
+        283 => crate::people::step_saved_mode(),
+        294 => match crate::game::player_ped(g) {
+            Ok(_) => crate::wanted::step_lock(g),
+            Err(_) => tr("No character is played").into(),
+        },
+        k @ 303..=306 => format!("{} {}", tr(crate::toggles::NAMES[crate::toggles::ESP_TRACERS + k - 303]), if crate::toggles::toggle(crate::toggles::ESP_TRACERS + k - 303) { tr("on") } else { tr("off") }),
+        297 => crate::vehicle::sirens(g),
+        314 => crate::weapons::carry(g),
+        315 => crate::wallet::lock(g),
+        311 => format!("{} {}", tr(crate::toggles::NAMES[crate::toggles::SEATBELT]), if crate::toggles::toggle(crate::toggles::SEATBELT) { tr("on") } else { tr("off") }),
+        313 => format!("{} {}", tr(crate::toggles::NAMES[crate::toggles::NIGHT_VISION]), if crate::toggles::toggle(crate::toggles::NIGHT_VISION) { tr("on") } else { tr("off") }),
+        298 => crate::vehicle::halt(g),
+        299 => crate::people::guards_follow(false),
+        307 => crate::world::step_waves(),
+        308 => crate::world::step_flood(),
+        309 => crate::world::ghost(),
+        300 => crate::people::guards_follow(true),
+        301 => crate::people::guards_attack(g),
+        302 => crate::people::recruit(g),
+        k @ (319 | 320) => {
+            let t = if k == 319 { crate::toggles::KEEP_CLEAR } else { crate::toggles::BLACKOUT };
+            format!("{} {}", tr(crate::toggles::NAMES[t]), if crate::toggles::toggle(t) { tr("on") } else { tr("off") })
+        }
+        321 => crate::toggles::step_look(true),
+        322 => crate::world::radio_next(),
+        316 => match crate::people::looked_at(g) {
+            Some(e) => crate::people::recruit_one(g, e),
+            None => tr("Nobody in your sights").into(),
+        },
+        k @ (295 | 296) => format!("{} {}", tr(crate::toggles::NAMES[crate::toggles::INVISIBLE_CAR + k - 295]), if crate::toggles::toggle(crate::toggles::INVISIBLE_CAR + k - 295) { tr("on") } else { tr("off") }),
+        k @ 290..=293 => format!("{} {}", tr(crate::toggles::NAMES[crate::toggles::FIRST_ROWED + k - 290]), if crate::toggles::toggle(crate::toggles::FIRST_ROWED + k - 290) { tr("on") } else { tr("off") }),
+        284 => crate::people::become_chosen(g),
+        285 => crate::swap::become_nearest(g),
+        287 => crate::swap::animal(g, crate::swap::AnimalAct::Call),
+        288 => crate::swap::animal(g, crate::swap::AnimalAct::Attack),
+        317 => crate::swap::animal_jump(g),
+        318 => crate::swap::animal_fly(g),
+        281 => crate::travel::reveal_map(),
+        282 => crate::positions::save_camera(),
         276 => open_community(),
         275 => format!("{}: {}", tr("Open the menu on controller"), crate::hotkey::step_open(true)),
         244 => format!("{} {}", tr(crate::toggles::NAMES[crate::toggles::POS_FPS]), if crate::toggles::toggle(crate::toggles::POS_FPS) { tr("on") } else { tr("off") }),
@@ -1296,7 +1431,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
                         HERE.lock().unwrap().locked = s > 1;
                         if s > 1 { format!("{} ({s})", tr("car locked")) } else { format!("{} ({s})", tr("car unlocked")) }
                     }
-                    None => tr("could not lock").into(),
+                    None => tr("Not done").into(),
                 }
             }
             None => tr("get in or next to a car first").into(),
@@ -1326,7 +1461,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             }
             request_unload()
         }
-        92 => format!("{}: {}", tr("open the menu"), key_name(next_key(&KEY_OPEN, &KEY_ACT))),
+        92 => capture(1),
         99 => format!("{}: {}", tr(ROOT[99]), crate::hotkey::step_pad(true)),
         89 => (0..crate::people::SAVED_COUNT).map(crate::people::saved_label).collect::<Vec<_>>().join(" | "),
         67 => crate::car::engine(),
@@ -1372,7 +1507,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         24 => {
             let n = crate::wanted::level(g, ped).unwrap_or(0) + 1;
             if !crate::wanted::set_level(g, ped, n) {
-                return tr("could not set the wanted level").into();
+                return tr("Not done").into();
             }
             crate::nap(std::time::Duration::from_millis(500));
             match crate::wanted::level(g, ped).unwrap_or(0) {
@@ -1383,7 +1518,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         25 => {
             let on = !crate::wanted::NEVER.load(std::sync::atomic::Ordering::Relaxed);
             crate::wanted::set_never(g, ped, on);
-            format!("{} {}", tr("never wanted"), if on { tr("on") } else { tr("off") })
+            format!("{} {}", tr("Never wanted"), if on { tr("on") } else { tr("off") })
         }
         26..=28 => {
             let f = [&crate::player::GOD, &crate::player::AMMO, &crate::player::STAMINA][i - 26];
@@ -1395,7 +1530,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             }
             format!("{} {}", tr(ROOT[i]), if on { tr("on") } else { tr("off") })
         }
-        29 => if crate::player::heal(g, ped) { tr("healed").into() } else { tr("could not heal").into() },
+        29 => if crate::player::heal(g, ped) { tr("healed").into() } else { tr("Not done").into() },
         30 => match crate::spawn::nearest_vehicle(g, 3.0) {
             Some(v) if crate::player::fix_car(g, v) => tr("car repaired").into(),
             _ => tr("get in or next to a car first").into(),
@@ -1411,12 +1546,12 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             let p = if car { crate::game::world_position(e).unwrap_or(p) } else { p };
             let to = if i == 5 { [p[0] + f[0] * 50.0, p[1] + f[1] * 50.0, p[2]] } else { [p[0], p[1], p[2] + 20.0] };
             if !crate::spawn::teleport(g, e, to) {
-                return tr("teleport failed").into();
+                return tr("Not done").into();
             }
             if car && i == 5 {
                 crate::scriptthread::entity_cmd(g.base, e, crate::scriptthread::SET_VEHICLE_ON_GROUND_PROPERLY, &[0, 0, 0]);
             }
-            format!("{}{}", tr(ROOT[i]), if car { tr(", with your car") } else { "" })
+            format!("{}{}", tr(ROOT[i]), if car { format!(", {}", tr("with your car")) } else { String::new() })
         }
         80 => {
             static ARMED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
@@ -1431,8 +1566,8 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         9 => teleport_waypoint(g, ped),
         10 => match crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed) {
             0 => tr("no vehicle spawned yet").into(),
-            v if crate::spawn::seat_driver(g, ped, v) => tr("in the driver's seat").into(),
-            _ => tr("could not seat the player").into(),
+            v if crate::spawn::seat_driver(g, ped, v) => tr("In the driver's seat").into(),
+            _ => tr("Not done").into(),
         },
         11 => tr("removed {n} spawned vehicles").replacen("{n}", &crate::spawn::delete_spawned_vehicles(g).to_string(), 1),
         12 => dirt_colour(g, true),
@@ -1445,7 +1580,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         90 => crate::outfit::toggle(g),
         36..=39 => {
             if !crate::toggles::in_vehicle() {
-                return tr("get in a car first").into();
+                return tr("Sit in a vehicle first").into();
             }
             let before = if i == 38 { crate::toggles::fuel() } else { None };
             crate::toggles::once([crate::toggles::FLIP, crate::toggles::BOOST, crate::toggles::REFUEL, crate::toggles::FILTHY][i - 36]);
@@ -1465,14 +1600,14 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             if v == 0 {
                 return tr("no vehicle").into();
             }
-            crate::spawn::set_paint(g, v, None).map_or(tr("could not paint").into(), |h| format!("{} {h:#x}", tr("paint")))
+            crate::spawn::set_paint(g, v, None).map_or(tr("Not done").into(), |h| format!("{} {h:#x}", tr("paint")))
         }
         15 => {
             let v = crate::spawn::nearest_vehicle(g, 3.0).unwrap_or_else(|| crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed));
             if v == 0 {
                 return tr("no vehicle").into();
             }
-            crate::spawn::set_finish(g, v, None).map_or(tr("could not change finish").into(), |h| format!("{} {h:#x}", tr("finish")))
+            crate::spawn::set_finish(g, v, None).map_or(tr("Not done").into(), |h| format!("{} {h:#x}", tr("finish")))
         }
         16 => {
             static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1485,7 +1620,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             let i = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % presets.len();
             crate::spawn::PRESET.store(presets[i], std::sync::atomic::Ordering::Relaxed);
             crate::spawn::delete_one(g, v);
-            format!("{} {}/{} ({:#x}): {}", tr("variant"), i + 1, presets.len(), presets[i], spawn_entry(g, Kind::Vehicle, tr("variant"), hash, 5.0))
+            format!("{} {}/{} ({:#x}): {}", tr("Variant"), i + 1, presets.len(), presets[i], spawn_entry(g, Kind::Vehicle, tr("Variant"), hash, 5.0))
         }
         17 => {
             static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1516,14 +1651,14 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             if *preset {
                 crate::spawn::prepare_look(g, hash, *item);
             }
-            let r = spawn_entry(g, Kind::Vehicle, tr("variant"), hash, 5.0);
+            let r = spawn_entry(g, Kind::Vehicle, tr("Variant"), hash, 5.0);
             let v = crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed);
             let ok = if *preset { crate::spawn::apply_vehicle_preset(g, v, *item) > 0 } else { crate::spawn::install_item(g, v, *item) };
-            if ok { format!("{name} ({}/{}): {r}", i + 1, list.len()) } else { format!("{name}: {}", tr("could not install")) }
+            if ok { format!("{name} ({}/{}): {r}", i + 1, list.len()) } else { format!("{name}: {}", tr("Not done")) }
         }
         19 | 33 => match crate::spawn::nearest_vehicle(g, 6.0) {
             Some(v) => crate::spawn::randomize(g, v, i == 33),
-            None => tr("no vehicle within 6 m").into(),
+            None => tr("No vehicle within {n} m").replacen("{n}", "6", 1),
         },
         _ => String::new(),
     }
@@ -1538,7 +1673,7 @@ static TIME: AtomicUsize = AtomicUsize::new(0);
 
 fn time_label() -> String {
     match TIME.load(Ordering::Relaxed) {
-        0 => tr("game").to_string(),
+        0 => tr("Game").to_string(),
         k => format!("{:02}:00", k - 1),
     }
 }
@@ -1554,7 +1689,7 @@ fn time_of_day(g: &Game, fwd: bool) -> String {
     format!("{}: {h:02}:00", tr("time"))
 }
 
-const DIRTS: [(&str, [f32; 3]); 6] = [("red", [0.8, 0.02, 0.02]), ("blue", [0.02, 0.1, 0.8]), ("green", [0.05, 0.6, 0.08]), ("gold", [0.8, 0.55, 0.1]), ("white", [0.9, 0.9, 0.9]), ("black", [0.02, 0.02, 0.02])];
+const DIRTS: [(&str, [f32; 3]); 6] = [("Red", [0.8, 0.02, 0.02]), ("Blue", [0.02, 0.1, 0.8]), ("Green", [0.05, 0.6, 0.08]), ("Gold", [0.8, 0.55, 0.1]), ("White", [0.9, 0.9, 0.9]), ("Black", [0.02, 0.02, 0.02])];
 static DIRT: AtomicUsize = AtomicUsize::new(0);
 
 fn dirt_colour(g: &Game, fwd: bool) -> String {
@@ -1565,7 +1700,7 @@ fn dirt_colour(g: &Game, fwd: bool) -> String {
     let k = step1(DIRT.load(Ordering::Relaxed), DIRTS.len(), fwd);
     DIRT.store(k, Ordering::Relaxed);
     let (name, rgb) = DIRTS[k - 1];
-    if crate::spawn::set_dirt_colour(g, v, rgb) { format!("{} {name}", tr("dirt colour")) } else { tr("could not recolour").into() }
+    if crate::spawn::set_dirt_colour(g, v, rgb) { format!("{} {name}", tr("Dirt colour")) } else { tr("Not done").into() }
 }
 
 fn quick_pick(fwd: bool) -> String {
@@ -1672,11 +1807,11 @@ fn open_community() -> String {
 }
 
 pub(crate) fn put(g: &Game, at: [f32; 3]) -> Result<(), String> {
-    let ped = crate::game::player_ped(g).map_err(|_| tr("there is no player to move").to_string())?;
+    let ped = crate::game::player_ped(g).map_err(|_| tr("No character is played").to_string())?;
     let (e, _) = carried(g, ped);
     left(g, e);
     if !crate::spawn::teleport(g, e, at) {
-        return Err(tr("teleport failed").into());
+        return Err(tr("Not done").into());
     }
     let hold = |on: u64| crate::scriptthread::entity_cmd(g.base, e, crate::gd::FREEZE_ENTITY_POSITION, &[on]);
     hold(1);
@@ -1693,29 +1828,19 @@ fn go_back(g: &Game) -> String {
         return e;
     }
     BACKED.store(!was, Ordering::Relaxed);
-    if was { tr("Forward again").into() } else { tr("Back where you were").into() }
+    if was { tr("Go forward again").into() } else { tr("Back where you were").into() }
 }
 
 fn teleport_xy(g: &Game, ped: u64, x: f32, y: f32, what: &str) -> String {
-    let z = crate::spawn::ground_z(g, x, y, 1000.0).unwrap_or(100.0);
     let (e, car) = carried(g, ped);
-    left(g, e);
-    if !crate::spawn::teleport(g, e, [x, y, z + 2.0]) {
-        return tr("teleport failed").into();
+    let Some(home) = crate::game::world_position(e) else { return tr("Not done").into() };
+    if let Err(why) = crate::travel::land(g, e, car, x, y, None, home) {
+        return why;
     }
-    let hold = |on: u64| crate::scriptthread::entity_cmd(g.base, e, crate::gd::FREEZE_ENTITY_POSITION, &[on]);
-    hold(1);
-    crate::nap(std::time::Duration::from_millis(2000));
-    if let Some(z2) = crate::spawn::ground_z(g, x, y, z + 50.0) {
-        crate::spawn::teleport(g, e, [x, y, z2 + 1.2]);
-    }
-    hold(0);
-    if car {
-        crate::scriptthread::entity_cmd(g.base, e, crate::scriptthread::SET_VEHICLE_ON_GROUND_PROPERLY, &[0, 0, 0]);
-    }
-    log!("menu: teleport to {what} {x:.0}, {y:.0} (ground {z:.1}, car {car})");
+    log!("menu: teleport to {what} {x:.0}, {y:.0} (car {car})");
     let (x, y) = (format!("{x:.0}"), format!("{y:.0}"));
-    if car { tr("at {what} {x}, {y}, with your car").replacen("{what}", what, 1).replacen("{x}", &x, 1).replacen("{y}", &y, 1) } else { tr("at {what} {x}, {y}").replacen("{what}", what, 1).replacen("{x}", &x, 1).replacen("{y}", &y, 1) }
+    let at = tr("at {what} {x}, {y}").replacen("{what}", what, 1).replacen("{x}", &x, 1).replacen("{y}", &y, 1);
+    if car { format!("{at}, {}", tr("with your car")) } else { at }
 }
 
 pub(crate) fn carried(g: &Game, ped: u64) -> (u64, bool) {
@@ -1896,6 +2021,7 @@ pub fn tick(g: &Game) {
             if edge[0] {
                 m.open = !m.open;
                 OPEN.store(m.open, Ordering::Relaxed);
+                CAPTURE.store(0, Ordering::Relaxed);
                 end_search(&mut m);
                 *WELCOME_SINCE.lock().unwrap() = None;
                 KEYS.lock().unwrap().clear();
@@ -1910,6 +2036,14 @@ pub fn tick(g: &Game) {
             }
             if !m.open {
                 break;
+            }
+            if let Some(Key::Bind(vk)) = press {
+                m.status = bind_key(vk);
+                continue;
+            }
+            if press.is_some() && CAPTURE.swap(0, Ordering::Relaxed) != 0 {
+                m.status = tr("Key unchanged").into();
+                continue;
             }
             if m.entry.is_some() {
                 jobs.extend(entry_key(g, &mut m, press));
@@ -2044,6 +2178,7 @@ const PAGES: &[Pages] = &[
     Pages { first: crate::custom::PAGE, last: crate::custom::LAST, rows: crate::custom::rows, back: crate::custom::back, title: crate::custom::title, label: crate::custom::label, hint: crate::custom::hint, act: crate::custom::act, run: crate::custom::run },
     Pages { first: crate::npcs::PAGE, last: crate::npcs::LAST, rows: crate::npcs::rows, back: crate::npcs::back, title: crate::npcs::title, label: crate::npcs::label, hint: crate::npcs::hint, act: crate::npcs::act, run: crate::npcs::run },
     Pages { first: crate::animal::PAGE, last: crate::animal::LAST, rows: crate::animal::rows, back: crate::animal::back, title: crate::animal::title, label: crate::animal::label, hint: crate::animal::hint, act: crate::animal::act, run: crate::animal::run },
+    Pages { first: crate::places::PAGE, last: crate::places::LAST, rows: crate::places::rows, back: crate::places::back, title: crate::places::title, label: crate::places::label, hint: crate::places::hint, act: crate::places::act, run: crate::places::run },
 ];
 const _: () = assert!(crate::shape::NUM == PAGE_NUM && crate::custom::NUM == PAGE_NUM);
 
@@ -2099,6 +2234,21 @@ fn entry_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOnc
                 rebuild(m);
                 return None;
             }
+            if let Want::Find(f) = e.what {
+                let tag = f(&g, &text);
+                if let Some(p) = pages(tag) {
+                    m.cars = Some((tag, (p.rows)(&g, tag)));
+                    m.sel.push(0);
+                    rebuild(m);
+                }
+                return None;
+            }
+            if let Want::Coords = e.what {
+                return Some(Box::new(move || crate::travel::go_typed(&g, &text)));
+            }
+            if let Want::Plate = e.what {
+                return Some(Box::new(move || crate::vehicle::plate(&g, &text)));
+            }
             if let Want::PropSearch = e.what {
                 let hits = prop_search(&m.cats[Kind::Prop as usize], &text);
                 if hits.is_empty() {
@@ -2111,7 +2261,7 @@ fn entry_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOnc
                 return None;
             }
             return Some(match e.what {
-                Want::Shape(_) | Want::PropSearch => return None,
+                Want::Shape(_) | Want::PropSearch | Want::Find(_) | Want::Coords | Want::Plate => return None,
                 Want::Num(i) => Box::new(move || crate::values::typed(&g, i, &text)),
                 Want::Name(kind, k, save) => Box::new(move || {
                     let s = if save {
@@ -2277,6 +2427,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
         && [CLOTHES, BODY, FITNESS].iter().any(|&k| SECTIONS[k].2.contains(&i))
         && crate::swap::not_human()
     {
+        crate::swap::refused("clothes and body rows", "IS_PED_HUMAN is false for the player");
         m.status = tr("Not available for this character").into();
         return None;
     }
@@ -2434,9 +2585,26 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             job = Some(Box::new(move || crate::emote::start(&g, scenario, nearby)));
         }
         Row::Action(183) => shape_page(g, m, crate::shape::PAGE),
+        Row::Action(278) => shape_page(g, m, crate::places::PAGE),
+        Row::Action(279) => open_entry(m, tr("Go to coordinates").to_string(), String::new(), Want::Coords),
+        Row::Action(312) => open_entry(m, tr("Plate text: up to 8 letters, digits and spaces").to_string(), String::new(), Want::Plate),
         Row::Action(202) => shape_page(g, m, crate::custom::PAGE),
         Row::Car(k) if let Some(p) = open_pages(m) => {
             let id = m.cars.as_ref().and_then(|c| c.1.get(k)).map(|c| c.0)?;
+            if p.first == crate::npcs::PAGE && crate::npcs::is_dress(id) {
+                match crate::npcs::dress(g) {
+                    Ok(fits) => {
+                        m.cars = None;
+                        m.cats[Kind::Wardrobe as usize] = wardrobe_entries(false, fits);
+                        m.at = Some(Kind::Wardrobe);
+                        m.path.clear();
+                        m.sel.push(0);
+                        rebuild(m);
+                    }
+                    Err(e) => m.status = e,
+                }
+                return None;
+            }
             if p.first == crate::shape::PAGE && let Some(i) = crate::shape::is_delete(id) {
                 m.status = crate::shape::delete(i);
                 m.sel.pop();
@@ -2448,6 +2616,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 crate::shape::Act::Page(t) => shape_page(g, m, t),
                 crate::shape::Act::Name(default) => open_entry(m, tr("Name this shape").to_string(), default.clone(), Want::Shape(Box::leak(default.into_boxed_str()))),
                 crate::shape::Act::Say(s) => m.status = s,
+                crate::shape::Act::Find(title, f) => open_entry(m, title, String::new(), Want::Find(f)),
                 crate::shape::Act::Run => {
                     let g = *g;
                     let run = p.run;
@@ -2525,7 +2694,9 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
         }
         Row::Action(i @ (170 | 171)) => {
             let look = i == 171;
+            crate::outfit::dress_me();
             let Some(fits) = crate::outfit::note_worn(g) else {
+                crate::swap::refused("wardrobe", "no played ped, or the adult check failed");
                 m.status = tr("Not available for this character").into();
                 return None;
             };
@@ -2591,9 +2762,9 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
 }
 
 const FLY_KEYS: [(usize, &str); 3] = [
-    (TOGGLE + 35, "Free camera: WASD move, Space/Ctrl up/down, Shift faster, mouse look"),
-    (TOGGLE + 39, "Fly: WASD along the camera, Space up, Ctrl down, Shift faster"),
-    (TOGGLE + 23, "Noclip: WASD move, Space/Ctrl up/down, Shift faster"),
+    (TOGGLE + 35, "Fly the camera: mouse turns, WASD, Space up, Ctrl down, Shift faster"),
+    (TOGGLE + 39, "Real flight: WASD along the camera, Space up, Ctrl down, Shift faster; no key hovers"),
+    (TOGGLE + 23, "Fly through anything: WASD, Space up, Ctrl down, Shift faster"),
 ];
 
 pub(crate) fn pad_back() {
@@ -2680,7 +2851,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             206 => "Lights on all four sides of the vehicle you sit in, in its own colour; shows on vehicles that have them",
             207 => "The vehicle you sit in, and each you get into: strong, no visible damage, unbreakable lights, no engine or tank fire (saved)",
             208 => "One blip on the vehicle you sit in, or the one you drove last; it follows the vehicle",
-            209 => "Takes the vehicle mark off the map",
+            209 => "",
             220 => "Puts the Day, Month and Year above into the game (the value shown is the game's date now); a save keeps it",
             221 => "The date the game had before Set the date was first used; a save keeps it",
             222 => "The weather's lightning flashes once, whatever the weather",
@@ -2709,7 +2880,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             269 => "Every model by kind: people (story characters, police, military, gangs, women, men...) and animals; Enter adds that one to your bodyguards",
             243 => "Jason or Lucia (whoever you play) owns every clothing piece the game has for them, as if bought: it all shows in their own wardrobe in the game",
             190 => "Every weapon of the game by kind, its special variants, or All weapons: Enter gives it with the rounds set in Weapons values",
-            191 => "Lifts the one-per-kind carry limit (two pistols, every rifle); off may drop extra weapons later",
+            191 => "Lifts the carry limits so more weapons can be given; the body still holds 2 long guns, 2 handguns and 1 melee weapon (the game's places). Off may drop the extra ones later",
             192 => "Your shots go exactly where the crosshair points (yours only; pellets still spread, recoil still moves the aim)",
             193 => "Each hit sets off a small nuke (size and gap in Weapons values); keep your distance or use Invincible",
             194 => "Takes soot, dirt and rust off the weapon in hand",
@@ -2718,47 +2889,90 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             197 => "Remembers every weapon you carry with its rounds, also after a restart",
             198 => "Takes your weapons away, then gives the saved ones back with their rounds",
             199 => "Every weapon you carry to its maximum, the clip in hand too",
-            200 => "Takes every weapon away",
+            200 => "",
             201 => "Left / Right: Off, Fire, Explosion, Water or Firework where each shot hits (saved)",
             275 => "Left / Right: buttons held together open and close the menu, the controller then drives it (saved)",
             247 => "Into the nearest train within the train reach: the driver's seat if nobody drives it, else a free passenger seat; nobody is pulled out",
+            278 => "Named places of the map: search, nearest, by region and district, by kind; you land on the ground or the water",
+            279 => "Type X Y to land on the ground or water there, or X Y Z for that exact spot (your car comes along)",
+            280 => "Onto the closest road the game knows (within 300 m)",
+            294 => "Enter: the stars to hold, off, 1 up to the game's maximum now; the police keep coming, and losing them does not lower it",
+            290 => "You can stay under water as long as you like (saved)",
+            311 => "You stay in your seat in a crash instead of flying through the windscreen; a very hard crash (about 200 km/h) still throws you out (saved)",
+            315 => "Holds your cash at what you have now: whatever you spend is paid back at once (the game's own pay); what you earn stays and the lock stays at its amount",
+            314 => "Aim the camera at a person, a prop or an empty vehicle up to 30 m away: Enter picks it up and holds it before you, Enter again throws it where the camera looks",
+            312 => "The plate of the vehicle you sit in reads what you type: up to 8 letters, digits and spaces; it stays with the car",
+            295 => "The car you sit in is not drawn, you and its passengers still are; it shows again when you leave it or switch this off (saved)",
+            296 => "A vehicle from the spawn lists lands on the nearest road ahead, facing along it and clear of other vehicles, not beside you (saved). Cars you get into or spawn also lose their tracker",
+            297 => "Sirens of the car you sit in, on or off: only a car with a light bar part makes the noise",
+            298 => "Brings the car you sit in to a stop at once",
+            303 => "ESP: a line from the bottom of the screen to each person (saved)",
+            304 => "ESP: a health bar over each person (saved)",
+            305 => "ESP: the model's name under each person (saved)",
+            306 => "ESP: an arrow at the edge of the screen toward each person off screen (saved)",
+            299 => "Your bodyguards come back to you and follow again",
+            307 => "The sea's waves: Auto (the weather decides), glassy calm, gentle, rough, storm, hurricane; Enter picks the next. Back to Auto when worldsmith stops",
+            308 => "Raises the sea by 2, 5, 10 or 25 metres, then back to its level; not saved, and back to normal when worldsmith stops",
+            310 => "Race catch-up (rubber-banding): Game keeps the opponents' speed help when they fall behind you and the slow-down when they lead; Off removes both so a race is the cars alone. Applies to the race framework's opponents only, not chases or getaways; takes effect as each opponent's help is next updated (saved)",
+            309 => "One switch: stop time (the free camera), hide me, police ignore me, everyone ignores me; off puts each back as it was",
+            300 => "Your bodyguards stand where they are and do not come to you; they still fight what attacks them",
+            301 => "Every bodyguard goes for the nearest person within 40 m (no story character, no police)",
+            302 => "The nearest person within 40 m (no story character, no police) joins your bodyguards",
+            316 => "The person in the middle of your view (up to 60 m; no story character, no police) joins your bodyguards",
+            291 => "The game's heat vision: people and engines glow (saved)",
+            313 => "The game's night-vision goggles look: green, bright in the dark, grainy (saved); a mission's own screen look wins while it runs",
+            292 => "Every hit of yours kills: bullets, blasts and fists hit 100 times harder (saved)",
+            293 => "Your hits are stronger by the number in Weapons values (saved)",
+            283 => "Enter: what Enter does on a filled Saved people slot: spawn them, become them, or empty the slot",
+            284 => "A new person of the model picked in People > Spawn becomes you; Back to yourself returns",
+            285 => "You become a new person of the nearest person's model, in their outfit; they stay where they are",
+            287 => "While you play an animal: a dog barks at the nearest person, other animals warn them",
+            288 => "While you play an animal: bites the person right in front of you, within 2 m (hurts them)",
+            319 => "Holds the area around you empty: no people or traffic come, and the ones already within 60 m go every 2 seconds (never you, your cars, your guards or mission people); not saved",
+            320 => "A power cut: street lights, lit windows, signs, the glow over the city and the distant lights go dark (see it at night); off brings them back; not saved",
+            321 => "The game's own screen looks: black and white, old film, film noir, vivid, flashback, party, drug trip and more; Enter picks the next, Game takes it off. A mission's own look wins while it runs",
+            322 => "The radio you hear skips to its next song (in a car with the radio on)",
+            317 => "While you play an animal: it jumps ahead the way the game jumps it (frogs, toads, the horse; most others have no jump)",
+            318 => "While you play a bird: it takes off and flies where the camera looks (turn the camera to steer); again: it lands 10 m ahead",
+            281 => "Clears the fog from the whole pause map; press twice. It stays in your save and cannot be undone",
+            282 => "With the free camera on: its spot goes into the first empty saved position; going there lands you on the ground below it",
             276 => "Our community on Fluxer, a chat app like Discord: help, bug reports, announcements and ideas. Enter opens it in your browser: fluxer.gg/e7FK0YRM",
             248 => "Back to the spot your last teleport left (waypoint, objective, saved position, forward, up, train, teleport gun, minigame map); press again to go forward",
             245 => "Off, logos and intros, or every video (the menu's background videos too): the launcher's own movie skip (Darner, VIctory), from its next start",
             246 => "The opening scenes play at 100 times speed, the game's own switch; it only matters while the opening is ahead (saved)",
             244 => "Your position X / Y / Z, heading, the game's clock and frames per second on one line at the bottom (menu closed; saved)",
             QUICK_OPEN => "Your picked rows, up to 10: Q (controller: X) on any row adds it or takes it off",
-            QUICK_KEY => "Left / Right: the F-key that opens the quick menu from the game (saved)",
+            QUICK_KEY => "Enter, then press any key: it opens the quick menu from the game; Left / Right: an F-key or Off (saved)",
             QUICK_PAD => "Left / Right: buttons held together open the quick menu (saved); each still does its own thing in the game",
-            QUICK_CLEAR => "Takes every row off the quick menu",
+            QUICK_CLEAR => "",
             k @ 223..=225 => ["No new trains run on the tracks (the game's own switch); ones already out ride on (saved)", "No new boats sail around you (the game's own switch); ones already out stay (saved)", "The game makes no new police walking or driving around; a wanted level still sends them (saved)" ][k - 223],
-            t @ TOGGLE.. => ["The clip never runs dry", "Never fall over", "Falls do not hurt", "Focus meter always full", "Explosions do not hurt you", "People walking around: Left / Right", "Moving cars: Left / Right; parked cars stay", "Nitrous never runs out", "Retired", "The police leave you alone", "Bullets explode", "The car you drive takes no damage", "Repairs the car you drive every second", "Keeps the car you drive spotless", "Everything moves in slow motion", "The clock stops", "Health comes back quickly", "Nobody reacts to you", "Hits, bumps and blasts do not knock you over", "Bullets do not hurt you", "Fire does not hurt you", "The tank of the car you drive stays full", "Clear sky, held", "Fly through anything: WASD, Space up, Ctrl down, Shift faster", "Weapons out where the game holsters them", "Retired: Reputation > Relationship status", "Keeps the suspect stars you have now", "Holds skip while a cutscene plays", "Presses Skip on the mission failed screen (offered from the third fail)", "First-person camera, on foot and in cars", "Cash on hand has no $20,000 cap", "Your speed in km/h and mph while you drive (menu closed)", "Sprint up to half again as fast", "You turn half see-through", "Drivers around you drive fast and hard", "Fly the camera: mouse turns, WASD, Space up, Ctrl down, Shift faster", "No HUD on screen", "Bullets set people on fire (the game's own cheat)", "Your punches and kicks send people flying", "Real flight: WASD along the camera, Space up, Ctrl down, Shift faster; no key hovers", "People within 40 m arm up and fight each other; off calms them", "Story characters around you can be killed (missions may break); off protects them again"].get(t - TOGGLE).copied().unwrap_or(""),
+            t @ TOGGLE.. => ["", "Never fall over", "", "", "", "People walking around: Left / Right", "Moving cars: Left / Right; parked cars stay", "", "Retired", "", "", "", "Repairs the car you drive every second", "", "", "", "", "", "Hits, bumps and blasts do not knock you over", "", "", "", "Clear sky, held", "Fly through anything: WASD, Space up, Ctrl down, Shift faster", "Weapons out where the game holsters them", "Retired: Reputation > Relationship status", "", "Holds skip while a cutscene plays", "Presses Skip on the mission failed screen (offered from the third fail)", "First-person camera, on foot and in cars", "Cash on hand has no $20,000 cap", "Your speed in km/h and mph while you drive (menu closed)", "Sprint up to half again as fast", "", "", "Fly the camera: mouse turns, WASD, Space up, Ctrl down, Shift faster", "", "Bullets set people on fire (the game's own cheat)", "Your punches and kicks send people flying", "Real flight: WASD along the camera, Space up, Ctrl down, Shift faster; no key hovers", "People within 40 m arm up and fight each other; off calms them", "Story characters around you can be killed (missions may break); off protects them again"].get(t - TOGGLE).copied().unwrap_or(""),
             2 => "Pick any vehicle by name",
-            10 => "Sit in the vehicle you spawned last",
-            3 => "Brings the closest car to you",
+            10 => "",
+            3 => "",
             22 => "The car you sit in becomes your active car",
             34 => "Delivers one of your garage cars to you",
-            20 => "Duplicates an owned car into a free garage spot",
+            20 => "",
             21 => "Deletes an owned car for good",
             32 if TRACKED.load(Ordering::Relaxed) => "This car has an advanced tracker: remove it",
-            32 => "Removes a tracker from the car you are in",
-            19 => "A random look for the car you are in",
+            32 => "",
+            19 => "",
             33 => "Every part slot filled (a random part in each), new paint",
-            90 => "Puts back the clothes Take off all clothes took off",
+            90 => "",
             12 => "Dirt colour of the last spawned vehicle: Left / Right",
-            26 => "Nothing can hurt you",
+            26 => "",
             7 => "10 slots: Enter saves an empty one or takes you to a saved one; Right saves over it",
-            5 => "50 m the way you face",
-            6 => "Straight up 20 m",
+            5 => "",
+            6 => "",
             9 => "Jump to the waypoint you set on the map (your car comes along)",
             53 => "Jump to the end of the mission's GPS route",
             62 => "Skips the current mission stage, as the game's own skip",
             54 => "Right: next action; Enter: everyone within 30 m",
             55 => "Left / Right: people, vehicles, loot (guns, ammo, cash, drugs) or all: police blue, hostile red, dead grey",
             30 => "Repairs the car you are in or next to",
-            36 => "Puts the car back on its wheels",
-            37 => "A big push forward",
-            38 => "Fills the tank",
+            36 => "",
+            37 => "",
+            38 => "",
             39 => "Every dirt layer maxed: dirt, mud, inside, wet",
             40 => "Locks or unlocks the car you are in or next to",
             41 => "Left / Right: weather, held and saved, snow included; Game hands it back",
@@ -2766,10 +2980,10 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             80 => "Every toggle off, picks to defaults, Natural reputation, guards gone; saved positions and cars stay",
             83 => "Chest soft-body motion of adult bodies (everyone): Left / Right picks a preset; any number in Jiggle fine tune",
             84 => "Butt soft-body motion of adult bodies (everyone); above Game also more side to side: Left / Right picks a preset; any number in Jiggle fine tune",
-            67 => "Starts or stops the engine of the car you are in",
+            67 => "",
             68 => "Headlights: game, always on, always off",
             69 => "Opens every door, hood and trunk, or shuts them",
-            70 => "Both indicators blinking",
+            70 => "",
             71 => "Your active car, parked in front of you",
             73 => "Everyone within 50 m dies; not you, your bodyguards or story characters",
             74 => "Explosions at the map waypoint (at least 150 m away)",
@@ -2791,7 +3005,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             59 => "Puts back what came off (same person rule)",
             60 => "All your clothes off, or all back on",
             61 => "All clothes off the bodyguards (also new ones), or back on",
-            48 => "Sends the bodyguards away",
+            48 => "",
             49 => "A quick full set: one gun of each kind, thrown and melee, ammo full",
             50 => "Jason & Lucia: pick a status, held until Natural",
             65 => "Jason's Criminal Profile (whoever you play): pick one, held until Natural",
@@ -2801,18 +3015,18 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             31 => "Hour of the day, 00:00 to 23:00: Left / Right",
             29 => "Full health",
             13 => "Tops your wallet up to $20,000, or adds $1,000,000 with No wallet limit on",
-            35 => "Tops the bank account up to the game's $400,000 limit",
+            35 => "Tops the bank account up to $400,000, the most the game adds to its bank stack",
             85 => "Cash on hand of the two character slots, then the shared bank (Enter reads again)",
             86 => "Removes every dollar in the bank account; press twice",
             87 => "As many stars as the game allows right now",
             88 => "The closest person (10 m) again, same model and outfit, 3 m in front of you",
             91 => "Stops worldsmith and unloads it from the game; press twice",
-            92 => "Enter: the next F-key for opening and closing the menu (saved)",
+            92 => "Enter, then press any key: it opens and closes the menu (saved)",
             94 => "Body fat level of the character you play: Left / Right, then Apply",
             95 => "Muscle level of the character you play: Left / Right, then Apply",
             96 => "The game's 17 body types (each sets its weight and muscle): Left / Right, then Apply",
             97 => "Dresses the body now, as waking up does (in a mission: once it lets go)",
-            93 => "Enter: the next F-key for doing what a prompt offers (saved)",
+            93 => "Enter, then press any key: it does what a prompt offers (saved)",
             99 => "Left / Right: buttons held together flip first person (saved); each still does its own thing in the game",
             8 => "Left / Right: buttons held together do what a prompt offers, like its key (saved)",
             98 => "Menu language: Left / Right (saved). Translations are made by players: see the project page",
@@ -3034,7 +3248,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     let n = crate::values::num(i);
                     let label = n.map_or("", |n| crate::values::label(&n)).to_string();
                     let v = crate::values::shown(i);
-                    let mark = format!(" ({})", tr("untested"));
+                    let mark = format!(" ({})", tr("past the tested range"));
                     let v = if crate::values::untested(i) && label.chars().count() + v.chars().count() + mark.chars().count() <= VALUE_ROOM { v + &mark } else { v };
                     (is_sel, label, Tail::Value(v), false)
                 }
@@ -3071,7 +3285,10 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 let hint = match e.what {
                     Want::Num(i) => format!("{} {}", tr("Type a number; empty puts the default back."), crate::values::hint(i)),
                     Want::Name(..) | Want::Shape(_) => tr("Enter or A keeps this name; type to change it (keyboard).").to_string(),
-                    Want::PropSearch => tr("Type words of a prop's name or group, then Enter").to_string(),
+                    Want::PropSearch => tr("Keyboard: type words of a prop's name or group (chair, bottle, sign); up to 100 props").to_string(),
+                    Want::Find(_) => tr("Type words of its name, then Enter").to_string(),
+                    Want::Coords => tr("Type X Y to land on the ground or water there, or X Y Z for that exact spot (your car comes along)").to_string(),
+                    Want::Plate => tr("Type the plate, then Enter; empty gives a new plate of the game's own").to_string(),
                 };
                 (e.title.clone(), lines, e.sel + 1, 3, 0, ROWS, m.status.clone(), hint, 3)
             } else {
@@ -3281,7 +3498,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     SelectObject(dc, op);
                     DeleteObject(br);
                     DeleteObject(pen);
-                    text(if *on { tr("ON") } else { tr("OFF") }, rect(l, t, l + pw_, t + ph), tc, f_small, DT_CENTER);
+                    text(&if *on { tr("on") } else { tr("off") }.to_uppercase(), rect(l, t, l + pw_, t + ph), tc, f_small, DT_CENTER);
                     label_end = l - s(10);
                 }
                 Tail::More(n) => {
@@ -3314,7 +3531,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     if *typing {
                         text(&format!("{l}|"), rect(tx, y, br_ - s(12), y + rh), 0xffffff, f_row, DT_LEFT);
                     } else {
-                        text(tr("type to find anything, e.g. wanted"), rect(tx, y, br_ - s(56), y + rh), DIM, f_foot, DT_LEFT);
+                        text(tr("Type to search"), rect(tx, y, br_ - s(56), y + rh), DIM, f_foot, DT_LEFT);
                         text("Tab", rect(br_ - s(52), y, br_ - s(14), y + rh), if active { CYAN } else { DIM }, f_small, DT_RIGHT);
                     }
                     continue;
@@ -3501,7 +3718,7 @@ fn paint_prompt(client_h: i32, text: &str, keys: bool) -> Option<(i32, i32, Vec<
                 };
             }
         }
-        let badges = [(RECT { left: w - s(206), top: s(14), right: w - s(170), bottom: h - s(14) }, key_name(KEY_ACT.load(Ordering::Relaxed)), tr("do it")), (RECT { left: w - s(104), top: s(14), right: w - s(68), bottom: h - s(14) }, key_name(KEY_OPEN.load(Ordering::Relaxed)), tr("menu"))];
+        let badges = [(RECT { left: w - s(206), top: s(14), right: w - s(170), bottom: h - s(14) }, key_name(KEY_ACT.load(Ordering::Relaxed)), tr("do it")), (RECT { left: w - s(104), top: s(14), right: w - s(68), bottom: h - s(14) }, key_name(KEY_OPEN.load(Ordering::Relaxed)), tr("Menu"))];
         if keys {
             let br = CreateSolidBrush(0x00f4_f4f4);
             let pen = CreatePen(PS_NULL, 0, 0);
@@ -3744,6 +3961,11 @@ unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
         let dst = POINT { x: if c & 1 == 1 { origin.x + client_w - w - m } else { origin.x + m }, y: if c & 2 == 2 { origin.y + client_h - hh - m } else { origin.y + m } };
         let size = SIZE { cx: w, cy: hh };
         let mut uploaded = UPLOADED.lock().unwrap();
+        let alpha = (OPACITY.get().clamp(30.0, 100.0) * 2.55).round() as u32;
+        if LAST_ALPHA.swap(alpha, Ordering::Relaxed) != alpha {
+            *uploaded = None;
+            log!("menu: opacity blend alpha {alpha}");
+        }
         if uploaded.as_ref().is_some_and(|(p, at, sz)| (at.x, at.y, sz.cx, sz.cy) == (dst.x, dst.y, size.cx, size.cy) && same_pixels(p, &pixels)) {
             return;
         }
@@ -3761,7 +3983,7 @@ unsafe fn draw(h: HWND, origin: POINT, client_w: i32, client_h: i32) {
             std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
             let old = SelectObject(dc, bmp);
             let src = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: alpha as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
             UpdateLayeredWindow(h, screen, &dst, &size, dc, &src, 0, &blend, ULW_ALPHA);
             *uploaded = Some((pixels.clone(), dst, size));
             SelectObject(dc, old);
@@ -3841,6 +4063,7 @@ pub fn remote(what: &str) -> String {
             let mut m = MENU.lock().unwrap();
             m.open = what == "open";
             OPEN.store(m.open, Ordering::Relaxed);
+            CAPTURE.store(0, Ordering::Relaxed);
             end_search(&mut m);
             if m.open && m.cats[0].is_empty() {
                 load_all(&mut m);
@@ -3872,6 +4095,10 @@ pub fn remote(what: &str) -> String {
         "end" => Key::Jump(i32::MAX),
         "rename" => Key::Rename,
         "pick" => Key::Quick,
+        t if t.starts_with("bind:") => match u16::from_str_radix(&t[5..], 16) {
+            Ok(vk) => Key::Bind(vk),
+            Err(_) => return "bind:<virtual-key code in hex>".into(),
+        },
         t if t.starts_with("type:") => {
             KEYS.lock().unwrap().extend(t[5..].chars().map(|c| if c == '\u{8}' { Key::Bksp } else { Key::Char(c) }));
             return what.into();
@@ -4100,12 +4327,26 @@ other=1
     }
 
     #[test]
-    fn keys_cycle_and_skip_the_other() {
-        use std::sync::atomic::AtomicU16;
-        let (a, b) = (AtomicU16::new(0x7a), AtomicU16::new(0x7b));
-        assert_eq!(super::next_key(&a, &b), 0x70);
-        assert_eq!(super::next_key(&b, &a), 0x71);
+    fn keys_bind_any_key_but_the_menus_own() {
         assert_eq!(super::key_name(0x77), "F8");
+        assert_eq!(super::key_name(0x2d), "Insert");
+        assert!([0x2d, 0x24, 0x61, 0x4d, 0x70, 0x87].iter().all(|&k| super::bindable(k)));
+        assert!([0x26, 0x68, 0x0d, 0x1b, 0x51, 0x10, 0x08, 0x09, 0].iter().all(|&k| !super::bindable(k)));
+        let old = (KEY_OPEN.load(Ordering::Relaxed), KEY_ACT.load(Ordering::Relaxed));
+        capture(1);
+        assert!(bind_key(0x26).contains("press another key"), "an arrow is refused, still waiting");
+        assert_eq!(CAPTURE.load(Ordering::Relaxed), 1);
+        assert!(bind_key(old.1).contains("taken"), "the prompt's key is refused");
+        bind_key(0x2d);
+        assert_eq!((KEY_OPEN.load(Ordering::Relaxed), CAPTURE.load(Ordering::Relaxed)), (0x2d, 0));
+        assert_eq!(key_of(0x24, false), Some(Key::Jump(i32::MIN)));
+        capture(1);
+        bind_key(0x24);
+        assert_eq!(key_of(0x24, false), None);
+        capture(1);
+        assert_eq!(bind_key(0x1b), "Key unchanged");
+        assert_eq!((KEY_OPEN.load(Ordering::Relaxed), CAPTURE.load(Ordering::Relaxed)), (0x24, 0));
+        KEY_OPEN.store(old.0, Ordering::Relaxed);
     }
 
     #[test]
@@ -4139,8 +4380,8 @@ other=1
         v.extend(["{n} standout vehicles: {list}", "Collections"]);
         v.extend(VAR_GROUPS.iter().chain(&CORNERS).chain(&jiggle::NAMES).chain(&jiggle::PART).chain(&people::NEAR_ACTIONS));
         v.extend(PEOPLE_WORDS);
-        v.extend(crate::people::GUARD_PRESETS.iter().map(|p| p.0).filter(|n| !n.contains("Mandy") && !n.contains("Vicki")).chain(["woman", "Bodyguards", "Presets or any model, one at a time (up to 10), weapon, invincible, heal, no clothes, dismiss", "Pick from every model", "Bodyguards invincible", "Presets", "One bodyguard each: soldier, SWAT, Mandy, Vicki, both, bear, panther, attack dog, alligator", "Bodyguards added:"]));
-        v.extend(["game"].into_iter().chain(DIRTS.iter().map(|d| d.0)).chain(FLY_KEYS.iter().map(|f| f.1)));
+        v.extend(crate::people::GUARD_PRESETS.iter().map(|p| p.0).filter(|n| !n.contains("Mandy") && !n.contains("Vicki")).chain(["Woman", "Bodyguards", "Presets or any model, one at a time (up to 10), recruit, follow, hold, attack, weapon, invincible, heal, no clothes, dismiss", "Pick from every model", "Bodyguards invincible", "Presets", "One bodyguard each: soldier, SWAT, Mandy, Vicki, both, bear, panther, attack dog, alligator", "Bodyguards added:"]));
+        v.extend(["Game"].into_iter().chain(DIRTS.iter().map(|d| d.0)).chain(FLY_KEYS.iter().map(|f| f.1)));
         v.extend(toggles::WEATHERS.iter().map(|w| w.0).chain(toggles::VIGNETTES.iter().map(|w| w.0)).chain(esp::MODES.iter().map(|m| m.0)));
         {
             let mut m = MENU.lock().unwrap();
@@ -4157,8 +4398,9 @@ other=1
             m.cars = Some((182, Vec::new()));
             v.push(help_en(&m, &Row::Car(0)));
             v.extend(crate::shape::english());
+            v.extend(crate::places::english());
             v.extend(crate::custom::english());
-            v.extend(["Flying car", "Flying car:", "Flying car: on (drive fast, hold the throttle, pull back)"]);
+            v.extend(["Flying car", "Flying car: on (drive fast, hold the throttle, pull back)"]);
             v.extend(crate::emote::GROUPS);
             m.cars = was;
             let was = m.at.replace(Kind::Wardrobe);
@@ -4172,8 +4414,9 @@ other=1
             v.extend(crate::npcs::english());
             v.extend(crate::animal::english());
             v.extend(crate::owned::english());
-            v.extend(["Mixed", "Mixed (each guard his own)"]);
-            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277]).map(Row::Action));
+            v.extend(crate::toggles::LOOKS.iter().map(|l| l.0));
+            v.extend(["Mixed", "Mixed (each guard his own)", "Auto", "Glassy calm", "Gentle", "Rough", "Storm", "Hurricane", "Race catch-up", "Off", "Game"]);
+            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 287, 288, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322]).map(Row::Action));
             for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Pick(0, 0), Row::Pick(0, 1)]) {
                 v.push(help_en(&m, &r));
             }
@@ -4245,7 +4488,7 @@ other=1
     #[test]
     fn en_toml() {
         let keys = english_keys();
-        assert!(keys.len() > 300 && keys.contains("Invincible (god mode)") && keys.contains("Language") && keys.contains("ON"));
+        assert!(keys.len() > 300 && keys.contains("Invincible (god mode)") && keys.contains("Language") && keys.contains("on"));
         assert!(!keys.contains("Jason") && !keys.contains("Psycho") && !keys.contains("Mandy"), "game names are not ours to translate");
         let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
         let mut out = String::from(concat!(

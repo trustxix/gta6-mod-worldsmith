@@ -196,7 +196,7 @@ pub fn install(g: &Game) {
         AT.store(site, Ordering::SeqCst);
         OPEN.store(true, Ordering::SeqCst);
     }
-    log!("scriptthread: {} commands bound, hook {}", h.len(), OPEN.load(Ordering::SeqCst));
+    log!("scriptthread: {} commands bound, hook {}", h.len(), if OPEN.load(Ordering::SeqCst) { "on" } else { "failed" });
 }
 
 pub fn remove() {

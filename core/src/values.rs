@@ -42,6 +42,8 @@ pub const ESP_RANGE: usize = 1;
 pub const GAME_SPEED: usize = 2;
 pub const JIGGLE: usize = 3;
 pub const WEAPONS: usize = 6;
+pub const DAMAGE: usize = 41;
+pub const RUN_SPEED: usize = 42;
 pub const TUNING: usize = 12;
 pub const VEHICLE: usize = 14;
 pub const FLY_CAR: usize = 16;
@@ -52,6 +54,7 @@ pub const CHAOS: usize = 34;
 pub const MENU_SPEED: usize = 38;
 pub const TRAIN_REACH: usize = 39;
 pub const MENU_SCALE: usize = 40;
+pub const MENU_OPACITY: usize = 43;
 
 const fn plain(key: &'static str, label: &'static str, hint: &'static str, unit: &'static str, default: f32, tested: (f32, f32), limits: (f32, f32), whole: bool, step: f32, id: usize) -> Num {
     Num {
@@ -98,7 +101,7 @@ const fn weapon(key: &'static str, label: &'static str, hint: &'static str, unit
         id,
         get: |k| Some(weapon_value(k).get()),
         set: |_, k, v| {
-            weapon_value(k).put(v.unwrap_or(BUILTIN[WEAPONS + k].default));
+            weapon_value(k).put(v.unwrap_or(BUILTIN[if k < 6 { WEAPONS + k } else { DAMAGE }].default));
             Ok(())
         },
     }
@@ -106,7 +109,7 @@ const fn weapon(key: &'static str, label: &'static str, hint: &'static str, unit
 
 fn weapon_value(k: usize) -> &'static F32 {
     use crate::weapons::*;
-    [&ROUNDS, &REACH, &NUKE_SIZE, &NUKE_GAP, &FUN_GAP, &FUN_NEAR][k]
+    [&ROUNDS, &REACH, &NUKE_SIZE, &NUKE_GAP, &FUN_GAP, &FUN_NEAR, &DAMAGE_MULT][k]
 }
 
 const fn jiggle(key: &'static str, label: &'static str, hint: &'static str, tested: f32, id: usize) -> Num {
@@ -132,7 +135,7 @@ const fn jiggle(key: &'static str, label: &'static str, hint: &'static str, test
     }
 }
 
-pub const BUILTIN: [Num; 41] = [
+pub const BUILTIN: [Num; 44] = [
     Num {
         key: "fly",
         label: "Noclip / fly speed",
@@ -156,7 +159,7 @@ pub const BUILTIN: [Num; 41] = [
     Num {
         key: "esp_range",
         label: "ESP range",
-        hint: "How far ESP looks.",
+        hint: "",
         unit: " m",
         default: 100.0,
         tested: (50.0, 400.0),
@@ -204,8 +207,8 @@ pub const BUILTIN: [Num; 41] = [
     weapon("fun_near", "Fun guns: not within", "A hit closer to you than this starts nothing.", " m", 6.0, (2.0, 20.0), (0.0, 1000.0), true, 1.0, 5),
     tuning("Top speed boost", "Top speed and pull of the vehicle you sit in, the game's own command: 100 doubles them, -99 barely moves; the game keeps it on this vehicle.", "%", (-50.0, 100.0), (-99.0, 100.0), true, 5.0, 0, 0.0),
     tuning("Power boost", "Extra engine power of the vehicle you sit in, the game's own command (0 = none); the game keeps it on this vehicle.", "x", (1.0, 2.0), (0.0, 10.0), false, 0.1, 1, 1.0),
-    vehicle("air_height", "Air spawn height", "How high above you Spawn aircraft in the air puts a plane or helicopter.", " m", 150.0, (50.0, 600.0), (10.0, 2000.0), 25.0, 0),
-    vehicle("getin_reach", "Get in: reach", "How far Get into the nearest vehicle looks.", " m", 30.0, (5.0, 100.0), (1.0, 500.0), 5.0, 1),
+    vehicle("air_height", "Air spawn height", "", " m", 150.0, (50.0, 600.0), (10.0, 2000.0), 25.0, 0),
+    vehicle("getin_reach", "Get in: reach", "", " m", 30.0, (5.0, 100.0), (1.0, 500.0), 5.0, 1),
     flying("flycar_takeoff", "Flying car: take-off speed", "How fast the car must go before it can lift off (65 km/h). Only the default is tried.", " m/s", 18.0, (10.0, 40.0), (1.0, 200.0), 1.0, 0),
     flying("flycar_cruise", "Flying car: cruise speed", "The speed the throttle pulls the car up to in the air; above it the air slows it. Only the default is tried.", " m/s", 65.0, (30.0, 120.0), (5.0, 500.0), 5.0, 1),
     flying("flycar_thrust", "Flying car: thrust", "How quickly the throttle adds speed in the air (and the brake takes it). Only the default is tried.", " m/s²", 7.0, (2.0, 20.0), (0.1, 100.0), 1.0, 2),
@@ -219,15 +222,15 @@ pub const BUILTIN: [Num; 41] = [
     sky("Year", "The year Set the date puts in; the game takes 1970 to 2499.", "", 2026.0, (1970.0, 2499.0), (1970.0, 2499.0), true, 1.0, true, 5),
     sky("Rain", "Holds the rain at this strength whatever the weather: 0 dry, 1 a downpour. It eases in over a few seconds.", "", 0.5, (0.0, 1.0), (0.0, 1.0), false, 0.1, true, 6),
     sky("Wind", "Holds the wind at this speed whatever the weather: trees, flags, rain and waves follow it.", " m/s", 6.0, (0.0, 12.0), (0.0, 30.0), false, 1.0, true, 7),
-    plain("npcs_radius", "NPCs near me: how far", "How far around you NPCs near me looks for people.", " m", 40.0, (10.0, 100.0), (1.0, 500.0), true, 5.0, 0),
+    plain("npcs_radius", "NPCs near me: how far", "", " m", 40.0, (10.0, 100.0), (1.0, 500.0), true, 5.0, 0),
     plain("npcs_max", "NPCs near me: how many", "The most people NPCs near me lists, nearest first.", "", 20.0, (5.0, 50.0), (1.0, 200.0), true, 5.0, 1),
-    plain("hostile_radius", "NPCs hostile and armed: how far", "People within this reach of you get a gun and attack you.", " m", 60.0, (20.0, 100.0), (1.0, 500.0), true, 5.0, 2),
-    plain("hostile_max", "NPCs hostile and armed: how many", "The most people it turns on you at once.", "", 40.0, (5.0, 60.0), (1.0, 200.0), true, 5.0, 3),
+    plain("hostile_radius", "NPCs hostile and armed: how far", "", " m", 60.0, (20.0, 100.0), (1.0, 500.0), true, 5.0, 2),
+    plain("hostile_max", "NPCs hostile and armed: how many", "", "", 40.0, (5.0, 60.0), (1.0, 200.0), true, 5.0, 3),
     plain("die_radius", "Anyone can die: how far", "Story characters within this reach of you can be hurt and killed while Anyone can die is on.", " m", 100.0, (30.0, 200.0), (1.0, 1000.0), true, 10.0, 4),
-    plain("chaos_radius", "Random NPC weapons: how far", "People within this reach of you get a random weapon.", " m", 45.0, (20.0, 100.0), (1.0, 500.0), true, 5.0, 5),
-    plain("chaos_gap", "Random vehicles: every", "How often a random vehicle appears.", " s", 4.0, (2.0, 30.0), (0.5, 600.0), false, 1.0, 6),
+    plain("chaos_radius", "Random NPC weapons: how far", "", " m", 45.0, (20.0, 100.0), (1.0, 500.0), true, 5.0, 5),
+    plain("chaos_gap", "Random vehicles: every", "", " s", 4.0, (2.0, 30.0), (0.5, 600.0), false, 1.0, 6),
     plain("chaos_max", "Random vehicles: how many", "The most chaos vehicles out at once; past it the oldest goes.", "", 6.0, (1.0, 10.0), (1.0, 50.0), true, 1.0, 7),
-    plain("chaos_ahead", "Random vehicles: how far ahead", "How far in front of you a random vehicle appears.", " m", 14.0, (8.0, 30.0), (3.0, 200.0), true, 1.0, 8),
+    plain("chaos_ahead", "Random vehicles: how far ahead", "", " m", 14.0, (8.0, 30.0), (3.0, 200.0), true, 1.0, 8),
     Num {
         key: MENU_SPEED_KEY,
         label: "Game speed with menu open",
@@ -285,6 +288,48 @@ pub const BUILTIN: [Num; 41] = [
         get: |_| Some(crate::menu::SCALE.get()),
         set: |_, _, v| {
             crate::menu::SCALE.put(v.unwrap_or(BUILTIN[MENU_SCALE].default));
+            Ok(())
+        },
+    },
+    weapon("damage_mult", "More damage: times", "How much harder your hits are while More damage is on (bullets, blasts, fists...).", "x", 3.0, (0.5, 25.0), (0.1, 100.0), false, 0.5, 6),
+    Num {
+        key: "run_speed",
+        label: "Fast run: speed",
+        hint: "How fast Fast run makes you run and sprint: 1 is the game's, 2 the most the game's own value takes.",
+        unit: "x",
+        default: 1.5,
+        tested: (1.1, 2.0),
+        limits: (1.0, 2.0),
+        whole: false,
+        step: 0.1,
+        game: false,
+        signed: false,
+        note: |_| String::new(),
+        id: 0,
+        get: |_| Some(crate::toggles::RUN_MULT.get()),
+        set: |_, _, v| {
+            crate::toggles::RUN_MULT.put(v.unwrap_or(1.5).clamp(1.0, 2.0));
+            Ok(())
+        },
+    },
+    Num {
+        key: "menu_opacity",
+        label: "Menu opacity",
+        hint: "How solid the menu is over the game: 100 is the usual, lower lets the game show through (30 at least).",
+        unit: "%",
+        default: 100.0,
+        tested: (30.0, 100.0),
+        limits: (30.0, 100.0),
+        whole: true,
+        step: 5.0,
+        game: false,
+        signed: false,
+        note: |_| String::new(),
+        id: 0,
+        get: |_| Some(crate::menu::OPACITY.get()),
+        set: |_, _, v| {
+            crate::menu::OPACITY.put(v.unwrap_or(100.0).clamp(30.0, 100.0));
+            crate::log!("menu: opacity set {}", crate::menu::OPACITY.get());
             Ok(())
         },
     },
@@ -407,7 +452,7 @@ pub fn text(n: &Num, v: Option<f32>) -> String {
     if n.key == MENU_SPEED_KEY && v.is_some_and(|v| v >= 1.0) {
         return tr("off").to_string();
     }
-    v.map_or_else(|| tr("game").to_string(), |v| format!("{}{}{}", if n.signed && v >= 0.0 { "+" } else { "" }, number(v, n.whole), n.unit))
+    v.map_or_else(|| tr("Game").to_string(), |v| format!("{}{}{}", if n.signed && v >= 0.0 { "+" } else { "" }, number(v, n.whole), n.unit))
 }
 
 pub fn shown(i: usize) -> String {
@@ -447,7 +492,7 @@ fn put(g: &Game, i: usize, v: Option<f32>) -> String {
         return format!("{}: {e}", tr("Not done"));
     }
     let tail = if v.is_none() {
-        format!(" ({})", tr("default"))
+        format!(" ({})", tr("Default"))
     } else if untested(i) {
         format!(" ({})", tr("past the tested range"))
     } else {
@@ -496,14 +541,15 @@ pub fn hint(i: usize) -> String {
     let Some(n) = num(i) else { return String::new() };
     let what = if BUILTIN.iter().any(|b| b.hint == n.hint) { tr(n.hint) } else { n.hint };
     let mut s = format!(
-        "{what} {}",
+        "{what}{}{}",
+        if what.is_empty() { "" } else { " " },
         tr("Default {d}, tested {a} to {b}.").replacen("{d}", &text(&n, Some(n.default)), 1).replacen("{a}", &number(n.tested.0, n.whole), 1).replacen("{b}", &text(&n, Some(n.tested.1)), 1)
     );
     if n.whole {
         s += &format!(" {}", tr("Whole numbers."));
     }
     if untested(i) {
-        s += &format!(" {}", tr("Past the tested range now."));
+        s += &format!(" ({})", tr("past the tested range"));
     }
     let note = (n.note)(n.id);
     if !note.is_empty() {
@@ -530,7 +576,7 @@ pub fn fine_hint(k: usize) -> &'static str {
     tr(match k {
         0 => "Left / Right: one step down or up; hold to keep going",
         1 => "How much one step of Left / Right changes it",
-        2 => "Keyboard: type the number; empty puts the default back",
+        2 => "Type a number; empty puts the default back.",
         _ => "Back to where it started",
     })
 }
@@ -561,7 +607,7 @@ pub fn from_settings(g: &Game, text: &str) {
 
 #[cfg(test)]
 pub fn english() -> Vec<&'static str> {
-    BUILTIN.iter().flat_map(|n| [n.label, n.hint]).chain(["Left / Right: one step down or up; hold to keep going", "How much one step of Left / Right changes it", "Keyboard: type the number; empty puts the default back", "Back to where it started"]).collect()
+    BUILTIN.iter().flat_map(|n| [n.label, n.hint]).chain(["Left / Right: one step down or up; hold to keep going", "How much one step of Left / Right changes it", "Type a number; empty puts the default back.", "Back to where it started"]).collect()
 }
 
 #[cfg(test)]

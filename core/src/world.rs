@@ -27,8 +27,8 @@ const KILL_RADIUS: f32 = 50.0;
 const KILL_MAX: usize = 40;
 
 pub fn kill_near(g: &Game) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let peds = crate::people::peds_near(g, me, p, KILL_RADIUS);
     let (base, guards) = (g.base, crate::people::guards());
     let n = crate::scriptthread::call(move || {
@@ -61,7 +61,7 @@ const NUKE_SCALE: f32 = 10.0;
 
 pub fn nuke(g: &Game) -> String {
     let Some([x, y]) = crate::spawn::waypoint(g) else { return tr("no waypoint set on the map").into() };
-    let Some(p) = crate::game::player_ped(g).ok().and_then(crate::game::world_position) else { return tr("no player").into() };
+    let Some(p) = crate::game::player_ped(g).ok().and_then(crate::game::world_position) else { return tr("No character is played").into() };
     let d = (x - p[0]).hypot(y - p[1]);
     if d < NUKE_MIN {
         return tr("the waypoint is only {d} m away (at least {min} m)").replacen("{d}", &format!("{d:.0}"), 1).replacen("{min}", &format!("{NUKE_MIN:.0}"), 1);
@@ -98,12 +98,31 @@ fn pool(g: &Game, k: u64) -> Vec<u64> {
 }
 
 pub fn clear_area(g: &Game) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
+    match clear(g) {
+        Err(t) => t,
+        Ok(Some((c, n))) => {
+            log!("world: cleared {c} cars, {n} people");
+            tr("cleared {c} cars and {n} people (press again for more)").replacen("{c}", &c.to_string(), 1).replacen("{n}", &n.to_string(), 1)
+        }
+        Ok(None) => tr("the game did not answer").into(),
+    }
+}
+
+fn keep_clear(g: &Game) {
+    if let Ok(Some((c, n))) = clear(g).map_err(|t| log!("world: keep area clear: {t}")) {
+        if c + n > 0 {
+            log!("world: kept clear: {c} cars, {n} people");
+        }
+    }
+}
+
+fn clear(g: &Game) -> Result<Option<(usize, usize)>, String> {
+    let Ok(me) = crate::game::player_ped(g) else { return Err(tr("No character is played").into()) };
+    let Some(p) = crate::game::world_position(me) else { return Err(tr("No character is played").into()) };
     let b = g.base;
     if [SCRIPT_OWNER, NONRANDOM_OCCUPANT, PED_CAN_BE_DELETED, VEHICLE_DELETE, PED_DELETE].iter().any(|(rva, code)| read::<[u8; 8]>(b + rva) != Some(*code)) {
         log!("world: clear area off, unexpected code");
-        return tr("clear area is off (game code not as expected)").into();
+        return Err(tr("this game version's code is not the one expected").into());
     }
     let mut keep: Vec<u64> = crate::spawn::SPAWNED_VEHICLES.lock().unwrap().clone();
     keep.extend(crate::people::held_cars());
@@ -129,11 +148,27 @@ pub fn clear_area(g: &Game) -> String {
         }
         (cars.len(), peds.len())
     });
-    match r {
-        Some((c, n)) => {
-            log!("world: cleared {c} cars, {n} people");
-            tr("cleared {c} cars and {n} people (press again for more)").replacen("{c}", &c.to_string(), 1).replacen("{n}", &n.to_string(), 1)
+    Ok(r)
+}
+
+pub fn radio_next() -> String {
+    let r = crate::scriptthread::call(|| {
+        let st = native(crate::gd::_GET_PLAYER_RADIO_STATION_HASH, &[]).map_or(0, |r| r[0] & 0xffff_ffff);
+        if st == 0 {
+            return None;
         }
+        let track = |st: u64| native(crate::gd::GET_CURRENT_TRACK_SOUND_NAME, &[st]).map_or(0, |r| r[0] as u32);
+        let before = track(st);
+        let left = native(crate::gd::_GET_CURRENT_TRACK_TIME_REMAINING, &[st]).map_or(0.0, |r| f32::from_bits(r[0] as u32));
+        native(crate::gd::_SKIP_RADIO_STATION_FORWARD, &[st, u64::from((left.max(0.0) + 1.0).to_bits())]);
+        Some((st, before, track(st), left))
+    });
+    match r {
+        Some(Some((st, a, b, left))) => {
+            log!("world: radio {st:#x} skipped {left:.1} s: track {a:#x} -> {b:#x}");
+            tr("Radio: next track").into()
+        }
+        Some(None) => tr("the radio is off").into(),
         None => tr("the game did not answer").into(),
     }
 }
@@ -161,6 +196,9 @@ pub fn chaos_tick(g: &Game) {
         return;
     }
     NEXT_CHAOS.store(now + 2000, Ordering::Relaxed);
+    if crate::toggles::is_on(crate::toggles::KEEP_CLEAR) {
+        keep_clear(g);
+    }
     people_pass(g, is_on(crate::toggles::HOSTILE), is_on(crate::toggles::CHAOS_WEAPONS));
     let riot = is_on(RIOT) && !dev_off(DEV_RIOT);
     let die = is_on(ANYONE_DIES) && !dev_off(DEV_DIE);
@@ -494,7 +532,7 @@ const IS_VEHICLE_SEAT_FREE: u64 = crate::gd::IS_VEHICLE_SEAT_FREE;
 const GET_INTERIOR_FROM_ENTITY: u64 = crate::gd::GET_INTERIOR_FROM_ENTITY;
 const GET_WATER_HEIGHT: u64 = crate::gd::GET_WATER_HEIGHT;
 
-fn occupied(base: u64, veh: u64) -> bool {
+pub(crate) fn occupied(base: u64, veh: u64) -> bool {
     let h = crate::scriptthread::handle_of(base, veh);
     let n = native(GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS, &h).map_or(0, |r| r[0] as u32).min(16);
     (-1..n as i64).any(|s| native(IS_VEHICLE_SEAT_FREE, &[h[0], h[1], s as u64 & 0xffff_ffff]).is_some_and(|r| r[0] & 0xff == 0))
@@ -618,4 +656,95 @@ pub fn clear_chaos(g: &Game) -> String {
 
 pub fn chaos_cars() -> usize {
     CARS.lock().unwrap().len()
+}
+
+const BEAUFORT: [(i32, &str); 6] = [(-1, "Auto"), (0, "Glassy calm"), (3, "Gentle"), (6, "Rough"), (9, "Storm"), (12, "Hurricane")];
+const FLOOD: [f32; 5] = [0.0, 2.0, 5.0, 10.0, 25.0];
+static WAVE_PICK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static FLOOD_PICK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn set_waves(pick: usize) -> bool {
+    let (scale, _) = BEAUFORT[pick % BEAUFORT.len()];
+    crate::scriptthread::call(move || crate::scriptthread::native(crate::gd::_OVERRIDE_OCEAN_BEAUFORT_SCALE, &[scale as u32 as u64, u64::from(scale >= 0)]).is_some()).unwrap_or(false)
+}
+
+fn set_flood(pick: usize) -> bool {
+    let m = FLOOD[pick % FLOOD.len()];
+    crate::scriptthread::call(move || crate::scriptthread::native(crate::gd::_SET_GLOBAL_WATER_HEIGHT_OFFSET, &[u64::from(m.to_bits())]).is_some()).unwrap_or(false)
+}
+
+pub fn waves_label() -> String {
+    format!("{}: {}", tr("Ocean waves"), tr(BEAUFORT[WAVE_PICK.load(std::sync::atomic::Ordering::Relaxed) % BEAUFORT.len()].1))
+}
+
+pub fn step_waves() -> String {
+    let k = (WAVE_PICK.load(std::sync::atomic::Ordering::Relaxed) + 1) % BEAUFORT.len();
+    if !set_waves(k) {
+        return tr("the game is not ready").into();
+    }
+    WAVE_PICK.store(k, std::sync::atomic::Ordering::Relaxed);
+    waves_label()
+}
+
+pub fn flood_label() -> String {
+    format!("{}: {} m", tr("Flood"), FLOOD[FLOOD_PICK.load(std::sync::atomic::Ordering::Relaxed) % FLOOD.len()])
+}
+
+pub fn step_flood() -> String {
+    let k = (FLOOD_PICK.load(std::sync::atomic::Ordering::Relaxed) + 1) % FLOOD.len();
+    if !set_flood(k) {
+        return tr("the game is not ready").into();
+    }
+    FLOOD_PICK.store(k, std::sync::atomic::Ordering::Relaxed);
+    flood_label()
+}
+
+pub fn water_reset() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if WAVE_PICK.swap(0, Relaxed) != 0 {
+        set_waves(0);
+    }
+    if FLOOD_PICK.swap(0, Relaxed) != 0 {
+        set_flood(0);
+    }
+}
+
+static GHOST: std::sync::Mutex<Option<[bool; 4]>> = std::sync::Mutex::new(None);
+
+fn parts() -> [bool; 4] {
+    [crate::speed::is_stopped(), crate::hide::is_hidden(), crate::toggles::is_on(crate::toggles::WANTED), crate::toggles::is_on(crate::toggles::IGNORED)]
+}
+
+pub fn ghost_label() -> String {
+    format!("{}: {}", tr("Ghost mode"), if GHOST.lock().unwrap().is_some() { tr("on") } else { tr("off") })
+}
+
+pub fn ghost() -> String {
+    let prev = GHOST.lock().unwrap().take();
+    let want = match prev {
+        Some(before) => before,
+        None => {
+            *GHOST.lock().unwrap() = Some(parts());
+            [true; 4]
+        }
+    };
+    let now = parts();
+    let stop = now[0] != want[0];
+    if stop && !want[0] {
+        crate::speed::stop();
+        crate::nap(std::time::Duration::from_millis(600));
+    }
+    if now[1] != want[1] {
+        crate::hide::toggle();
+    }
+    if now[2] != want[2] {
+        crate::toggles::toggle(crate::toggles::WANTED);
+    }
+    if now[3] != want[3] {
+        crate::toggles::toggle(crate::toggles::IGNORED);
+    }
+    if stop && want[0] {
+        crate::speed::stop();
+    }
+    ghost_label()
 }

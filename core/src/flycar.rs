@@ -108,7 +108,7 @@ pub fn toggle() -> String {
     if !on {
         crate::scriptthread::call(|| *FLIGHT.lock().unwrap() = None);
     }
-    if on { tr("Flying car: on (drive fast, hold the throttle, pull back)").into() } else { format!("{} {}", tr("Flying car:"), tr("off")) }
+    if on { tr("Flying car: on (drive fast, hold the throttle, pull back)").into() } else { format!("{}: {}", tr("Flying car"), tr("off")) }
 }
 
 pub fn to_settings() -> String {

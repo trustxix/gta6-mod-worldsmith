@@ -97,7 +97,7 @@ pub fn own_all(g: &Game) -> String {
 
 pub fn own(g: &Game, limit: usize) -> String {
     let Some((tag, name)) = lead() else { return tr("Only for Jason and Lucia: play one of them").into() };
-    let Ok(ped) = crate::game::player_ped(g) else { return tr("no player").into() };
+    let Ok(ped) = crate::game::player_ped(g) else { return tr("No character is played").into() };
     let all = crate::garage::items(g, ped);
     let Some(w) = wardrobe(&all, tag) else { return tr("The wardrobe was not found").into() };
     let mut todo = missing(g, &all, &w, tag);

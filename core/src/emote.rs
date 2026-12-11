@@ -44,8 +44,8 @@ pub fn group_of(scenario: u64) -> Option<usize> {
 fn who(g: &Game, nearby: bool) -> Result<[u64; 2], String> {
     match crate::outfit::target(g, !nearby) {
         Some((_, h, me)) if me != nearby => Ok(h),
-        Some(_) => Err(tr("nobody near").into()),
-        None => Err(tr("no player").into()),
+        Some(_) => Err(tr("Nobody close enough").into()),
+        None => Err(tr("No character is played").into()),
     }
 }
 
@@ -57,7 +57,7 @@ pub fn start(g: &Game, scenario: u64, nearby: bool) -> String {
     let label = all().iter().find(|r| u64::from(r.1) == scenario).map_or(String::new(), |r| r.2.clone());
     let ok = crate::scriptthread::call(move || native(TASK_START_SCENARIO_IN_PLACE_HASH, &[h[0], h[1], scenario, 0, 1, 0, u64::from((-1.0f32).to_bits()), 0]).is_some());
     if ok != Some(true) {
-        return tr("the game did not take it").into();
+        return tr("the game refused it").into();
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
     let taken = crate::scriptthread::call(move || native(IS_PED_USING_SCENARIO_HASH, &[h[0], h[1], scenario]).is_some_and(|r| r[0] & 0xff != 0));
@@ -77,5 +77,5 @@ pub fn stop(g: &Game, nearby: bool) -> String {
         native(SET_PED_SHOULD_PLAY_NORMAL_SCENARIO_EXIT, &[h[0], h[1]]);
         native(CLEAR_PED_TASKS, &[h[0], h[1], 1, 0]);
     });
-    tr("stopped").into()
+    tr("Stopped").into()
 }

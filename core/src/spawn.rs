@@ -1319,7 +1319,7 @@ pub fn randomize(g: &Game, veh: u64, full: bool) -> String {
     if !is_live_vehicle(g, veh) {
         return format!("{veh:#x}: not a live vehicle");
     }
-    let Some(mh) = vehicle_model_hash(veh) else { return tr("no model").into() };
+    let Some(mh) = vehicle_model_hash(veh) else { return tr("unknown model").into() };
     let Some(list) = appearance(g).get(&mh) else { return format!("model {mh:016x}: {}", tr("no appearance data")) };
     let mut by_slot: std::collections::BTreeMap<u32, Vec<u32>> = std::collections::BTreeMap::new();
     for &(it, sl) in list {

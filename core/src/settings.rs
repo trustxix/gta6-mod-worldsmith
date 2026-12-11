@@ -38,6 +38,7 @@ fn current() -> String {
         + &crate::people::saved_to_settings()
         + &crate::values::to_settings()
         + &crate::shape::to_settings()
+        + &crate::pose::to_settings()
         + &crate::menu::page_to_settings()
         + &crate::menu::names_to_settings()
         + &crate::weapons::to_settings()
@@ -87,7 +88,7 @@ pub fn load(g: &Game) {
     }
     let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::trim);
     let on = |k: &str| get(k) == Some("1");
-    let bits = get("toggles").and_then(|v| u64::from_str_radix(v, 16).ok()).unwrap_or(0);
+    let bits = get("toggles").and_then(|v| u128::from_str_radix(v, 16).ok()).unwrap_or(0);
     let old_bond = bits >> crate::toggles::BOND & 1 == 1;
     crate::toggles::set_bits(bits & !(1 << crate::toggles::BOND));
     crate::toggles::set_vignette(get("vignette").and_then(|v| v.parse().ok()).unwrap_or(usize::from(bits >> crate::toggles::VIGNETTE_BIT & 1 == 1)));
@@ -128,12 +129,13 @@ pub fn load(g: &Game) {
     crate::flycar::from_settings(&text);
     crate::sky::from_settings(&text);
     crate::shape::from_settings(g, &text);
+    crate::pose::from_settings(g, &text);
     for (p, key) in ["body_physics", "body_physics2"].into_iter().enumerate().filter(|_| get("value.jiggle_chest").is_none()) {
         crate::jiggle::set(g, p, get(key).and_then(|v| v.parse::<usize>().ok()).filter(|&k| k < crate::jiggle::NAMES.len()).unwrap_or(2));
     }
     crate::positions::from_settings(&|k| get(k).map(str::to_string));
     crate::people::saved_from_settings(&|k| get(k).map(str::to_string));
-    let fkey = |k: &str| get(k).and_then(|v| u16::from_str_radix(v, 16).ok()).filter(|v| (0x70..=0x7b).contains(v));
+    let fkey = |k: &str| get(k).and_then(|v| u16::from_str_radix(v, 16).ok()).filter(|&v| crate::menu::bindable(v));
     if let (Some(o), Some(a)) = (fkey("key_open"), fkey("key_act"))
         && o != a
     {
@@ -217,6 +219,7 @@ pub fn reset_all(g: &Game) -> String {
     crate::jiggle::set(g, 0, 2);
     crate::jiggle::set(g, 1, 2);
     crate::shape::reset(g);
+    crate::pose::reset(g);
     esp::MODE.store(0, Ordering::Relaxed);
     esp::RANGE.put(crate::values::BUILTIN[crate::values::ESP_RANGE].default);
     save();

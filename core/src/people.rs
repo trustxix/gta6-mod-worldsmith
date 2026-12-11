@@ -119,7 +119,7 @@ pub fn model_name() -> String {
 
 pub fn choose(key: u64, name: &str) -> String {
     *MODEL.lock().unwrap() = (key, name.to_string());
-    format!("{}: {name}", tr("person"))
+    format!("{}: {name}", tr("Person"))
 }
 
 pub fn count_label() -> String {
@@ -245,8 +245,8 @@ fn valid_ped(key: u64) -> bool {
 }
 
 pub fn spawn_story(g: &Game, key: u64) -> Result<[u64; 2], String> {
-    let Ok(me) = crate::game::player_ped(g) else { return Err(tr("no player").into()) };
-    let Some(p) = crate::game::world_position(me) else { return Err(tr("no player").into()) };
+    let Ok(me) = crate::game::player_ped(g) else { return Err(tr("No character is played").into()) };
+    let Some(p) = crate::game::world_position(me) else { return Err(tr("No character is played").into()) };
     let ptr = |a: u64| read::<u64>(a).filter(|&v| crate::mem::ptr_ok(v)).unwrap_or(0);
     let story = peds_near(g, me, p, 300.0).into_iter().filter(|&e| read::<u64>(ptr(e + crate::gd::ENTITY_MODEL_INFO) + crate::gd::MODEL_INFO_KEY).is_some_and(|k| is_story(g, k))).count();
     if story >= STORY_MAX {
@@ -256,14 +256,14 @@ pub fn spawn_story(g: &Game, key: u64) -> Result<[u64; 2], String> {
 }
 
 pub fn spawn_beside(g: &Game, key: u64) -> Result<[u64; 2], String> {
-    let Ok(me) = crate::game::player_ped(g) else { return Err(tr("no player").into()) };
-    let Some(p) = crate::game::world_position(me) else { return Err(tr("no player").into()) };
+    let Ok(me) = crate::game::player_ped(g) else { return Err(tr("No character is played").into()) };
+    let Some(p) = crate::game::world_position(me) else { return Err(tr("No character is played").into()) };
     if !valid_ped(key) {
         return Err(tr("not a valid person here").into());
     }
     let (xy, heading) = spot(p, 0);
     let z = crate::spawn::ground_z(g, xy[0], xy[1], p[2] + 3.0).map_or(p[2], |z| z + 1.0);
-    let (ped, _) = create(g, key, [xy[0], xy[1], z], heading, |_, _| {}).ok_or(tr("could not make her here"))?;
+    let (ped, _) = create(g, key, [xy[0], xy[1], z], heading, |_, _| {}).ok_or(tr("Not done"))?;
     crate::outfit::dress_default(g, ped, key);
     Ok(ped)
 }
@@ -286,8 +286,8 @@ fn create(g: &Game, model: u64, at: [f32; 3], heading: f32, setup: fn([u64; 2], 
 }
 
 pub fn spawn(g: &Game) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let (model, name) = match ped_model() {
         Ok(m) => m,
         Err(e) => return e,
@@ -334,6 +334,11 @@ fn draw(ped: [u64; 2]) {
     if let Some(w) = native(GET_BEST_PED_WEAPON, &[ped[0], ped[1], 0, 1]).map(|r| r[0] & 0xffff_ffff).filter(|&w| w != 0) {
         native(SET_CURRENT_PED_WEAPON, &[ped[0], ped[1], w, 1, 0, 0, 0, 4]);
     }
+}
+
+pub fn let_go_all(peds: &[[u64; 2]]) {
+    let v = peds.to_vec();
+    crate::scriptthread::call(move || v.iter().for_each(|&p| let_go(p)));
 }
 
 fn let_go(ped: [u64; 2]) {
@@ -593,8 +598,8 @@ pub fn squad_of(g: &Game, model: u64, name: &str) -> String {
 }
 
 fn squad(g: &Game, models: &[(u64, &str)]) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let mut made = 0;
     for &(model, name) in models {
         let story = is_story(g, model);
@@ -651,8 +656,8 @@ fn release_guard(ped: [u64; 2]) {
 }
 
 pub fn animal_guard(g: &Game, model: u64, name: &str) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     if !valid_ped(model) {
         return tr("not a valid person here").into();
     }
@@ -741,7 +746,7 @@ fn heal_one(ped: [u64; 2], only_hurt: bool) -> bool {
 pub fn heal_guards() -> String {
     let list = guards();
     if list.is_empty() {
-        return tr("No bodyguards out").into();
+        return tr("No bodyguards").into();
     }
     let n = crate::scriptthread::call(move || list.iter().filter(|&&p| heal_one(p, false)).count()).unwrap_or(0);
     tr("{n} bodyguards healed").replacen("{n}", &n.to_string(), 1)
@@ -770,9 +775,9 @@ fn attack(ped: [u64; 2], target: [u64; 2], fl: u64) -> i32 {
 }
 
 pub fn enemy(g: &Game, ahead: f32) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
-    let Some(model) = nearby_model(g, me, p) else { return tr("nobody around to copy").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
+    let Some(model) = nearby_model(g, me, p) else { return tr("Nobody close enough").into() };
     let fw = read::<[f32; 2]>(me + crate::gd::ENTITY_FORWARD).unwrap_or([0.0, 1.0]);
     let (x, y) = (p[0] + fw[0] * ahead, p[1] + fw[1] * ahead);
     let z = crate::spawn::ground_z(g, x, y, p[2] + 3.0).map_or(p[2], |z| z + 1.0);
@@ -798,8 +803,8 @@ fn hostile(ped: [u64; 2], _: [u64; 2]) {
 const ENEMY_RANGE: f32 = 50.0;
 
 pub fn spawn_enemies(g: &Game) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let (mut model, mut name) = match ped_model() {
         Ok(m) => m,
         Err(e) => return e,
@@ -902,7 +907,7 @@ pub fn dismiss(_g: &Game) -> String {
     });
     match r {
         Some((n, _)) => tr("{n} bodyguards dismissed").replacen("{n}", &n.to_string(), 1),
-        None => tr("could not reach the bodyguards' script").into(),
+        None => tr("the game did not answer").into(),
     }
 }
 
@@ -943,6 +948,18 @@ fn give_to(g: &Game, ped: Option<[u64; 2]>, w: u32, preset: u32, last: u64) -> O
     });
     log!("people: give {w:08x} preset {preset:08x} -> {:x?}", r.map(|x| x.0));
     r.map(|x| x.0[0])
+}
+
+pub fn give_ped(g: &Game, ped: [u64; 2], w: u32, preset: u32, mission: bool) -> (Option<u64>, bool) {
+    if mission {
+        crate::scriptthread::call(move || native(SET_ENTITY_AS_MISSION_ENTITY, &[ped[0], ped[1], 1, 0]));
+    }
+    let r = give_to(g, Some(ped), w, preset, 2 << 32);
+    let held = crate::scriptthread::call(move || {
+        native(SET_CURRENT_PED_WEAPON, &[ped[0], ped[1], u64::from(w), 1, 0, 0, 0, 4]);
+        native(HAS_PED_GOT_WEAPON, &[ped[0], ped[1], u64::from(w), 0xffff_ffff, 0]).is_some_and(|r| r[0] & 0xff != 0)
+    }) == Some(true);
+    (r, held)
 }
 
 pub fn equip(w: u32) -> Option<()> {
@@ -994,7 +1011,7 @@ pub fn give_weapons(g: &Game) -> String {
     tr("{owned}/{total} weapons, ammo full").replacen("{owned}", &owned.to_string(), 1).replacen("{total}", &WEAPONS.len().to_string(), 1)
 }
 
-pub const NEAR_ACTIONS: [&str; 8] = ["Freeze", "Invincible", "Flee", "Calm", "Angry", "Release", "Take clothes off", "Put clothes back"];
+pub const NEAR_ACTIONS: [&str; 11] = ["Freeze", "Invincible", "Flee", "Calm", "Angry", "Release", "Take clothes off", "Put clothes back", "Hands up", "Cower", "Wander"];
 pub static NEAR_ACT: AtomicUsize = AtomicUsize::new(0);
 const NEAR_RADIUS: f32 = 30.0;
 const FREEZE_ENTITY_POSITION: u64 = crate::gd::FREEZE_ENTITY_POSITION;
@@ -1022,11 +1039,11 @@ pub fn cycle_near() -> String {
 }
 
 pub fn act_on_nearby(g: &Game) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let peds = peds_near(g, me, p, NEAR_RADIUS);
     let (base, act) = (g.base, NEAR_ACT.load(Ordering::Relaxed) % NEAR_ACTIONS.len());
-    if act >= 6 {
+    if (6..8).contains(&act) {
         return clothes_nearby(g, peds, act == 6);
     }
     let n = crate::scriptthread::call(move || {
@@ -1065,6 +1082,7 @@ pub fn act_on_nearby(g: &Game) -> String {
                     c(TASK_COMBAT_PED, &[me[0], me[1], 0, 0, 0xffff_ffff, 0]);
                     c(SET_PED_KEEP_TASK, &[1]);
                 }
+                8..=10 => order_ped(ped, me, act),
                 _ => {
                     c(FREEZE_ENTITY_POSITION, &[0]);
                     c(SET_ENTITY_INVINCIBLE, &[0]);
@@ -1108,8 +1126,8 @@ fn clothes_nearby(g: &Game, peds: Vec<u64>, off: bool) -> String {
 }
 
 pub fn nearby_state(g: &Game, r: f32) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let peds = peds_near(g, me, p, r);
     let base = g.base;
     crate::scriptthread::call(move || {
@@ -1162,7 +1180,7 @@ pub fn order_probe(ped: [u64; 2], target: [u64; 2], fl: u64) -> String {
 }
 
 pub fn guard_loadout(g: &Game, i: usize, name: &str) -> String {
-    let Some(ped) = guards().get(i).copied() else { return tr("no such guard").into() };
+    let Some(ped) = guards().get(i).copied() else { return tr("Nothing found").into() };
     loadout(g, ped, name);
     let armed = draw_armed(ped);
     let best = crate::scriptthread::call(move || native(GET_BEST_PED_WEAPON, &[ped[0], ped[1], 0, 1]).map_or(0, |r| r[0] as u32));
@@ -1387,12 +1405,12 @@ fn nearest_person(g: &Game) -> Option<(u64, [u64; 2])> {
 }
 
 pub fn spawn_copy(g: &Game, model: u64, outfit: u32) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("no player").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("no player").into() };
+    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
+    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let name = name_of(g, model);
     let ptr = |a: u64| read::<u64>(a).filter(|&v| crate::mem::ptr_ok(v)).unwrap_or(0);
     if is_story(g, model) && peds_near(g, me, p, 300.0).into_iter().filter(|&e| read::<u64>(ptr(e + crate::gd::ENTITY_MODEL_INFO) + crate::gd::MODEL_INFO_KEY).is_some_and(|k| is_story(g, k))).count() >= STORY_MAX {
-        return tr("{max} story characters around already (they are heavy)").replacen("{max}", &STORY_MAX.to_string(), 1);
+        return tr("{n} story characters around already ({max} at a time, they are heavy)").replacen("{n}", &STORY_MAX.to_string(), 1).replacen("{max}", &STORY_MAX.to_string(), 1);
     }
     if !valid_ped(model) {
         return format!("{name}: {}", tr("not a valid person here"));
@@ -1410,15 +1428,48 @@ pub fn spawn_copy(g: &Game, model: u64, outfit: u32) -> String {
     *LAST.lock().unwrap() = Some(ped);
     let dressed = outfit != 0 && crate::outfit::wear_hash(g, ped, outfit);
     log!("people: copy of {name} {ped:x?}, outfit {outfit:08x} {dressed}");
-    if outfit == 0 || dressed { tr("{name} copied").replacen("{name}", &name, 1) } else { tr("{name} copied (outfit not applied)").replacen("{name}", &name, 1) }
+    if outfit == 0 || dressed { tr("{name} copied").replacen("{name}", &name, 1) } else { format!("{} ({})", tr("{name} copied").replacen("{name}", &name, 1), tr("Not put on")) }
+}
+
+pub fn become_chosen(g: &Game) -> String {
+    let (key, name) = chosen();
+    crate::swap::become_model(g, key, 0, &name)
+}
+
+pub fn nearest_model(g: &Game) -> Option<(u64, u32)> {
+    nearest_person(g).map(|(m, h)| (m, crate::outfit::equipped(h)))
+}
+
+pub fn spawn_person(g: &Game, key: u64, outfit: u32) -> Result<[u64; 2], String> {
+    let p = if is_story(g, key) { spawn_story(g, key)? } else { spawn_beside(g, key)? };
+    if outfit != 0 && !crate::outfit::wear_hash(g, p, outfit) {
+        log!("people: outfit {outfit:08x} not applied to the person to become");
+    }
+    Ok(p)
 }
 
 pub fn copy_nearest(g: &Game) -> String {
-    let Some((model, h)) = nearest_person(g) else { return tr("nobody within 10 m").into() };
+    let Some((model, h)) = nearest_person(g) else { return tr("No NPC found within {r} m").replacen("{r}", "10", 1) };
     spawn_copy(g, model, crate::outfit::equipped(h))
 }
 
-pub const SAVED_COUNT: usize = 10;
+pub const SAVED_COUNT: usize = 20;
+pub static SAVED_MODE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn saved_mode_label() -> String {
+    let m = SAVED_MODE.load(Ordering::Relaxed) % 3;
+    let what = match m {
+        1 => tr("becomes the person"),
+        2 => tr("deletes the slot"),
+        _ => tr("spawns the person"),
+    };
+    format!("{}: {what}", tr("Saved people, Enter"))
+}
+
+pub fn step_saved_mode() -> String {
+    SAVED_MODE.store((SAVED_MODE.load(Ordering::Relaxed) + 1) % 3, Ordering::Relaxed);
+    saved_mode_label()
+}
 static SAVED: Mutex<[Option<(u64, u32)>; SAVED_COUNT]> = Mutex::new([None; SAVED_COUNT]);
 
 pub fn saved_to_settings() -> String {
@@ -1450,9 +1501,16 @@ pub fn saved_label(k: usize) -> String {
 pub fn saved_activate(g: &Game, k: usize, over: bool) -> String {
     let saved = SAVED.lock().unwrap().get(k).copied().flatten();
     match saved {
-        Some((m, o)) if !over => spawn_copy(g, m, o),
+        Some((m, o)) if !over => match SAVED_MODE.load(Ordering::Relaxed) % 3 {
+            1 => crate::swap::become_model(g, m, o, &name_of(g, m)),
+            2 => {
+                SAVED.lock().unwrap()[k] = None;
+                tr("slot {n} emptied").replacen("{n}", &(k + 1).to_string(), 1)
+            }
+            _ => spawn_copy(g, m, o),
+        },
         _ => {
-            let Some((m, h)) = nearest_person(g) else { return tr("nobody within 10 m to save").into() };
+            let Some((m, h)) = nearest_person(g) else { return tr("No NPC found within {r} m").replacen("{r}", "10", 1) };
             let o = crate::outfit::equipped(h);
             SAVED.lock().unwrap()[k] = Some((m, o));
             tr("saved {name} in slot {n}").replacen("{name}", &name_of(g, m), 1).replacen("{n}", &(k + 1).to_string(), 1)
@@ -1485,4 +1543,204 @@ mod tests {
         assert_eq!(super::parse_saved("zz,1"), None);
         assert_eq!(super::parse_saved("12"), None);
     }
+}
+
+const TASK_HANDS_UP: u64 = crate::gd::TASK_HANDS_UP;
+const TASK_COWER: u64 = crate::gd::TASK_COWER;
+const ORDER_MS: u64 = 10_000;
+
+fn order_ped(ped: [u64; 2], me: [u64; 2], act: usize) {
+    let c = |id: u64, rest: &[u64]| {
+        native(id, &[&ped[..], rest].concat());
+    };
+    c(SET_ENTITY_AS_MISSION_ENTITY, &[1, 1]);
+    c(CLEAR_PED_TASKS, &[1, 0]);
+    c(SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[1]);
+    match act {
+        8 => c(TASK_HANDS_UP, &[ORDER_MS, me[0], me[1], 0xffff_ffff, 0]),
+        9 => c(TASK_COWER, &[ORDER_MS, me[0], me[1], 0]),
+        _ => c(TASK_WANDER_STANDARD, &[f(40000.0), 0]),
+    }
+    c(SET_PED_KEEP_TASK, &[1]);
+}
+
+fn live_people(g: &Game, peds: Vec<u64>) -> Vec<(u64, [u64; 2])> {
+    let base = g.base;
+    crate::scriptthread::call(move || {
+        peds.into_iter()
+            .map(|e| (e, crate::scriptthread::handle_of(base, e)))
+            .filter(|(_, h)| {
+                let yes = |id: u64, rest: &[u64]| native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
+                h[0] != 0 && yes(DOES_ENTITY_EXIST, &[]) && !yes(IS_PED_DEAD_OR_DYING, &[1]) && yes(IS_PED_HUMAN, &[])
+            })
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default()
+}
+
+pub fn order_one(g: &Game, ent: u64, act: usize) -> String {
+    let live = live_people(g, vec![ent]);
+    let Some(&(_, ped)) = live.first() else { return tr("That NPC is gone").into() };
+    order_handle(g, ped, act)
+}
+
+pub fn order_handle(_g: &Game, ped: [u64; 2], act: usize) -> String {
+    crate::scriptthread::call(move || {
+        let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
+        order_ped(ped, me, act);
+    });
+    tr(NEAR_ACTIONS[act]).into()
+}
+
+fn nearest_other(g: &Game) -> Option<(u64, [u64; 2])> {
+    let me = crate::game::player_ped(g).ok()?;
+    let p = crate::game::world_position(me)?;
+    let guards = guards();
+    let mut list: Vec<(f32, u64)> = peds_near(g, me, p, 40.0)
+        .into_iter()
+        .filter_map(|e| {
+            let q = crate::game::world_position(e)?;
+            Some(((q[0] - p[0]).hypot(q[1] - p[1]), e))
+        })
+        .collect();
+    list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let live = live_people(g, list.into_iter().map(|x| x.1).collect());
+    crate::scriptthread::call(move || {
+        live.into_iter().find(|(_, h)| {
+            !guards.contains(h)
+                && native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, h).is_none_or(|r| r[0] == 0)
+                && native(IS_PED_A_COP, h).is_some_and(|r| r[0] & 0xff == 0)
+        })
+    })
+    .flatten()
+}
+
+pub fn guards_follow(hold: bool) -> String {
+    let list = guards();
+    if list.is_empty() {
+        return tr("No bodyguards").into();
+    }
+    let n = list.len();
+    crate::scriptthread::call_in(0, has_ped_task, std::time::Duration::from_secs(5), move || {
+        let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
+        let group = native(GET_PED_GROUP_INDEX, &me).map_or([0, 0], |r| [r[0], r[1]]);
+        for p in list {
+            native(crate::gd::SET_PED_CAN_TELEPORT_TO_GROUP_LEADER, &[p[0], p[1], group[0], group[1], u64::from(!hold)]);
+            native(CLEAR_PED_TASKS, &[p[0], p[1], 1, 0]);
+            if hold {
+                native(crate::gd::REMOVE_PED_FROM_GROUP, &[p[0], p[1]]);
+            } else {
+                native(crate::gd::SET_PED_AS_GROUP_MEMBER, &[p[0], p[1], group[0], group[1]]);
+            }
+            if hold {
+                native(TASK_STAND_STILL, &[p[0], p[1], 0xffff_ffff]);
+                native(SET_PED_KEEP_TASK, &[p[0], p[1], 1]);
+            }
+        }
+    });
+    HOLD.store(hold, Ordering::Relaxed);
+    format!("{} ({n})", tr(if hold { "Bodyguards: hold position" } else { "Bodyguards: follow me" }))
+}
+
+pub static HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn guards_attack(g: &Game) -> String {
+    let list = guards();
+    if list.is_empty() {
+        return tr("No bodyguards").into();
+    }
+    let Some((_, target)) = nearest_other(g) else { return tr("No NPC found within {r} m").replacen("{r}", "40", 1) };
+    let sent = crate::scriptthread::call(move || {
+        native(SET_PED_RELATIONSHIP_GROUP_HASH, &[target[0], target[1], h("rel_player_enemy")]);
+        list.into_iter().map(|p| attack(p, target, 0)).collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    log!("people: guards sent at {target:x?}: {sent:?}");
+    tr("Bodyguards: attack the nearest person").into()
+}
+
+pub fn recruit(g: &Game) -> String {
+    let Some((_, ped)) = nearest_other(g) else { return tr("No NPC found within {r} m").replacen("{r}", "40", 1) };
+    recruit_ped(g, ped)
+}
+
+pub fn recruit_one(g: &Game, ent: u64) -> String {
+    let Some((_, ped)) = live_people(g, vec![ent]).first().copied() else { return tr("That NPC is gone").into() };
+    let guards = guards();
+    let ok = crate::scriptthread::call(move || {
+        !guards.contains(&ped) && native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &ped).is_none_or(|r| r[0] == 0) && native(IS_PED_A_COP, &ped).is_some_and(|r| r[0] & 0xff == 0)
+    }) == Some(true);
+    if !ok {
+        return tr("Not this one: no story characters, police or guards already yours").into();
+    }
+    recruit_ped(g, ped)
+}
+
+pub fn looked_at(g: &Game) -> Option<u64> {
+    let (from, dir) = crate::esp::view(g)?;
+    let me = crate::game::player_ped(g).ok()?;
+    let p = crate::game::world_position(me)?;
+    let to = [from[0] + dir[0] * 60.0, from[1] + dir[1] * 60.0, from[2] + dir[2] * 60.0];
+    let hit = crate::scriptthread::call(move || crate::weapons::probe_from_me(from, to)).flatten()?;
+    let base = g.base;
+    let near = peds_near(g, me, p, 70.0);
+    let e = crate::scriptthread::call(move || near.into_iter().find(|&e| crate::scriptthread::handle_of(base, e) == hit)).flatten()?;
+    (adult(g, crate::outfit::model_of(e)) && !live_people(g, vec![e]).is_empty()).then_some(e)
+}
+
+pub fn put_in_view(g: &Game, e: u64) -> String {
+    let Some((from, dir)) = crate::esp::view(g) else { return "no camera".into() };
+    let Some((_, p)) = live_people(g, vec![e]).first().copied() else { return "nobody".into() };
+    let at = crate::scriptthread::v3([from[0] + dir[0] * 5.0, from[1] + dir[1] * 5.0, from[2] + dir[2] * 5.0 - 1.0]);
+    crate::scriptthread::call(move || {
+        native(crate::gd::FREEZE_ENTITY_POSITION, &[p[0], p[1], 1]);
+        native(crate::gd::SET_ENTITY_COORDS, &[p[0], p[1], at[0], at[1], 0, 1, 1, 0, u64::from((-1.0f32).to_bits())]);
+    });
+    "ok".into()
+}
+
+pub fn arm_person(g: &Game, ent: u64) -> String {
+    let Some((_, ped)) = live_people(g, vec![ent]).first().copied() else { return tr("That NPC is gone").into() };
+    let w = crate::scriptthread::call(|| {
+        let me = native(PLAYER_PED_ID, &[])?;
+        let mut w = [0u64; 4];
+        native(crate::gd::GET_CURRENT_PED_WEAPON, &[me[0], me[1], w.as_mut_ptr() as u64, 0, 0]).filter(|r| r[0] & 0xff != 0)?;
+        Some(w[0] as u32)
+    })
+    .flatten()
+    .filter(|&w| w != 0 && w != UNARMED)
+    .unwrap_or(WEAPONS[0]);
+    let (r, held) = give_ped(g, ped, w, 0, true);
+    let mut armed = ARMED.lock().unwrap();
+    armed.retain(|&p| p != ped);
+    armed.push(ped);
+    if armed.len() > ARMED_MAX {
+        let old = armed.remove(0);
+        crate::scriptthread::call(move || let_go(old));
+    }
+    if held && r.is_some_and(|r| r != 0) { tr("Given: they hold it now").into() } else { tr("the game refused it").into() }
+}
+
+static ARMED: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());
+const ARMED_MAX: usize = 12;
+const UNARMED: u32 = 0x5595_784F;
+
+fn recruit_ped(g: &Game, ped: [u64; 2]) -> String {
+    if guards().len() >= MAX_GUARDS {
+        return tr("The squad is full").into();
+    }
+    let i = guards().len();
+    let thread = crate::scriptthread::call_in(0, has_ped_task, std::time::Duration::from_secs(5), move || {
+        let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
+        guard(ped, me);
+        native(crate::gd::SET_PED_AS_GROUP_MEMBER, &[ped[0], ped[1], native(GET_PED_GROUP_INDEX, &me).map_or(0, |r| r[0]), native(GET_PED_GROUP_INDEX, &me).map_or(0, |r| r[1])]);
+    });
+    if thread.is_none() {
+        return tr("the game is not ready").into();
+    }
+    arm_guard(g, ped, i);
+    GUARDS.lock().unwrap().0.push(ped);
+    RIDE.lock().unwrap().game = Some(*g);
+    log!("people: recruited {ped:x?} as guard {i}");
+    format!("{} {} ({}/{MAX_GUARDS})", tr("Bodyguards added:"), 1, guards().len())
 }

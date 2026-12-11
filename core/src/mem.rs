@@ -20,3 +20,10 @@ pub fn read<T: Copy>(at: u64) -> Option<T> {
 pub fn ptr_ok(at: u64) -> bool {
     at >= 0x1_0000 && (at >> 47) == 0 && (at & 3) == 0
 }
+
+pub fn write_bytes(at: u64, data: &[u8]) -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+    let mut put = 0usize;
+    let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), at as *const _, data.as_ptr().cast(), data.len(), &mut put) };
+    ok != 0 && put == data.len()
+}

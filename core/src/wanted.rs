@@ -4,7 +4,7 @@ use crate::lang::tr;
 use crate::locate::Game;
 use crate::mem::{ptr_ok, read};
 use crate::scriptthread::{cmd, entity_cmd};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 const MAX_LEVEL: i32 = 6;
 const MAX_LEVEL_GLOBAL: u64 = crate::gd::MAX_LEVEL_GLOBAL;
@@ -14,6 +14,24 @@ const SET_WANTED_LEVEL_FOR_PED: u64 = crate::gd::SET_WANTED_LEVEL_FOR_PED;
 const SET_MAX_WANTED_LEVEL: u64 = crate::gd::SET_MAX_WANTED_LEVEL;
 
 pub static NEVER: AtomicBool = AtomicBool::new(false);
+pub static LOCK: AtomicI32 = AtomicI32::new(0);
+
+pub fn lock_label() -> String {
+    match LOCK.load(Ordering::Relaxed) {
+        0 => format!("{}: {}", tr("Lock wanted level"), tr("off")),
+        n => format!("{}: {n}", tr("Lock wanted level")),
+    }
+}
+
+pub fn step_lock(g: &Game) -> String {
+    let max = read::<i32>(g.base + MAX_LEVEL_GLOBAL).filter(|m| (1..=MAX_LEVEL).contains(m)).unwrap_or(MAX_LEVEL);
+    let n = (LOCK.load(Ordering::Relaxed) + 1) % (max + 1);
+    LOCK.store(n, Ordering::Relaxed);
+    if n > 0 && !NEVER.load(Ordering::Relaxed) && let Ok(ped) = crate::game::player_ped(g) {
+        set_level(g, ped, n);
+    }
+    lock_label()
+}
 
 pub fn clear(g: &Game, ped: u64) -> bool {
     if entity_cmd(g.base, ped, CLEAR_PLAYER_WANTED_LEVEL, &[]).is_some() {
@@ -58,11 +76,11 @@ pub fn max_out(g: &Game, ped: u64) -> String {
     }
     let max = read::<i32>(g.base + MAX_LEVEL_GLOBAL).filter(|m| (1..=MAX_LEVEL).contains(m)).unwrap_or(MAX_LEVEL);
     if !set_level(g, ped, max) {
-        return tr("could not set the wanted level").into();
+        return tr("Not done").into();
     }
     crate::nap(std::time::Duration::from_millis(500));
     match level(g, ped).unwrap_or(0) {
-        0 => tr("wanted level stays 0 (police ignore me is on)").into(),
+        0 => tr("wanted level stays 0 (never wanted or police ignore me is on)").into(),
         n => tr("wanted level {n} of {max}").replacen("{n}", &n.to_string(), 1).replacen("{max}", &max.to_string(), 1),
     }
 }
@@ -90,6 +108,13 @@ pub fn tick(g: &Game) {
     if NEVER.load(Ordering::Relaxed) && read::<i32>(g.base + MAX_LEVEL_GLOBAL).is_some_and(|m| m != 0) {
         set_max(g, 0);
     }
+    let lock = LOCK.load(Ordering::Relaxed);
+    if lock > 0 && !NEVER.load(Ordering::Relaxed)
+        && let Ok(ped) = crate::game::player_ped(g)
+        && level(g, ped).is_some_and(|n| n != lock)
+    {
+        set_level(g, ped, lock);
+    }
 }
 
 const LAW: u64 = 0x11CA_4541;
@@ -107,7 +132,7 @@ pub(crate) fn heat_left(p: [u64; 2]) -> bool {
 pub fn clear_all() -> String {
     use crate::scriptthread::{PLAYER_PED_ID, native};
     crate::scriptthread::call(|| {
-        let Some(r) = native(PLAYER_PED_ID, &[]) else { return tr("no player").to_string() };
+        let Some(r) = native(PLAYER_PED_ID, &[]) else { return tr("No character is played").to_string() };
         let p = [r[0], r[1]];
         let before = records(p);
         if let Some(id) = native(crate::gd::_GET_WANTED_INCIDENT_FOR_PED, &[p[0], p[1], 0, 0]).map(|r| r[0] as i32)
@@ -173,12 +198,12 @@ pub fn prev_crime_tier() -> String {
 fn step_crime_tier(d: usize) -> String {
     use crate::scriptthread::{PLAYER_PED_ID, native};
     crate::scriptthread::call(move || {
-        let Some(r) = native(PLAYER_PED_ID, &[]) else { return tr("no player").to_string() };
+        let Some(r) = native(PLAYER_PED_ID, &[]) else { return tr("No character is played").to_string() };
         let p = [r[0], r[1]];
         let n = (crime_tier(p) + d) % CRIME_TIERS.len();
         set_crime_tier(p, n);
         CRIME_LOCK.store(n, Ordering::Relaxed);
-        format!("{} {} ({} {})", tr("suspect stars"), n, tr("read back"), crime_tier(p))
+        format!("{} {} ({} {})", tr("Suspect stars"), n, tr("read back"), crime_tier(p))
     })
     .unwrap_or_else(|| "script thread not ready".into())
 }
