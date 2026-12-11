@@ -152,15 +152,14 @@ uses that `winmm.dll`.
 
 ## New in this update
 
-- **Larp builds load the mod by themselves**: CNF Larp, LarpCity and the others need no loader window any more ([Install › B](#b-cnf-larp-and-other-larp-builds)). `Install.cmd` works with VI-DLL-Loader and with builds that have their own `mods` folder, and never replaces another mod's files.
-- **Wardrobe & Appearance**: any clothing piece, hair and tattoos for the character you play; **What you wear**, **Saved looks**, **Body shape**, **Jiggle fine tune**.
-- **Weapons**: every weapon and variant, loadouts, carry all, no spread, infinite ammo.
-- **Vehicles**: **Customise** like the customs shop and **Flying car**.
-- **Bodyguards** page (presets, invincible), **Play as an animal**, **Dances & emotes**, **Teleport gun**, **Into the nearest train**, **Go back**.
-- **World**: clock & date, every weather type, interiors, traffic switches, the whole props catalogue; **Skip intro movies**, **Skip mission**.
-- **Camera**: **Field of view**, **Graphics** sliders (depth of field, motion blur, colour filter, chromatic aberration), **Game speed**, **Hide me**.
-- **Português (Brasil)** by STuchu, and every status message now in your language (by Coalmeow).
-- **Fixes**: a Riot crash (with Pedro-Ponteiro), the menu under Wine (nullexxx), the free camera, undressing.
+- **Any key for the menu**: Menu > Keys binds the menu, the prompt key and the quick menu to any key (cmY's idea).
+- **Body that sticks** through cutscenes, sleep, shops and lead switches (Neo's idea); **Body size**, **Face shape**, **Clothes fit**, **Wetness**.
+- **Teleport**: Places with search, coordinates, nearest road, reveal map. **Become anyone**: any person or animal, 20 saved people; animals bite, call, jump, birds fly.
+- **Player and weapons**: night and thermal vision, never drown, one-hit kill, wanted lock, lock cash, carry / throw, vehicle cannon.
+- **Vehicles**: plate text, seatbelt, sirens, invisible, spawn on the road. **People**: NPC orders and clothes, bodyguard orders and recruit, ESP extras.
+- **World**: waves and flood, ghost mode, blackout, screen looks, race catch-up switch (SailingtheCs's idea).
+- **Italiano** by KingAlcatraz, Ukrainian polish by Samoiliuk, 240 fewer menu texts.
+- **Fixes**: runs on a translation-patched game (reported by Gg), Lucia's body shape in free roam (strider345), key presses that needed several tries.
 
 ---
 
