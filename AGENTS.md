@@ -6,6 +6,10 @@ The other agent rule files here only point to it. Read it before you change anyt
 
 ## 1. Every new menu string goes into every language, in the same change
 
+- **Reuse before you add.** Search `translations/en.toml` for a line that already says what you need and use
+  that key, even if you would have worded it a little differently. Build texts from existing parts. Add a new
+  string only when nothing fits: every new string is a line every translator has to write.
+
 - Menu text is written in English in the code as `tr("...")` (or in a label table the test
   `menu::tests::en_toml` lists). Running `cargo test --release` rewrites
   `translations/en.toml` from the code: never edit `en.toml` by hand.
