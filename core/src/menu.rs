@@ -262,6 +262,7 @@ enum Row {
     VarGroup(&'static str, usize),
     CarBody,
     Vehicle(usize),
+    Person(usize),
     Car(usize),
     Section(usize),
     Pick(usize, usize),
@@ -355,6 +356,9 @@ fn build_index(m: &Menu) -> Vec<Found> {
     }
     let at = (0..SECTIONS.len()).find(|&k| SECTIONS[k].2.contains(&2));
     v.extend(m.cats[Kind::Vehicle as usize].iter().enumerate().map(|(i, e)| Found { section: at, row: Row::Vehicle(i), hay: e.path.join(" ").to_lowercase(), sec: section_name(at).to_lowercase() }));
+    let at = (0..SECTIONS.len()).find(|&k| SECTIONS[k].2.contains(&45));
+    let sec = section_name(at).to_lowercase();
+    v.extend(m.cats[Kind::Person as usize].iter().enumerate().map(|(i, e)| Found { section: at, row: Row::Person(i), hay: e.path.iter().map(|p| format!("{p} {}", group_label(p))).collect::<Vec<_>>().join(" ").to_lowercase(), sec: sec.clone() }));
     v
 }
 
@@ -1082,6 +1086,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             0 => e.name.clone(),
             k => format!("{}\u{1}{k}", e.name),
         }),
+        Row::Person(i) => m.cats[Kind::Person as usize].get(*i).map_or(String::new(), |e| e.name.clone()),
         Row::Var(0) => tr("Default (traffic look)").into(),
         Row::CarBody => car_body(m).map_or(String::new(), |(_, l, k)| format!("{}: {}\u{1}1", tr("Car body"), if k == 0 { tr("Default") } else { body_word(&l[k - 1]) })),
         Row::Var(k) => m.var.as_ref().and_then(|v| v.1.get(k - 1).map(|x| (v.0, x))).map_or(String::new(), |(i, v)| {
@@ -2695,6 +2700,12 @@ fn search_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOn
                 let _ = activate(g, m, Row::Action(2), true);
                 return activate(g, m, Row::Leaf(i), true);
             }
+            if let Row::Person(i) = row {
+                end_search(m);
+                go_to(m, section, Row::Action(45));
+                let _ = activate(g, m, Row::Action(45), true);
+                return activate(g, m, Row::Leaf(i), true);
+            }
             let opens = matches!(row, Row::Section(_) | Row::Num(_) | Row::Action(0..=2 | 7 | 45 | 20 | 21 | 34 | 50 | 65 | 79 | 89 | 160 | 170 | 171 | 172 | 173 | 175 | 181 | 183 | 190 | 242 | 269 | 360 | 362));
             if !opens {
                 return activate(g, m, row, k == 4);
@@ -2824,6 +2835,11 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
         Row::Vehicle(i) => {
             go_to(m, (0..SECTIONS.len()).find(|&k| SECTIONS[k].2.contains(&2)), Row::Action(2));
             let _ = activate(g, m, Row::Action(2), true);
+            return activate(g, m, Row::Leaf(i), true);
+        }
+        Row::Person(i) => {
+            go_to(m, (0..SECTIONS.len()).find(|&k| SECTIONS[k].2.contains(&45)), Row::Action(45));
+            let _ = activate(g, m, Row::Action(45), true);
             return activate(g, m, Row::Leaf(i), true);
         }
         Row::VarGroup(g, _) => {
@@ -5069,5 +5085,21 @@ other=1
         assert!(same_pixels(&a, &Arc::new(a.to_vec())));
         assert!(!same_pixels(&a, &Arc::new(vec![0x1122_3344, 0xff00_0001])));
         assert!(!same_pixels(&a, &Arc::new(vec![0x1122_3344])));
+    }
+
+    #[test]
+    fn search_index_covers_the_person_picker() {
+        let mut m = MENU.lock().unwrap();
+        let was = std::mem::replace(&mut m.cats, std::array::from_fn(|_| Vec::new()));
+        m.cats[Kind::Person as usize] = vec![
+            Entry { name: "Test Person".into(), hash: 1, size: 0.0, path: vec![PEOPLE_WORDS[0].into(), "Test Person".into()], look: 0 },
+            Entry { name: "Test Animal".into(), hash: 2, size: 0.0, path: vec![PEOPLE_WORDS[1].into(), "Test Animal".into()], look: 0 },
+        ];
+        let idx = build_index(&m);
+        let people: Vec<_> = idx.iter().filter(|f| matches!(f.row, Row::Person(_))).collect();
+        assert_eq!(people.len(), 2);
+        assert!(people.iter().any(|f| f.hay.contains("test person")));
+        assert!(people.iter().any(|f| f.hay.contains("test animal")));
+        m.cats = was;
     }
 }
