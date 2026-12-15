@@ -45,7 +45,9 @@ Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › E
 
 **Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, VIctory-NVIDIA, Larp, LarpCity, CNF Larp, GIMZZY larp, VODKA, bandaid...).
 
-**ViceHook?** worldsmith is not a ViceHook plugin and does not need it: it runs on its own and works beside ViceHook. You can also let ViceHook load it as `worldsmith.asi`; use one copy only. **[Running with ViceHook](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install#running-with-vicehook)**
+**VODKA?** Put **`worldsmith.asi`** (in the zip) into the `mods` folder beside `vodka.exe`, or let `Install.cmd` do it. VODKA loads it by itself, and ViceHook loads it when ViceHook is there.
+
+**ViceHook?** worldsmith is not a ViceHook plugin and does not need it: it runs on its own and works beside ViceHook. ViceHook can also load it as `worldsmith.asi`; use one copy only. **[Running with ViceHook](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install#running-with-vicehook)**
 
 **Which launcher do you start the game with?** Find your row, then follow only that section.
 

@@ -98,6 +98,7 @@ shutil.rmtree(d, ignore_errors=True)
 d.mkdir(parents=True)
 shutil.copy(stage / 'worldsmith.dll', d / 'worldsmith.dll')
 shutil.copy(stage / 'winmm.dll', d / 'winmm.dll')
+shutil.copy(stage / 'worldsmith.dll', d / 'worldsmith.asi')
 (d / 'README.txt').write_text(r'''worldsmith - in-game trainer menu. worldsmith by worldsmithh.
 https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI (source, help, issues)
 Install guide for every launcher: https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install
@@ -109,6 +110,7 @@ WHICH LAUNCHER DO YOU START THE GAME WITH?
   Darner (darner.exe), VIctory / VIctory-NVIDIA / ReVictory and other forks (victory.exe),
   Larp (larp.exe from its own installer)  ->  A
   CNF Larp and other larp builds started with series-x.cmd (LarpCity, larp-amd, ...), VODKA  ->  B
+  VODKA by hand: copy worldsmith.asi into the mods folder beside vodka.exe (make the folder if it is missing). That's all.
 
 A. Darner, VIctory and its forks, Larp: Install.cmd
   1. Close the game. Darner v2026.12.08 or newer: start it once first (its first start resets
@@ -125,8 +127,8 @@ A. Darner, VIctory and its forks, Larp: Install.cmd
 
 B. CNF Larp and other larp builds (no %LOCALAPPDATA% mods folder)
   Drag your larp folder onto Install.cmd. It finds larp.exe and picks the right spot by itself:
-   - build with its own mods\ folder (LarpCity, VODKA and the like): worldsmith.dll goes in mods\
-     (VODKA: made beside vodka.exe when missing);
+   - build with its own mods\ folder (LarpCity and the like): worldsmith.dll goes in mods\;
+   - VODKA: worldsmith.asi goes in mods\ beside vodka.exe (made when missing): VODKA loads it, or ViceHook when it is there;
    - a VI-DLL-Loader install (a DLL_Loader\ folder beside larp.exe): worldsmith.dll goes in
      DLL_Loader\dlls\, so it loads alongside your other mods;
    - otherwise: a winmm.dll proxy next to larp.exe, which the game loads on its own at startup.
@@ -134,9 +136,9 @@ B. CNF Larp and other larp builds (no %LOCALAPPDATA% mods folder)
   worldsmith.dll instead. Then start the game as usual (series-x.cmd) and press F8.
   By hand: copy worldsmith.dll into the build's mods\ folder, or winmm.dll next to larp.exe.
 
-ViceHook: worldsmith is not a ViceHook plugin and does not need ViceHook. As worldsmith.dll it runs on its own,
-  and it works beside ViceHook in the same mods folder. You can also let ViceHook load it: rename it
-  worldsmith.asi (Install.cmd asks when it finds ViceHook). Use one copy only, never both names.
+ViceHook: worldsmith is not a ViceHook plugin and does not need ViceHook. It runs on its own and works beside ViceHook
+  in the same mods folder. ViceHook can also load it: use worldsmith.asi (the same file under the name ViceHook loads;
+  on VODKA that is what Install.cmd puts in). Use one copy only, never both names.
   Update: run Install.cmd again. Remove: Uninstall.cmd (or delete the file it placed).
 
 "Windows protected your PC"? The usual warning for downloaded scripts: More info > Run anyway.

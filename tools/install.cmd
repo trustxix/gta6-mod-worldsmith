@@ -142,8 +142,12 @@ rem root when larp.exe sits in bin\). Prefer it: native loading, no proxy, clean
 set "M="
 if exist "%B%\mods\" set "M=%B%\mods"
 if not defined M for %%I in ("%B%") do if /i "%%~nxI"=="bin" if exist "%B%\..\mods\" for %%J in ("%B%\..\mods") do set "M=%%~fJ"
+rem VODKA loads .asi files from mods\ itself (and leaves them to ViceHook when it is there): worldsmith.asi works
+rem either way, so VODKA gets that name and no question.
+set "AS="
+if "!LN!"=="VODKA" set "AS=asi"
 if defined M (
-  call :place "!M!"
+  call :place "!M!" !AS!
   if errorlevel 1 ( echo   [^^!] Could not copy into !M! ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] larp mods folder:  !M!\!WSNAME!& set /a COUNT+=1 )
   exit /b 0
 )
@@ -172,14 +176,14 @@ copy /y "%PROXY%" "%B%\winmm.dll" >nul 2>nul
 if errorlevel 1 ( echo   [^^!] Could not copy into %B% ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] !LN!:  %B%\winmm.dll& set /a COUNT+=1 )
 exit /b 0
 
-rem :place <mods folder>: worldsmith.dll there; when ViceHook.dll is in the same folder, the player may let ViceHook
-rem load it instead (worldsmith.asi, asked once). worldsmith runs on its own and never needs ViceHook. One copy only:
+rem :place <mods folder> [asi]: worldsmith.dll there, or worldsmith.asi with "asi" (VODKA); elsewhere, when ViceHook.dll is
+rem in the same folder, the player may let ViceHook load it instead (worldsmith.asi, asked once). worldsmith runs on its own and never needs ViceHook. One copy only:
 rem our file under the other name is removed. WSNAME = the name used; errorlevel 1 when the copy failed.
 :place
 set "PD=%~1"
 set "WSNAME=worldsmith.dll"
 set "WSOTHER=worldsmith.asi"
-if exist "%~1\ViceHook.dll" (
+if "%~2"=="asi" (set "WSNAME=worldsmith.asi"& set "WSOTHER=worldsmith.dll") else if exist "%~1\ViceHook.dll" (
   if not defined VHASK (
     echo.
     echo   ViceHook found in !PD!.
