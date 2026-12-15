@@ -3,11 +3,28 @@
 #![allow(dead_code)]
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 pub static KEY_FP: AtomicU16 = AtomicU16::new(0x7b);
 pub static PAD_FP: AtomicU32 = AtomicU32::new(0);
 pub static PAD_ACT: AtomicU32 = AtomicU32::new(0);
+pub static OFF_XINPUT: AtomicBool = AtomicBool::new(false);
+pub static OFF_SONY: AtomicBool = AtomicBool::new(false);
+pub static OFF_KEYBOARD_HOOK: AtomicBool = AtomicBool::new(false);
+pub const SWITCHES: [(&str, &AtomicBool); 3] = [("pad_xinput", &OFF_XINPUT), ("pad_sony", &OFF_SONY), ("keyboard_hook", &OFF_KEYBOARD_HOOK)];
+
+pub fn read_switches() {
+    let text = crate::log::beside("settings.txt").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    for (name, flag) in SWITCHES {
+        let off = text.lines().any(|l| l.trim() == format!("{name}=0"));
+        flag.store(off, Ordering::Relaxed);
+    }
+}
+
+pub fn switch_lines() -> String {
+    SWITCHES.iter().filter(|s| s.1.load(Ordering::Relaxed)).map(|s| format!("{}=0\n", s.0)).collect()
+}
+
 pub static PAD_OPEN: AtomicU32 = AtomicU32::new(PAD_RB | PAD_DPAD_LEFT);
 
 fn pad_used(_: u32) -> bool {
@@ -129,6 +146,9 @@ struct State {
 type GetState = unsafe extern "system" fn(u32, *mut State) -> u32;
 
 fn xinput() -> Option<GetState> {
+    if OFF_XINPUT.load(Ordering::Relaxed) {
+        return None;
+    }
     static FOUND: OnceLock<Option<GetState>> = OnceLock::new();
     *FOUND.get_or_init(|| {
         use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};

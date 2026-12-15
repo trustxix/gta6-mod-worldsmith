@@ -64,12 +64,12 @@ if not exist "%~1\" exit /b 0
 set "H=%~1"
 set "N=%~2"
 if not exist "!H!\mods\" mkdir "!H!\mods" 2>nul
-copy /y "%DLL%" "!H!\mods\worldsmith.dll" >nul 2>nul
+call :place "!H!\mods"
 if errorlevel 1 (
   echo   [^^!] Could not copy into !H!\mods ^(game still running?^)
   set /a FAIL+=1
 ) else (
-  echo   [OK] !N!:  !H!\mods\worldsmith.dll
+  echo   [OK] !N!:  !H!\mods\!WSNAME!
   set /a COUNT+=1
   if "%~3"=="darner" call :darnermods "!H!"
 )
@@ -143,8 +143,8 @@ set "M="
 if exist "%B%\mods\" set "M=%B%\mods"
 if not defined M for %%I in ("%B%") do if /i "%%~nxI"=="bin" if exist "%B%\..\mods\" for %%J in ("%B%\..\mods") do set "M=%%~fJ"
 if defined M (
-  copy /y "%DLL%" "!M!\worldsmith.dll" >nul 2>nul
-  if errorlevel 1 ( echo   [^^!] Could not copy into !M! ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] larp mods folder:  !M!\worldsmith.dll& set /a COUNT+=1 )
+  call :place "!M!"
+  if errorlevel 1 ( echo   [^^!] Could not copy into !M! ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] larp mods folder:  !M!\!WSNAME!& set /a COUNT+=1 )
   exit /b 0
 )
 rem A community winmm proxy loader (e.g. VI-DLL-Loader) makes a DLL_Loader\ folder beside the exe
@@ -170,6 +170,31 @@ if exist "%B%\winmm.dll" (
 if not exist "%PROXY%" exit /b 0
 copy /y "%PROXY%" "%B%\winmm.dll" >nul 2>nul
 if errorlevel 1 ( echo   [^^!] Could not copy into %B% ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] !LN!:  %B%\winmm.dll& set /a COUNT+=1 )
+exit /b 0
+
+rem :place <mods folder>: worldsmith.dll there; when ViceHook.dll is in the same folder, the player may let ViceHook
+rem load it instead (worldsmith.asi, asked once). worldsmith runs on its own and never needs ViceHook. One copy only:
+rem our file under the other name is removed. WSNAME = the name used; errorlevel 1 when the copy failed.
+:place
+set "PD=%~1"
+set "WSNAME=worldsmith.dll"
+set "WSOTHER=worldsmith.asi"
+if exist "%~1\ViceHook.dll" (
+  if not defined VHASK (
+    echo.
+    echo   ViceHook found in !PD!.
+    echo   worldsmith is not a ViceHook plugin and does not need it: as worldsmith.dll it runs on its own, beside ViceHook.
+    choice /c NY /n /m "  Let ViceHook load it instead, as worldsmith.asi? [N/Y] "
+    if errorlevel 2 (set "VHASK=asi") else (set "VHASK=dll")
+  )
+  if "!VHASK!"=="asi" (set "WSNAME=worldsmith.asi"& set "WSOTHER=worldsmith.dll")
+)
+copy /y "%DLL%" "%~1\!WSNAME!" >nul 2>nul
+if errorlevel 1 exit /b 1
+if exist "%~1\!WSOTHER!" (
+  call :isours "%~1\!WSOTHER!"
+  if not errorlevel 1 del /q "%~1\!WSOTHER!" 2>nul
+)
 exit /b 0
 
 rem :isours <file>: exit 0 if it is a worldsmith DLL (carries the NOTICE marker), 1 otherwise.

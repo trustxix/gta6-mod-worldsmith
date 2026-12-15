@@ -46,7 +46,7 @@ fn current() -> String {
         + &crate::vehicle::to_settings()
         + &crate::flycar::to_settings()
         + &crate::sky::to_settings();
-    s
+    s + &crate::hotkey::switch_lines()
 }
 
 fn reputation() -> String {

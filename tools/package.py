@@ -133,6 +133,10 @@ B. CNF Larp and other larp builds (no %LOCALAPPDATA% mods folder)
   It never replaces a winmm.dll that is not ours (another loader) - it tells you where to put
   worldsmith.dll instead. Then start the game as usual (series-x.cmd) and press F8.
   By hand: copy worldsmith.dll into the build's mods\ folder, or winmm.dll next to larp.exe.
+
+ViceHook: worldsmith is not a ViceHook plugin and does not need ViceHook. As worldsmith.dll it runs on its own,
+  and it works beside ViceHook in the same mods folder. You can also let ViceHook load it: rename it
+  worldsmith.asi (Install.cmd asks when it finds ViceHook). Use one copy only, never both names.
   Update: run Install.cmd again. Remove: Uninstall.cmd (or delete the file it placed).
 
 "Windows protected your PC"? The usual warning for downloaded scripts: More info > Run anyway.

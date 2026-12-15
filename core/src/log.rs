@@ -24,7 +24,7 @@ pub fn init(dir: PathBuf) {
 
 fn worth_keeping(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
-    ["error", "fail", "could not", "cannot", "refused", "panic", "timeout", "not found", "unsupported", "unknown build", "game build"].iter().any(|w| t.contains(w))
+    ["error", "fail", "could not", "cannot", "refused", "panic", "timeout", "not found", "unsupported", "unknown build", "game build", "input test", "(settings "].iter().any(|w| t.contains(w))
 }
 
 pub fn beside(name: &str) -> Option<PathBuf> {

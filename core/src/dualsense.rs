@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW, CR_SUCCESS,
+    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW, CM_NOTIFY_ACTION,
+    CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
+    CM_Register_Notification, CM_Unregister_Notification, CR_SUCCESS, HCMNOTIFICATION,
 };
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{HIDD_ATTRIBUTES, HidD_GetAttributes};
 use windows_sys::core::GUID;
@@ -174,7 +176,7 @@ fn find() -> Option<Found> {
     if *SEEN.lock().unwrap() == paths {
         return None;
     }
-    for path in &paths {
+    for path in paths.iter().filter(|p| p.to_ascii_lowercase().contains("054c")) {
         let w = wide(path);
         let Some(q) = open(&w, 0, 0) else { continue };
         let mut a = HIDD_ATTRIBUTES { Size: size_of::<HIDD_ATTRIBUTES>() as u32, VendorID: 0, ProductID: 0, VersionNumber: 0 };
@@ -230,7 +232,27 @@ fn read(f: &Found) {
     unsafe { CloseHandle(event) };
 }
 
+static WAKE: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::Condvar::new());
+
+fn wake() {
+    *WAKE.0.lock().unwrap() = true;
+    WAKE.1.notify_all();
+}
+
+unsafe extern "system" fn arrived(_: HCMNOTIFICATION, _: *const core::ffi::c_void, action: CM_NOTIFY_ACTION, _: *const CM_NOTIFY_EVENT_DATA, _: u32) -> u32 {
+    if action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL {
+        wake();
+    }
+    0
+}
+
 fn run() {
+    let mut filter = CM_NOTIFY_FILTER { cbSize: size_of::<CM_NOTIFY_FILTER>() as u32, FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, ..Default::default() };
+    filter.u.DeviceInterface.ClassGuid = HID_GUID;
+    let mut note: HCMNOTIFICATION = std::ptr::null_mut();
+    if unsafe { CM_Register_Notification(&filter, std::ptr::null(), Some(arrived), &mut note) } != CR_SUCCESS {
+        note = std::ptr::null_mut();
+    }
     loop {
         if crate::hotkey::pad_wanted()
             && let Some(f) = find()
@@ -242,17 +264,30 @@ fn run() {
                 crate::log!("pad: {:?} gone", f.model);
             }
         }
-        if !crate::nap(Duration::from_secs(2)) {
-            return;
+        let mut w = WAKE.0.lock().unwrap();
+        while !*w && !stopping() {
+            w = WAKE.1.wait(w).unwrap();
         }
+        *w = false;
+        drop(w);
+        if stopping() {
+            break;
+        }
+    }
+    if !note.is_null() {
+        unsafe { CM_Unregister_Notification(note) };
     }
 }
 
 pub fn start() {
+    if crate::hotkey::OFF_SONY.load(Ordering::Relaxed) {
+        return crate::log!("pad: PlayStation pad reader off (settings pad_sony=0)");
+    }
     *THREAD.lock().unwrap() = Some(std::thread::spawn(run));
 }
 
 pub fn stop() {
+    wake();
     if let Some(t) = THREAD.lock().unwrap().take() {
         let _ = t.join();
     }

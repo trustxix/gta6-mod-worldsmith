@@ -192,6 +192,10 @@ fn run() {
     log!("game build {} at {:#x}; {} = menu, {} = act on its prompt (dev: Ctrl+Alt+F12 = player snapshot, Ctrl+F11 = spawn the selected prop, Ctrl+Shift+F11 = remove the last spawn, Ctrl+F12 / Ctrl+Shift+F12 = next / previous prop)", g.build.name, g.base, menu::key_name(menu::KEY_OPEN.load(std::sync::atomic::Ordering::Relaxed)), menu::key_name(menu::KEY_ACT.load(std::sync::atomic::Ordering::Relaxed)));
     gamethread::install(&g);
     scriptthread::install(&g);
+    hotkey::read_switches();
+    if !hotkey::switch_lines().is_empty() {
+        log!("input test switches: {}", hotkey::switch_lines().trim().replace('\n', ", "));
+    }
     menu::install();
     dualsense::start();
     padmenu::start(&g);

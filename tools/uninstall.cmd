@@ -53,6 +53,9 @@ if defined M (
     if exist "!M!\worldsmith.dll" (echo   [^^!] Could not remove !M!\worldsmith.dll ^(game running?^)) else (echo   [OK] Removed !M!\worldsmith.dll& set /a FOUND+=1)
   )
 )
+rem worldsmith loaded by ViceHook (worldsmith.asi in the same mods folder), only when it is ours.
+call :rmours "%B%\mods\worldsmith.asi"
+for %%I in ("%B%") do if /i "%%~nxI"=="bin" call :rmours "%B%\..\mods\worldsmith.asi"
 rem worldsmith installed as a DLL-loader plugin (only if it carries our marker, never another DLL).
 if exist "%B%\DLL_Loader\dlls\worldsmith.dll" (
   call :isours "%B%\DLL_Loader\dlls\worldsmith.dll"
@@ -69,6 +72,15 @@ if exist "%B%\winmm.dll" (
     if exist "%B%\winmm.dll" (echo   [^^!] Could not remove %B%\winmm.dll ^(game running?^)) else (echo   [OK] Removed %B%\winmm.dll& set /a FOUND+=1)
   )
 )
+exit /b 0
+
+rem :rmours <file>: removes it when it exists and is worldsmith's.
+:rmours
+if not exist "%~1" exit /b 0
+call :isours "%~1"
+if errorlevel 1 exit /b 0
+del /f "%~1" >nul 2>nul
+if exist "%~1" (echo   [^^!] Could not remove %~f1 ^(game running?^)) else (echo   [OK] Removed %~f1& set /a FOUND+=1)
 exit /b 0
 
 rem :isours <file>: exit 0 if it is a worldsmith DLL (carries the NOTICE marker), 1 otherwise.

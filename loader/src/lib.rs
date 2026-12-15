@@ -165,7 +165,7 @@ fn run(me: PathBuf) {
     let dir = data_dir(&dll_dir);
     let _ = std::fs::create_dir_all(&dir);
     if !first_in_process() {
-        log(&dir, &format!("{} stays idle: another worldsmith already runs in this process", me.display()));
+        log(&dir, &format!("{} stays idle: another worldsmith already runs in this process (keep one copy: worldsmith.dll or worldsmith.asi)", me.display()));
         return;
     }
     let live = std::env::temp_dir().join("worldsmith-live");

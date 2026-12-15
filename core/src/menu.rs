@@ -4254,8 +4254,13 @@ pub fn install() {
         let mut msg: MSG = std::mem::zeroed();
         PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
         HOOK_TID.store(windows_sys::Win32::System::Threading::GetCurrentThreadId(), Ordering::Relaxed);
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), GetModuleHandleW(std::ptr::null()), 0);
-        if hook.is_null() {
+        let hook = if crate::hotkey::OFF_KEYBOARD_HOOK.load(Ordering::Relaxed) {
+            log!("menu: keyboard hook off (settings keyboard_hook=0): menu keys also reach the game");
+            std::ptr::null_mut()
+        } else {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), GetModuleHandleW(std::ptr::null()), 0)
+        };
+        if hook.is_null() && !crate::hotkey::OFF_KEYBOARD_HOOK.load(Ordering::Relaxed) {
             log!("menu: keyboard hook not set: menu keys also reach the game");
         }
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
