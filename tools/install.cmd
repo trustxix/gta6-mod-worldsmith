@@ -1,8 +1,9 @@
 @echo off
-rem worldsmith installer: copies worldsmith.dll into the mods folder of every launcher it finds
-rem (Darner in each place it keeps its home, VIctory and its forks incl. ReVictory, Larp, VODKA), creating the
-rem mods folder when it is missing. Safe to run again to update. Settings live in one place for every
-rem launcher (%LOCALAPPDATA%\worldsmith). Nothing else on the PC is changed.
+rem worldsmith installer: finds every launcher it knows (Darner in each place it keeps its home, VIctory and its
+rem forks incl. ReVictory, Larp, LarpCity, CNF Larp, bandaid, VODKA; a folder dragged onto this file; folders picked
+rem before), then asks where to install: one line per launcher found, all of them, a folder of your choice, or
+rem cancel. Arrow keys + Enter (typed numbers when there is no console). Safe to run again to update. Settings live in
+rem one place for every launcher (%LOCALAPPDATA%\worldsmith). Nothing else on the PC is changed.
 setlocal enabledelayedexpansion
 title worldsmith installer
 set "DLL=%~dp0worldsmith.dll"
@@ -21,34 +22,69 @@ if not exist "%DLL%" (
 )
 set "COUNT=0"
 set "FAIL=0"
+set "E=0"
+set "CANCELLED="
+set "MEM=%LOCALAPPDATA%\worldsmith\larp-folders.txt"
 
+rem 1. FIND everything first (nothing is installed yet). A dragged folder comes first, so it is highlighted.
+call :cnf "%~1"
+if "!E!"=="0" if not "%~1"=="" for /d %%S in ("%~1\*") do call :cnf "%%~fS"
 rem Darner keeps its home in DARNER_HOME, else %LOCALAPPDATA%\darner, else (when that cannot be
 rem written) %USERPROFILE%\AppData\LocalLow\darner.
-if defined DARNER_HOME if /i not "%DARNER_HOME%"=="%LOCALAPPDATA%\darner" call :mods "%DARNER_HOME%" "Darner (DARNER_HOME)" darner
-call :mods "%LOCALAPPDATA%\darner" "Darner" darner
-call :mods "%USERPROFILE%\AppData\LocalLow\darner" "Darner (LocalLow)" darner
+if defined DARNER_HOME if /i not "%DARNER_HOME%"=="%LOCALAPPDATA%\darner" call :addhome "%DARNER_HOME%" "Darner (DARNER_HOME)" darner
+call :addhome "%LOCALAPPDATA%\darner" "Darner" darner
+call :addhome "%USERPROFILE%\AppData\LocalLow\darner" "Darner (LocalLow)" darner
 rem VIctory and the forks that keep their home under another name ending in "victory" (ReVictory: revictory).
-for /d %%F in ("%LOCALAPPDATA%\*victory") do call :mods "%%~fF" "%%~nxF"
-if exist "%LOCALAPPDATA%\victory-side\" for /d %%F in ("%LOCALAPPDATA%\victory-side\*") do call :mods "%%~fF\victory" "VIctory fork %%~nxF"
-call :mods "%LOCALAPPDATA%\larp" "Larp"
-
-rem Larp builds keep larp.exe in a folder of the player's choosing. Found: a folder dragged onto
-rem Install.cmd, this folder or the one above it, a folder picked before (remembered in MEM), else
-rem the player picks it in a folder window (Cancel: no Larp).
-set "MEM=%LOCALAPPDATA%\worldsmith\larp-folders.txt"
-set "LARPHIT="
-call :cnf "%~1"
-if not defined LARPHIT if not "%~1"=="" for /d %%S in ("%~1\*") do call :cnf "%%~fS"
+for /d %%F in ("%LOCALAPPDATA%\*victory") do call :addhome "%%~fF" "%%~nxF"
+if exist "%LOCALAPPDATA%\victory-side\" for /d %%F in ("%LOCALAPPDATA%\victory-side\*") do call :addhome "%%~fF\victory" "VIctory fork %%~nxF"
+call :addhome "%LOCALAPPDATA%\larp" "Larp"
+rem Larp builds keep larp.exe, bandaid.exe or vodka.exe in a folder of the player's choosing: this folder or the
+rem one above it, and every folder picked before (remembered in MEM).
 call :cnf "%~dp0."
 call :cnf "%~dp0.."
 if exist "%MEM%" for /f "usebackq delims=" %%L in ("%MEM%") do call :cnf "%%L"
-if not defined LARPHIT call :ask
+
+rem 2. ASK: one menu. Items 0..E-1 are the launchers found, then "all" (more than one), "choose a folder", "cancel".
+set "ALLI=-1"
+set "K=!E!"
+if !E! gtr 1 (
+  set "ALLI=!K!"
+  set "WSM!K!=Install to all found (!E!)"
+  set /a K+=1
+)
+set "MANI=!K!"
+set "WSM!K!=Choose a folder manually..."
+set /a K+=1
+set "CANI=!K!"
+set "WSM!K!=Cancel"
+set /a LAST=K
+echo.
+if "!E!"=="0" (echo   No launcher was found by itself.) else if "!E!"=="1" (echo   Found 1 launcher.) else echo   Found !E! launchers.
+echo   Where do you want to install worldsmith?  ^(Up/Down arrow keys, Enter; Esc cancels^)
+set "PSM=try { if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { exit 250 }; $o=@(); $i=0; while ($true) { $v=[Environment]::GetEnvironmentVariable('WSM'+$i); if (-not $v) { break }; $o+=$v; $i++ }; $n=$o.Count; $s=0; $w=[Console]::WindowWidth-2; for ($k=0; $k -lt $n; $k++) { [Console]::WriteLine() }; $t=[Console]::CursorTop-$n; while ($true) { for ($k=0; $k -lt $n; $k++) { [Console]::SetCursorPosition(0,$t+$k); $l='   '+$o[$k]; if ($l.Length -gt $w) { $l=$l.Substring(0,$w) }; $l=$l.PadRight($w); if ($k -eq $s) { [Console]::BackgroundColor='White'; [Console]::ForegroundColor='Black' }; [Console]::Write($l); [Console]::ResetColor() }; $q=[Console]::ReadKey($true); if ($q.Key -eq 'UpArrow') { if ($s -eq 0) { $s=$n-1 } else { $s-- } } elseif ($q.Key -eq 'DownArrow') { if ($s -eq $n-1) { $s=0 } else { $s++ } } elseif ($q.Key -eq 'Enter') { [Console]::SetCursorPosition(0,$t+$n); exit (100+$s) } elseif ($q.Key -eq 'Escape') { [Console]::SetCursorPosition(0,$t+$n); exit 249 } } } catch { exit 250 }"
+powershell -NoProfile -Command "!PSM!"
+set "RC=!errorlevel!"
+set "SEL=-1"
+if "!RC!"=="249" (set "SEL=!CANI!") else if !RC! geq 100 if !RC! leq 199 set /a SEL=RC-100
+if "!SEL!"=="-1" call :typed
+if "!SEL!"=="!CANI!" set "CANCELLED=1"
+if "!SEL!"=="-1" set "CANCELLED=1"
+if defined CANCELLED goto :asked
+if "!SEL!"=="!MANI!" call :manual
+if "!SEL!"=="!ALLI!" call :instrange 1
+if !SEL! lss !E! (
+  set /a SEL+=1
+  call :inst !SEL!
+)
+:asked
 
 echo.
-if "!COUNT!!FAIL!"=="00" (
-  echo   No launcher folder was found.
+if defined CANCELLED (
+  echo   Cancelled: nothing was installed.
+) else if "!COUNT!!FAIL!"=="00" (
+  echo   Nothing was installed.
   echo   Start your launcher ^(Darner, VIctory or Larp^) once, close it, then run Install.cmd again.
-  echo   CNF Larp, bandaid, VODKA, LarpCity: drag the launcher's folder onto Install.cmd ^(or run it again, answer Y, pick the folder^).
+  echo   CNF Larp, bandaid, VODKA, LarpCity: choose "Choose a folder manually" and pick the launcher's folder.
   echo   Any other launcher: put worldsmith.dll in its mods folder, or winmm.dll beside its exe. The steps:
   echo   https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers
 ) else if not "!FAIL!"=="0" (
@@ -62,9 +98,99 @@ echo.
 pause
 exit /b 0
 
-rem :mods <launcher home> <name>: into <home>\mods when the launcher has been run here.
-:mods
+rem :typed: the menu without arrow keys (no console, input piped in): numbered lines, a typed number. Empty = cancel.
+:typed
+for /l %%K in (0,1,!LAST!) do (
+  set /a D=%%K+1
+  for %%V in (WSM%%K) do echo   [!D!] !%%V!
+)
+set "CH="
+set /p "CH=  Number (Enter = cancel): "
+if not defined CH exit /b 0
+set /a SEL=CH-1 2>nul
+if !SEL! lss 0 set "SEL=-1"
+if !SEL! gtr !LAST! set "SEL=-1"
+exit /b 0
+
+rem :inst <n>: install to menu entry n (1-based), as found by :addhome / :addexe.
+:inst
+set "T=!ET%~1!"
+if "!T!"=="H" call :mods "!EP%~1!" "!EN%~1!" "!EG%~1!"
+if "!T!"=="X" (
+  call :into "!EP%~1!"
+  if not exist "%LOCALAPPDATA%\worldsmith\" mkdir "%LOCALAPPDATA%\worldsmith" 2>nul
+  findstr /l /x /i /c:"!ER%~1!" "%MEM%" >nul 2>nul
+  if errorlevel 1 >>"%MEM%" echo !ER%~1!
+)
+exit /b 0
+
+rem :instrange <first>: install to menu entries <first> .. E.
+:instrange
+for /l %%I in (%~1,1,!E!) do call :inst %%I
+exit /b 0
+
+rem :manual: the folder window; the folder is searched like any other and installed to when it holds a launcher.
+:manual
+echo   A folder window opens: pick your launcher's folder ^(the one with series-x.cmd, vodka.exe or bandaid.exe^).
+:askagain
+set "PICK="
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'worldsmith: select your launcher folder (the one with series-x.cmd, bandaid.exe or vodka.exe)'; $d.ShowNewFolderButton = $false; $o = New-Object System.Windows.Forms.Form; $o.TopMost = $true; if ($d.ShowDialog($o) -eq 'OK') { $d.SelectedPath }"`) do set "PICK=%%P"
+if not defined PICK (echo   No folder picked: nothing installed.& exit /b 0)
+set /a M0=E
+rem larp.exe in it, in its bin\, or one folder down (the zip's own folder inside the pick)
+call :cnf "!PICK!"
+if !E! equ !M0! for /d %%S in ("!PICK!\*") do call :cnf "%%~fS"
+if !E! equ !M0! (
+  echo   [^^!] !PICK! holds no larp.exe, bandaid.exe or vodka.exe ^(in it, its bin folder or one folder down^), or it is listed already.
+  echo       Pick the folder with series-x.cmd or vodka.exe, or Cancel. Another launcher? Steps for any launcher:
+  echo       https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers
+  goto askagain
+)
+set /a M0+=1
+call :instrange !M0!
+exit /b 0
+
+rem :addhome <launcher home> <name> [darner]: a menu line when the launcher has been run here (its mods folder is made on install).
+:addhome
 if not exist "%~1\" exit /b 0
+if defined HDONE if not "!HDONE:;%~1;=!"=="!HDONE!" exit /b 0
+set "HDONE=!HDONE!;%~1;"
+set "K=!E!"
+set /a E+=1
+set "ET!E!=H"
+set "EP!E!=%~1"
+set "EN!E!=%~2"
+set "EG!E!=%~3"
+set "WSM!K!=Install to %~2: %~1\mods"
+exit /b 0
+
+rem :cnf <folder>: when a larp.exe, bandaid.exe or vodka.exe sits in <folder> (or <folder>\bin), add it to the menu.
+:cnf
+if "%~1"=="" exit /b 0
+set "F=%~f1"
+for %%E in (larp.exe bandaid.exe vodka.exe) do (
+  if exist "!F!\%%E" call :addexe "!F!" "!F!"
+  if exist "!F!\bin\%%E" call :addexe "!F!\bin" "!F!"
+)
+exit /b 0
+
+rem :addexe <folder holding the exe> <folder to remember>
+:addexe
+if defined DONE if not "!DONE:;%~1;=!"=="!DONE!" exit /b 0
+set "DONE=!DONE!;%~1;"
+set "LN=Larp or CNF Larp"
+if exist "%~1\bandaid.exe" set "LN=bandaid"
+if exist "%~1\vodka.exe" set "LN=VODKA"
+set "K=!E!"
+set /a E+=1
+set "ET!E!=X"
+set "EP!E!=%~1"
+set "ER!E!=%~2"
+set "WSM!K!=Install to !LN!: %~1"
+exit /b 0
+
+rem :mods <launcher home> <name> [darner]: into <home>\mods.
+:mods
 set "H=%~1"
 set "N=%~2"
 if not exist "!H!\mods\" mkdir "!H!\mods" 2>nul
@@ -91,48 +217,6 @@ if "!DV!"=="v3" (echo        mods turned on: DARNER_MODS=1 in darner-settings.tx
   echo        Its first start resets that file once: start it once, close it, then run Install.cmd again.
 ) else echo   [^^!] Could not write !DSET!: add the line DARNER_MODS=1 to it by hand.
 exit /b 0
-
-rem :cnf <folder>: when a larp.exe (or bandaid.exe / vodka.exe, larp forks) sits in <folder> (or <folder>\bin),
-rem set worldsmith up beside it
-rem and remember the folder for the next update.
-:cnf
-if "%~1"=="" exit /b 0
-set "F=%~f1"
-rem the same folder reached twice (dragged and remembered): once is enough
-if defined DONE if not "!DONE:;%~f1;=!"=="!DONE!" (set "LARPHIT=1"& exit /b 0)
-set "HIT="
-rem bandaid (a larp fork) has no mods folder and loads winmm.dll from beside bandaid.exe like CNF Larp
-for %%E in (larp.exe bandaid.exe vodka.exe) do (
-  if exist "!F!\%%E" (call :into "!F!" & set "HIT=1")
-  if exist "!F!\bin\%%E" (call :into "!F!\bin" & set "HIT=1")
-)
-if not defined HIT exit /b 0
-set "LARPHIT=1"
-set "DONE=!DONE!;!F!;"
-if not exist "%LOCALAPPDATA%\worldsmith\" mkdir "%LOCALAPPDATA%\worldsmith" 2>nul
-if exist "%MEM%" findstr /l /x /i /c:"!F!" "%MEM%" >nul 2>nul && exit /b 0
->>"%MEM%" echo !F!
-exit /b 0
-
-rem :ask: no larp.exe found anywhere. CNF Larp keeps it wherever the player unpacked it: ask whether
-rem they play with it, then a folder window until a folder holds larp.exe or they cancel.
-:ask
-echo.
-choice /c YN /n /m "  Do you play with CNF Larp, bandaid (series-x.cmd) or VODKA? [Y/N] "
-if not "%errorlevel%"=="1" exit /b 0
-echo   A folder window opens: pick your CNF Larp, bandaid or VODKA folder ^(the one with series-x.cmd or vodka.exe^).
-:askagain
-set "PICK="
-for /f "usebackq delims=" %%P in (`powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'worldsmith: select your CNF Larp, bandaid or VODKA folder (the one with series-x.cmd or vodka.exe)'; $d.ShowNewFolderButton = $false; $o = New-Object System.Windows.Forms.Form; $o.TopMost = $true; if ($d.ShowDialog($o) -eq 'OK') { $d.SelectedPath }"`) do set "PICK=%%P"
-if not defined PICK (echo   No folder picked: skipped.& exit /b 0)
-rem larp.exe in it, in its bin\, or one folder down (the zip's own Larp\ folder inside the pick)
-call :cnf "!PICK!"
-if not defined LARPHIT for /d %%S in ("!PICK!\*") do call :cnf "%%~fS"
-if defined LARPHIT exit /b 0
-echo   [^^!] !PICK! is not a CNF Larp, bandaid or VODKA folder: no larp.exe, bandaid.exe or vodka.exe in it or its bin folder.
-echo       Pick the folder with series-x.cmd or vodka.exe, or Cancel. Another launcher? Steps for any launcher:
-echo       https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers
-goto askagain
 
 rem :into <folder holding larp.exe>: prefer an existing DLL loader's plugin folder (coexist, never
 rem clobber it); else drop our own winmm proxy, but never over a winmm.dll that is not ours.

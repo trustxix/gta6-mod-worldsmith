@@ -45,8 +45,8 @@ Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › E
 
 **Any launcher, including future ones, in three steps:**
 
-1. Put **`worldsmith.dll`** and **`Install.cmd`** in one folder (for example Downloads) and run `Install.cmd`. It looks for your launcher itself and prints `[OK]` and the path of every file it placed. Then press **F8** in the game.
-2. **Doesn't find it?** A folder window opens: pick your launcher's folder (the one with `vodka.exe`, `bandaid.exe`, `larp.exe` or its `.cmd` start script), or drag that folder onto `Install.cmd`.
+1. Put **`worldsmith.dll`** and **`Install.cmd`** in one folder (for example Downloads) and run `Install.cmd`. It searches for every launcher it knows and lists them: **pick where to install with the arrow keys** and press Enter (one line per launcher, *Install to all found*, *Choose a folder manually...*, *Cancel*). It prints `[OK]` and the path of every file it placed. Then press **F8** in the game.
+2. **Your launcher isn't listed?** Choose *Choose a folder manually...* and pick your launcher's folder (the one with `vodka.exe`, `bandaid.exe`, `larp.exe` or its `.cmd` start script), or drag that folder onto `Install.cmd`.
 3. **Still nothing?** By hand: a `mods` folder beside the exe gets `worldsmith.dll`; a `DLL_Loader` folder gets it in `DLL_Loader\dlls`; neither: `winmm.dll` goes next to the exe (never over one that is already there). Loaded = F8 opens the menu and `%LOCALAPPDATA%\worldsmith\worldsmith.log` exists. Details: **[Install](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install)**, **[Other launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers)**, **[bandaid](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Running-on-bandaid)**.
 
 **Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, Larp, LarpCity, CNF Larp, GIMZZY larp, VODKA, bandaid...).
@@ -58,9 +58,9 @@ Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › E
 | **Darner** | `darner.exe` | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
 | Forks of these launchers | `victory.exe` | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
 | **Larp** | `larp.exe`, installed by its own installer | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
-| **CNF Larp** and other larp builds (LarpCity, larp-amd, ...) | the launcher's `.cmd` start script | [B. Drag the larp folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
-| **VODKA** | `vodka.exe` or `vodka-launcher.exe` | [B. Drag the VODKA folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
-| **bandaid** | `bandaid.exe` or its launcher | [B. Drag the bandaid folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
+| **CNF Larp** and other larp builds (LarpCity, larp-amd, ...) | the launcher's `.cmd` start script | [B. `Install.cmd` lists it (or pick its folder)](#b-cnf-larp-and-other-larp-builds) |
+| **VODKA** | `vodka.exe` or `vodka-launcher.exe` | [B. `Install.cmd` lists it (or pick its folder)](#b-cnf-larp-and-other-larp-builds) |
+| **bandaid** | `bandaid.exe` or its launcher | [B. `Install.cmd` lists it (or pick its folder)](#b-cnf-larp-and-other-larp-builds) |
 
 Your settings, saved positions and saved people are shared by every launcher: switch launchers and
 they come along.
@@ -147,7 +147,7 @@ uses that `winmm.dll`.
 | What you see | What to do |
 |---|---|
 | F8 does nothing (A) | Make sure the DLL is in the `mods` folder of the launcher you actually start, then restart the game. |
-| F8 does nothing (larp builds) | Drag the larp folder onto `Install.cmd` again and check it printed `[OK]`. On Linux, set `WINEDLLOVERRIDES="winmm=n,b"`. |
+| F8 does nothing (larp builds) | Run `Install.cmd` again, pick your launcher in its list (or *Choose a folder manually...*) and check it printed `[OK]`. On Linux, set `WINEDLLOVERRIDES="winmm=n,b"`. |
 | `Install.cmd` says a `winmm.dll` *is already there* | Another mod loader uses that name. Put `worldsmith.dll` in that loader's own mods folder instead. |
 | `Install.cmd` says *no launcher folder found* | Start your launcher once and close it, then run `Install.cmd` again. On a larp build, use B instead. |
 | `Install.cmd` says *could not copy* | Close the game first: it keeps the DLL open while running. |
