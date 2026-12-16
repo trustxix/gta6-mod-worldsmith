@@ -49,7 +49,7 @@ Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › E
 2. **Your launcher isn't listed?** Choose *Choose a folder manually...* and pick your launcher's folder (the one with its `.exe`), or drag that folder onto `Install.cmd`. A second list then offers how to install there, best guess first (`mods` folder, `DLL_Loader\dlls`, or `winmm.dll` beside the exe).
 3. **Still nothing?** By hand: a `mods` folder beside the exe gets `worldsmith.dll`; a `DLL_Loader` folder gets it in `DLL_Loader\dlls`; neither: `winmm.dll` goes next to the exe (never over one that is already there). Loaded = F8 opens the menu and `%LOCALAPPDATA%\worldsmith\worldsmith.log` exists. Details: **[Install](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install)**, **[Other launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers)**, **[bandaid](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Running-on-bandaid)**.
 
-**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, Larp, LarpCity, CNF Larp, GIMZZY larp, VODKA, bandaid...).
+**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, VODKA, Whiplash, Larp, LarpNeo, LarpAMD, LarpCity, LarpXMEM, CNF Larp, GIMZZY larp, bandaid, VIctory forks, Dilih, Shadder...).
 
 **Which launcher do you start the game with?** Find your row, then follow only that section.
 
