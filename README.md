@@ -211,7 +211,7 @@ or run a <b>Mandy &amp; Vicki</b> squad. Every guard gets a different gun and ou
 <h3>A menu that knows</h3>
 Rows show up only when they make sense: <i>Fix car</i> when it's damaged, <i>Flip upright</i>
 when it's on its roof, <i>Unlock</i> next to a locked car. With the menu closed, a prompt pops up
-when something needs you: <b>F6</b> does it, <b>F8</b> opens the menu right on it
+when something needs you: <b>F11</b> does it, <b>F8</b> opens the menu right on it
 (<i>Camera &amp; GUI &rsaquo; Hide prompts</i> turns the prompts off).
 </td>
 <td width="50%" valign="top">
@@ -276,9 +276,10 @@ its own overlay and matched to the game's own screen math, so the boxes sit exac
 | **↑ ↓** | move |
 | **→ / Enter** | open, run, switch |
 | **← / Backspace** | back |
-| **F6** | do what the prompt suggests |
+| **F11** | do what the prompt suggests |
+| **F12** | first person on / off |
 
-Numpad works too (8 / 2 / 4 / 6 move, 5 open or run, 0 back). Your settings are saved between sessions.
+Numpad works too (8 / 2 / 4 / 6 move, 5 open or run, 0 back). Your settings are saved between sessions. Every key can be changed in *Menu › Keys*.
 
 **On a controller** the whole menu works too:
 
