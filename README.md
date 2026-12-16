@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD-latest-e5533d?style=for-the-badge" alt="Download"></a>
   <a href="https://fluxer.gg/e7FK0YRM"><img src="https://img.shields.io/badge/COMMUNITY-FLUXER-4641D9?style=for-the-badge" alt="Join the community on Fluxer"></a>
-  <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20VODKA%20%C2%B7%20EVERY%20VICTORY%20FORK-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp, VODKA and every VIctory fork"></a>
+  <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20VODKA-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp and VODKA"></a>
   <img src="https://img.shields.io/badge/MENU-F8-f2b134?style=for-the-badge&labelColor=16130f" alt="F8">
   <img src="https://img.shields.io/badge/ONE-DLL-3d7be5?style=for-the-badge" alt="One DLL">
 </p>
@@ -43,22 +43,22 @@ https://fluxer.gg/e7FK0YRM
 
 Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › EXPORT SAVE).
 
-**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, VIctory-NVIDIA, Larp, LarpCity, CNF Larp, GIMZZY larp, VODKA, bandaid...).
+**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, Larp, LarpCity, CNF Larp, GIMZZY larp, VODKA, bandaid...).
 
 **Which launcher do you start the game with?** Find your row, then follow only that section.
 
 | Your launcher | How you start the game | Install with |
 |---|---|---|
-| **Darner** | `darner.exe` | [A. `Install.cmd`](#a-darner-victory-and-its-forks-larp-installcmd) |
-| **VIctory**, VIctory-NVIDIA, ReVictory and the launchers built on them | `victory.exe` | [A. `Install.cmd`](#a-darner-victory-and-its-forks-larp-installcmd) |
-| **Larp** | `larp.exe`, installed by its own installer | [A. `Install.cmd`](#a-darner-victory-and-its-forks-larp-installcmd) |
-| **CNF Larp** and other larp builds (LarpCity, larp-amd, ...) | `series-x.cmd` | [B. Drag the larp folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
+| **Darner** | `darner.exe` | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
+| Forks of these launchers | `victory.exe` | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
+| **Larp** | `larp.exe`, installed by its own installer | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
+| **CNF Larp** and other larp builds (LarpCity, larp-amd, ...) | the launcher's `.cmd` start script | [B. Drag the larp folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
 | **VODKA** | `vodka.exe` or `vodka-launcher.exe` | [B. Drag the VODKA folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
 
 Your settings, saved positions and saved people are shared by every launcher: switch launchers and
 they come along.
 
-### A. Darner, VIctory and its forks, Larp: `Install.cmd`
+### A. Darner, its forks and Larp: `Install.cmd`
 
 <p align="center"><img src="images/install.svg" alt="Download, double-click Install.cmd, press F8" width="100%"></p>
 
@@ -94,7 +94,7 @@ address bar). **No `mods` folder yet? Just create it.**
 | Launcher | Folder |
 |---|---|
 | Darner | `%LOCALAPPDATA%\darner\mods\`; v2026.12.08 or newer also needs the line `DARNER_MODS=1` in `%LOCALAPPDATA%\darner\darner-settings.txt` (after its first start) |
-| VIctory and its forks | `%LOCALAPPDATA%\victory\mods\` (ReVictory: `%LOCALAPPDATA%\revictory\mods\`) |
+| Forks of Darner | `%LOCALAPPDATA%\victory\mods\` (ReVictory: `%LOCALAPPDATA%\revictory\mods\`) |
 | Larp | `%LOCALAPPDATA%\larp\mods\` |
 
 </details>
@@ -107,7 +107,7 @@ larp folder is. After that **the game loads the mod by itself**: nothing to run 
 **1. Download.** From **[Releases](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/latest)**, download the **`worldsmith-….zip`**,
 right-click it › **Extract All**, and open the `worldsmith` folder inside.
 
-**2. Close the game, then drag your larp folder** (the one with `series-x.cmd` and `bin`) **onto
+**2. Close the game, then drag your larp folder** (the one with its `.cmd` start script and `bin`) **onto
 `Install.cmd`.** It finds `larp.exe` and picks the right spot by itself:
 
 - a build with its **own `mods` folder** (LarpCity, VODKA and the like): `worldsmith.dll` goes into `mods` (VODKA: created beside `vodka.exe`);
@@ -119,7 +119,7 @@ right-click it › **Extract All**, and open the `worldsmith` folder inside.
 It **never replaces a `winmm.dll` that isn't ours** (other mod loaders use that name too); it tells
 you where to put `worldsmith.dll` instead.
 
-**3. Start the game as usual** (`series-x.cmd`) and press **F8** (controller: **RB + D-pad left**).
+**3. Start the game as usual** (your launcher's start script) and press **F8** (controller: **RB + D-pad left**).
 
 **By hand:** copy `winmm.dll` next to `larp.exe` (CNF Larp's `bin` folder), or `worldsmith.dll` into
 the build's `mods` folder. **Linux (Wine/Proton):** set `WINEDLLOVERRIDES="winmm=n,b"` so the game
@@ -224,7 +224,7 @@ fail. Skip cutscenes, and teleport straight to the mission objective.
 <td width="50%" valign="top">
 <img src="images/art-esp.svg" alt="ESP" width="100%">
 <h3>ESP that lines up</h3>
-Boxes and labels on people, police, hostiles and vehicles, through walls, up to 400 m. Drawn on
+Boxes and labels on people, police, hostiles and vehicles, up to 400 m. Drawn on
 its own overlay and matched to the game's own screen math, so the boxes sit exactly on target.
 </td>
 </tr>
@@ -323,8 +323,8 @@ made from the game, so they are never in this repository.
 ## Built the game's way
 
 worldsmith runs on the game's own script commands, the same ones its missions use. That's why
-your cars, your guards and your money behave like the real thing. It never patches the game's
-code, it runs beside the launcher's own features, and if anything inside the mod goes wrong it
+your cars, your guards and your money behave like the real thing. It patches the game's code only
+where a script command cannot do the job, it runs beside the launcher's own features, and if anything inside the mod goes wrong it
 stops that one thing, never the game.
 
 ## Credits
