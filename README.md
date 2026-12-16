@@ -43,6 +43,12 @@ https://fluxer.gg/e7FK0YRM
 
 Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › EXPORT SAVE).
 
+**Any launcher, including future ones, in three steps:**
+
+1. Put **`worldsmith.dll`** and **`Install.cmd`** in one folder (for example Downloads) and run `Install.cmd`. It looks for your launcher itself and prints `[OK]` and the path of every file it placed. Then press **F8** in the game.
+2. **Doesn't find it?** A folder window opens: pick your launcher's folder (the one with `vodka.exe`, `bandaid.exe`, `larp.exe` or its `.cmd` start script), or drag that folder onto `Install.cmd`.
+3. **Still nothing?** By hand: a `mods` folder beside the exe gets `worldsmith.dll`; a `DLL_Loader` folder gets it in `DLL_Loader\dlls`; neither: `winmm.dll` goes next to the exe (never over one that is already there). Loaded = F8 opens the menu and `%LOCALAPPDATA%\worldsmith\worldsmith.log` exists. Details: **[Install](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install)**, **[Other launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers)**, **[bandaid](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Running-on-bandaid)**.
+
 **Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, Larp, LarpCity, CNF Larp, GIMZZY larp, VODKA, bandaid...).
 
 **Which launcher do you start the game with?** Find your row, then follow only that section.
@@ -54,6 +60,7 @@ Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › E
 | **Larp** | `larp.exe`, installed by its own installer | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
 | **CNF Larp** and other larp builds (LarpCity, larp-amd, ...) | the launcher's `.cmd` start script | [B. Drag the larp folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
 | **VODKA** | `vodka.exe` or `vodka-launcher.exe` | [B. Drag the VODKA folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
+| **bandaid** | `bandaid.exe` or its launcher | [B. Drag the bandaid folder onto `Install.cmd`](#b-cnf-larp-and-other-larp-builds) |
 
 Your settings, saved positions and saved people are shared by every launcher: switch launchers and
 they come along.
@@ -113,6 +120,7 @@ right-click it › **Extract All**, and open the `worldsmith` folder inside.
 - a build with its **own `mods` folder** (LarpCity, VODKA and the like): `worldsmith.dll` goes into `mods` (VODKA: created beside `vodka.exe`);
 - a **[VI-DLL-Loader](https://github.com/outcome/VI-DLL-Loader)** install (a `DLL_Loader` folder
   beside `larp.exe`): `worldsmith.dll` goes into `DLL_Loader\dlls`, next to your other mods;
+- **bandaid**: a **`winmm.dll`** next to `bandaid.exe`;
 - otherwise: a **`winmm.dll`** next to `larp.exe` (the same file as `worldsmith.dll`), which the
   game loads on its own at startup.
 

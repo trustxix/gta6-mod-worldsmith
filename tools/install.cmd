@@ -38,6 +38,7 @@ rem the player picks it in a folder window (Cancel: no Larp).
 set "MEM=%LOCALAPPDATA%\worldsmith\larp-folders.txt"
 set "LARPHIT="
 call :cnf "%~1"
+if not defined LARPHIT if not "%~1"=="" for /d %%S in ("%~1\*") do call :cnf "%%~fS"
 call :cnf "%~dp0."
 call :cnf "%~dp0.."
 if exist "%MEM%" for /f "usebackq delims=" %%L in ("%MEM%") do call :cnf "%%L"
@@ -47,12 +48,15 @@ echo.
 if "!COUNT!!FAIL!"=="00" (
   echo   No launcher folder was found.
   echo   Start your launcher ^(Darner, VIctory or Larp^) once, close it, then run Install.cmd again.
-  echo   Or copy worldsmith.dll by hand into your launcher's mods folder.
-  echo   CNF Larp, bandaid or VODKA: run Install.cmd again, answer Y and pick its folder ^(or drag the folder onto Install.cmd^).
+  echo   CNF Larp, bandaid, VODKA, LarpCity: drag the launcher's folder onto Install.cmd ^(or run it again, answer Y, pick the folder^).
+  echo   Any other launcher: put worldsmith.dll in its mods folder, or winmm.dll beside its exe. The steps:
+  echo   https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers
 ) else if not "!FAIL!"=="0" (
-  echo   Some copies failed: close the game and the launcher, then run Install.cmd again.
+  echo   Not everything was installed: read the [^^!] lines above ^(a running game blocks copies: close it and the launcher first^).
 ) else (
   echo   Done. Start the game and press F8 to open the menu.
+  echo   F8 does nothing? worldsmith.log in %LOCALAPPDATA%\worldsmith shows whether it loaded. Help:
+  echo   https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Troubleshooting
 )
 echo.
 pause
@@ -126,7 +130,8 @@ call :cnf "!PICK!"
 if not defined LARPHIT for /d %%S in ("!PICK!\*") do call :cnf "%%~fS"
 if defined LARPHIT exit /b 0
 echo   [^^!] !PICK! is not a CNF Larp, bandaid or VODKA folder: no larp.exe, bandaid.exe or vodka.exe in it or its bin folder.
-echo       Pick the folder with series-x.cmd or vodka.exe, or Cancel.
+echo       Pick the folder with series-x.cmd or vodka.exe, or Cancel. Another launcher? Steps for any launcher:
+echo       https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers
 goto askagain
 
 rem :into <folder holding larp.exe>: prefer an existing DLL loader's plugin folder (coexist, never
@@ -137,6 +142,8 @@ set "LN=CNF Larp"
 if exist "%B%\bandaid.exe" set "LN=bandaid"
 rem VODKA loads every DLL in mods\ beside vodka.exe, but its zip ships no mods\ folder: make it.
 if exist "%B%\vodka.exe" (set "LN=VODKA"& if not exist "%B%\mods\" mkdir "%B%\mods" 2>nul)
+set "LM=!LN!"
+if "!LN!"=="CNF Larp" set "LM=Larp"
 rem A LarpCity-style build loads every DLL in its own mods\ folder (beside larp.exe, or at the larp
 rem root when larp.exe sits in bin\). Prefer it: native loading, no proxy, cleanest.
 set "M="
@@ -144,7 +151,7 @@ if exist "%B%\mods\" set "M=%B%\mods"
 if not defined M for %%I in ("%B%") do if /i "%%~nxI"=="bin" if exist "%B%\..\mods\" for %%J in ("%B%\..\mods") do set "M=%%~fJ"
 if defined M (
   copy /y "%DLL%" "!M!\worldsmith.dll" >nul 2>nul
-  if errorlevel 1 ( echo   [^^!] Could not copy into !M! ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] larp mods folder:  !M!\worldsmith.dll& set /a COUNT+=1 )
+  if errorlevel 1 ( echo   [^^!] Could not copy into !M! ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] !LM! mods folder:  !M!\worldsmith.dll& set /a COUNT+=1 )
   exit /b 0
 )
 rem A community winmm proxy loader (e.g. VI-DLL-Loader) makes a DLL_Loader\ folder beside the exe
@@ -162,7 +169,7 @@ if exist "%B%\winmm.dll" (
     echo   [^^!] !LN!: %B%\winmm.dll is already there and is not worldsmith's - left as is.
     echo       It looks like another loader ^(or MFG Unlocker^). Put worldsmith.dll in its own folder instead
     echo       ^(a mods\ or DLL_Loader\dlls\ folder beside the exe^), not over winmm.dll.
-    if "!LN!"=="bandaid" echo       bandaid: see https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Running-on-bandaid
+    if "!LN!"=="bandaid" (echo       bandaid: see https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Running-on-bandaid) else echo       See https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers
     set /a FAIL+=1
     exit /b 0
   )
