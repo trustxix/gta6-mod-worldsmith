@@ -340,7 +340,7 @@ stops that one thing, never the game.
 
 ## Credits
 
-- Menu translations by players: GCSC666 (Simplified Chinese), sysrootix (Russian), KingAlcatraz (Italian).
+- Menu translations by players: GCSC666 (Simplified Chinese), sysrootix (Russian), KingAlcatraz (Italian), JUHA2399 (German).
 - [openrage](https://github.com/ragetools/openrage) (MIT): archive and script tools used for research.
 - The reverse-engineering community index and the native databases it lists.
 - Fonts in the images: [Lilita One](https://fonts.google.com/specimen/Lilita+One) and [Fredoka](https://fonts.google.com/specimen/Fredoka), SIL Open Font License.

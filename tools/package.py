@@ -154,7 +154,7 @@ Settings, saved positions, saved people and the log (worldsmith.log) are in
 stays off if it does not know it.
 
 Credits: worldsmith by worldsmithh. Banner, logo and menu art by Cavs (who also tests every build).
-GCSC666 (first person hotkey, Simplified Chinese, ideas), sysrootix (Russian), KingAlcatraz (Italian). Controller input gate
+GCSC666 (first person hotkey, Simplified Chinese, ideas), sysrootix (Russian), KingAlcatraz (Italian), JUHA2399 (German). Controller input gate
 from Z-ROX plus5. Licence: GPL-3.0-or-later with the attribution term in NOTICE.md (LICENSE).
 ''')
 CRLF = '\r\n'
