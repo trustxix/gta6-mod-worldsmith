@@ -232,6 +232,7 @@ fn main() {
         let doc: toml::Table = text.parse().unwrap_or_else(|e: toml::de::Error| fail(e.to_string()));
         let field = |k: &str| doc.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let name = field("language");
+        let rtl = doc.get("rtl").and_then(|v| v.as_bool()).unwrap_or(false);
         if name.is_empty() {
             fail("needs language = \"<the language's own name>\"".into());
         }
@@ -243,7 +244,7 @@ fn main() {
                 strings.insert(k.as_str(), v);
             }
         }
-        writeln!(out, "    Lang {{ code: {code:?}, name: {name:?}, font: {:?}, strings: &[", field("font")).unwrap();
+        writeln!(out, "    Lang {{ code: {code:?}, name: {name:?}, font: {:?}, rtl: {rtl}, strings: &[", field("font")).unwrap();
         for (k, v) in strings {
             writeln!(out, "        ({k:?}, {v:?}),").unwrap();
         }

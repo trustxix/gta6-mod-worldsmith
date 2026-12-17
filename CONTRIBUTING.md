@@ -20,6 +20,8 @@ under **Menu > Language**.
    has: `font = "Microsoft YaHei UI"` (Simplified Chinese), `"Microsoft JhengHei UI"` (Traditional
    Chinese), `"Yu Gothic UI"` (Japanese), `"Malgun Gothic"` (Korean). Latin, Cyrillic and Greek
    need nothing.
+   For a right-to-left language (Persian, Arabic, Hebrew, Urdu) add `rtl = true` under `language`: the menu is
+   mirrored and its text is read right to left. Segoe UI already covers Arabic and Persian letters.
 4. Under `[strings]`, translate the **right-hand side** of each line. Never change the left-hand
    side: it's how the mod finds the text.
 

@@ -3909,7 +3909,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let pw = s(440);
         let (head, bar, rh, foot, gap, toast_h) = (banner_height(pw).unwrap_or(s(96)), s(36), s(38), s(56), s(10), s(46));
         let screen = GetDC(std::ptr::null_mut());
-        let font = |size: i32, weight: i32, italic: bool, face: &'static str| { let face = if face == "Segoe UI" { crate::lang::font(face) } else { face }; CreateFontW(-s(size), 0, 0, 0, weight, italic as u32, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(face).as_ptr()) };
+        let font = |size: i32, weight: i32, italic: bool, face: &'static str| { let face = if face == "Segoe UI" { crate::lang::font(face) } else { face }; CreateFontW(-s(size), 0, 0, 0, weight, italic as u32, 0, 0, charset(), 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(face).as_ptr()) };
         let f_foot = font(14, 500, false, "Segoe UI");
         let hint_h = if hint.is_empty() {
             0
@@ -3942,7 +3942,10 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let old_bmp = SelectObject(dc, bmp);
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
         let mut alpha: Vec<(RECT, u8)> = Vec::new();
-        let rect = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
+        let rtl = crate::lang::rtl();
+        let rect_raw = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
+        // In a right-to-left language every rectangle of the panel is mirrored.
+        let rect = |l: i32, t: i32, r: i32, b: i32| if rtl { RECT { left: w - r, top: t, right: w - l, bottom: b } } else { RECT { left: l, top: t, right: r, bottom: b } };
         let fill = |px: &mut [u32], r: &RECT, c: u32, c2: u32| {
             let span = (r.right - r.left).max(1) as f32;
             for x in r.left.max(0)..r.right.min(w) {
@@ -4001,7 +4004,9 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                         (false, true) => 0x8a2a5e,
                         (false, false) => 0x3a2a4c,
                     };
-                    let nr = rect(x0, y + (rh - hgt) / 2, x1, y + (rh + hgt) / 2);
+                    // The notches keep their order (Right still raises the value); only the whole bar moves to the mirrored side.
+                    let shift = if rtl { w - 2 * bx - s(SLIDER_BAR) } else { 0 };
+                    let nr = rect_raw(x0 + shift, y + (rh - hgt) / 2, x1 + shift, y + (rh + hgt) / 2);
                     fill(px, &nr, c, c);
                     alpha.push((nr, 255));
                 }
@@ -4053,19 +4058,20 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let f_arrow = font(28, 600, false, "Segoe UI");
         let f_credit = font(15, 700, false, "Segoe UI");
         SetBkMode(dc, TRANSPARENT as i32);
-        let text = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
+        let draw = |s_: &str, mut r: RECT, col: u32, f: HFONT, fmt: u32| {
             let t = wide(s_);
             SelectObject(dc, f);
             SetTextColor(dc, bgr(col));
             DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, fmt | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         };
+        let text = |s_: &str, r: RECT, col: u32, f: HFONT, fmt: u32| draw(s_, r, col, f, if rtl { rtl_fmt(s_, fmt) } else { fmt });
         let pad = s(20);
         if !banner {
             text("WORLDSMITH", rect(s(2), s(3), w + s(2), head + s(3)), 0x6a1040, f_title, DT_CENTER);
             text("WORLDSMITH", rect(0, 0, w, head), 0xffffff, f_title, DT_CENTER);
         } else {
-            text("art by Cavs", rect(0, head - s(19), w - s(5), head), 0x3a0a2a, f_credit, DT_RIGHT);
-            text("art by Cavs", rect(0, head - s(20), w - s(6), head - s(1)), 0xffffff, f_credit, DT_RIGHT);
+            draw("art by Cavs", rect_raw(0, head - s(19), w - s(5), head), 0x3a0a2a, f_credit, DT_RIGHT);
+            draw("art by Cavs", rect_raw(0, head - s(20), w - s(6), head - s(1)), 0xffffff, f_credit, DT_RIGHT);
             text("WorldSmith Trainer", rect(s(6), head - s(19), w, head), 0x3a0a2a, f_credit, DT_LEFT);
             text("WorldSmith Trainer", rect(s(5), head - s(20), w, head - s(1)), 0xffffff, f_credit, DT_LEFT);
         }
@@ -4092,7 +4098,8 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     let br = CreateSolidBrush(bgr(c));
                     let pen = CreatePen(PS_NULL, 0, 0);
                     let (ob, op) = (SelectObject(dc, br), SelectObject(dc, pen));
-                    RoundRect(dc, l, t, l + pw_, t + ph, ph, ph);
+                    let ml = if rtl { w - l - pw_ } else { l };
+                    RoundRect(dc, ml, t, ml + pw_, t + ph, ph, ph);
                     SelectObject(dc, ob);
                     SelectObject(dc, op);
                     DeleteObject(br);
@@ -4113,14 +4120,16 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     let brush = CreateSolidBrush(bgr(if active { 0x261836 } else { PANEL }));
                     let pen = CreatePen(PS_SOLID, if active { s(2) } else { 1 }, bgr(if active { MAGENTA } else { 0x5a4670 }));
                     let (ob, op) = (SelectObject(dc, brush), SelectObject(dc, pen));
-                    RoundRect(dc, bl, bt, br_, bb, bb - bt, bb - bt);
-                    let (cx, cy, rr) = (bl + s(20), y + rh / 2 - s(2), s(6));
+                    let (mbl, mbr) = if rtl { (w - br_, w - bl) } else { (bl, br_) };
+                    RoundRect(dc, mbl, bt, mbr, bb, bb - bt, bb - bt);
+                    let dir = if rtl { -1 } else { 1 };
+                    let (cx, cy, rr) = (if rtl { w - bl - s(20) } else { bl + s(20) }, y + rh / 2 - s(2), s(6));
                     let ring = CreatePen(PS_SOLID, s(2), bgr(if active { 0xffffff } else { DIM }));
                     SelectObject(dc, ring);
                     SelectObject(dc, GetStockObject(NULL_BRUSH));
                     Ellipse(dc, cx - rr, cy - rr, cx + rr, cy + rr);
-                    MoveToEx(dc, cx + rr * 7 / 10, cy + rr * 7 / 10, std::ptr::null_mut());
-                    LineTo(dc, cx + rr * 7 / 10 + s(5), cy + rr * 7 / 10 + s(5));
+                    MoveToEx(dc, cx + dir * (rr * 7 / 10), cy + rr * 7 / 10, std::ptr::null_mut());
+                    LineTo(dc, cx + dir * (rr * 7 / 10 + s(5)), cy + rr * 7 / 10 + s(5));
                     SelectObject(dc, ob);
                     SelectObject(dc, op);
                     DeleteObject(brush);
@@ -4174,7 +4183,8 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     let brush = CreateSolidBrush(bgr(c));
                     let pen = CreatePen(PS_SOLID, 1, bgr(c));
                     let (ob, op) = (SelectObject(dc, brush), SelectObject(dc, pen));
-                    Ellipse(dc, x - 2 * r, cy - r, x, cy + r);
+                    let (e0, e1) = if rtl { (w - x, w - x + 2 * r) } else { (x - 2 * r, x) };
+                    Ellipse(dc, e0, cy - r, e1, cy + r);
                     SelectObject(dc, ob);
                     SelectObject(dc, op);
                     DeleteObject(brush);
@@ -4204,7 +4214,8 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             let mut r = rect(pad, head + bar + list_h + s(7), w - pad, head + bar + rows_h - s(7));
             SelectObject(dc, f_foot);
             SetTextColor(dc, bgr(0xc4b8d4));
-            DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
+            let hf = if rtl { rtl_fmt(&hint, DT_LEFT) } else { DT_LEFT };
+            DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, hf | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
         }
         let close = key_name(KEY_OPEN.load(Ordering::Relaxed));
         SelectObject(dc, f_foot);
@@ -4230,7 +4241,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             }
             _ => format!("{}   \u{2191}\u{2193} {}   Enter {}   Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
         };
-        text(&keys, rect(0, head + bar + rows_h + s(2), w, head + bar + rows_h + s(32)), DIM, f_foot, DT_CENTER);
+        draw(&keys, rect(0, head + bar + rows_h + s(2), w, head + bar + rows_h + s(32)), DIM, f_foot, DT_CENTER);
         let foot = rect(0, head + bar + rows_h + s(28), w, panel_h - s(4));
         match newer {
             Some(tag) => text(&format!("\u{2605}  {}: {tag}  \u{b7}  git.gtahub.st  \u{2605}", tr("Update available")), foot, mix(ORANGE, 0xfff0a0, p), f_foot, DT_CENTER),
@@ -4267,6 +4278,27 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
     }
 }
 
+/// True when the text holds letters of a right-to-left script (Arabic, Persian, Hebrew...).
+fn has_rtl(s: &str) -> bool {
+    s.chars().any(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
+}
+
+/// The DrawText flags for a mirrored (right-to-left) menu: left and right swap, and text in a right-to-left script is read right to left.
+/// Numbers, keys and other Latin-only text keep their own left-to-right order.
+fn rtl_fmt(s: &str, fmt: u32) -> u32 {
+    let align = match fmt & (DT_CENTER | DT_RIGHT) {
+        a if a == DT_RIGHT => DT_LEFT,
+        a if a == DT_CENTER => DT_CENTER,
+        _ => DT_RIGHT,
+    };
+    (fmt & !(DT_CENTER | DT_RIGHT)) | align | if has_rtl(s) { DT_RTLREADING } else { 0 }
+}
+
+/// Windows font character set: Arabic for a right-to-left language, so its letters are shaped and ordered correctly.
+fn charset() -> u32 {
+    if crate::lang::rtl() { 178 } else { DEFAULT_CHARSET as u32 }
+}
+
 fn hint_height(dc: HDC, f: HFONT, width: i32, t: &[u16]) -> i32 {
     let mut r = RECT { left: 0, top: 0, right: width, bottom: 0 };
     unsafe {
@@ -4301,7 +4333,7 @@ fn paint_prompt(client_h: i32, text: &str, keys: bool, compact: bool) -> Option<
         let s = |v: i32| (v as f32 * k).round() as i32;
         let screen = GetDC(std::ptr::null_mut());
         let dc = CreateCompatibleDC(screen);
-        let font = |size: i32, weight: i32| CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(crate::lang::font("Segoe UI")).as_ptr());
+        let font = |size: i32, weight: i32| CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, charset(), 0, 0, CLEARTYPE_QUALITY as u32, 0, wide(crate::lang::font("Segoe UI")).as_ptr());
         let (fk, ft, fs) = (font(16, 800), font(18, 600), font(14, 600));
         let old_font = SelectObject(dc, ft);
         let tw = {
@@ -4317,6 +4349,8 @@ fn paint_prompt(client_h: i32, text: &str, keys: bool, compact: bool) -> Option<
             DeleteObject(fs);
         };
         let (w, h) = (if keys { s(470) } else { (s(36) + tw).max(s(if compact { 0 } else { 380 })) }, s(52));
+        let rtl = crate::lang::rtl();
+        let edge = |x: i32| if rtl { x >= w - s(5) } else { x < s(5) };
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
         bi.bmiHeader.biWidth = w;
@@ -4335,7 +4369,7 @@ fn paint_prompt(client_h: i32, text: &str, keys: bool, compact: bool) -> Option<
         let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
         for y in 0..h {
             for x in 0..w {
-                px[(y * w + x) as usize] = if x < s(5) {
+                px[(y * w + x) as usize] = if edge(x) {
                     let f = y as f32 / h as f32;
                     let mix = |a: u32, b: u32| (a as f32 + (b as f32 - a as f32) * f) as u32;
                     let ch = |sh: u32| mix((MAGENTA >> sh) & 0xff, (ORANGE >> sh) & 0xff) << sh;
@@ -4345,7 +4379,10 @@ fn paint_prompt(client_h: i32, text: &str, keys: bool, compact: bool) -> Option<
                 };
             }
         }
-        let badges = [(RECT { left: w - s(206), top: s(14), right: w - s(170), bottom: h - s(14) }, key_name(KEY_ACT.load(Ordering::Relaxed)), tr("do it")), (RECT { left: w - s(104), top: s(14), right: w - s(68), bottom: h - s(14) }, key_name(KEY_OPEN.load(Ordering::Relaxed)), tr("Menu"))];
+        let mx = |l: i32, r: i32| if rtl { (w - r, w - l) } else { (l, r) };
+        let (a0, a1) = mx(w - s(206), w - s(170));
+        let (b0, b1) = mx(w - s(104), w - s(68));
+        let badges = [(RECT { left: a0, top: s(14), right: a1, bottom: h - s(14) }, key_name(KEY_ACT.load(Ordering::Relaxed)), tr("do it")), (RECT { left: b0, top: s(14), right: b1, bottom: h - s(14) }, key_name(KEY_OPEN.load(Ordering::Relaxed)), tr("Menu"))];
         if keys {
             let br = CreateSolidBrush(0x00f4_f4f4);
             let pen = CreatePen(PS_NULL, 0, 0);
@@ -4368,16 +4405,24 @@ fn paint_prompt(client_h: i32, text: &str, keys: bool, compact: bool) -> Option<
         if keys {
             for (b, key, what) in &badges {
                 draw_text(key, *b, 0x0014_1010, fk, DT_CENTER);
-                draw_text(what, RECT { left: b.right + s(6), top: 0, right: b.right + s(64), bottom: h }, 0x00b0_aaaa, fs, DT_LEFT);
+                if rtl {
+                    draw_text(what, RECT { left: b.left - s(64), top: 0, right: b.left - s(6), bottom: h }, 0x00b0_aaaa, fs, rtl_fmt(what, DT_LEFT));
+                } else {
+                    draw_text(what, RECT { left: b.right + s(6), top: 0, right: b.right + s(64), bottom: h }, 0x00b0_aaaa, fs, DT_LEFT);
+                }
             }
         }
-        draw_text(text, RECT { left: s(22), top: 0, right: if keys { w - s(214) } else { w - s(14) }, bottom: h }, 0x00f4_f0f0, ft, DT_LEFT);
+        if rtl {
+            draw_text(text, RECT { left: if keys { s(214) } else { s(14) }, top: 0, right: w - s(22), bottom: h }, 0x00f4_f0f0, ft, rtl_fmt(text, DT_LEFT));
+        } else {
+            draw_text(text, RECT { left: s(22), top: 0, right: if keys { w - s(214) } else { w - s(14) }, bottom: h }, 0x00f4_f0f0, ft, DT_LEFT);
+        }
         GdiFlush();
         free();
         for y in 0..h {
             for x in 0..w {
                 let p = &mut px[(y * w + x) as usize];
-                let a: u32 = if x < s(5) { 255 } else { 232 };
+                let a: u32 = if edge(x) { 255 } else { 232 };
                 let m = |sh: u32| (((*p >> sh) & 0xff) * a / 255) << sh;
                 *p = (a << 24) | m(16) | m(8) | m(0);
             }
@@ -5076,6 +5121,8 @@ other=1
             "# A Windows font for scripts Segoe UI lacks, e.g. \"Microsoft YaHei UI\" (Chinese), \"Yu Gothic UI\" (Japanese),\n",
             "# \"Malgun Gothic\" (Korean). Leave it out for Latin, Cyrillic or Greek.\n",
             "# font = \"\"\n",
+            "# A right-to-left language (Arabic, Persian, Hebrew...) sets rtl = true: the menu is mirrored and its text is read right to left.\n",
+            "rtl = false\n",
             "\n",
             "[strings]\n",
         ));
@@ -5108,6 +5155,14 @@ other=1
             assert!(cjk > line, "34 Chinese characters are about twice as wide as Latin ones: {cjk} vs {line}");
             assert!(narrow > latin, "the same hint is taller in a narrower area: {narrow} vs {latin}");
         }
+    }
+
+    #[test]
+    fn right_to_left_text_flags() {
+        assert!(has_rtl("سلام") && !has_rtl("Enter 3 / 20"));
+        assert_eq!(rtl_fmt("سلام", DT_LEFT), DT_RIGHT | DT_RTLREADING);
+        assert_eq!(rtl_fmt("3 / 20", DT_RIGHT), DT_LEFT);
+        assert_eq!(rtl_fmt("سلام", DT_CENTER), DT_CENTER | DT_RTLREADING);
     }
 
     #[test]

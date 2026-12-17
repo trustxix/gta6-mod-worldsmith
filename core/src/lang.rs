@@ -7,6 +7,7 @@ pub struct Lang {
     pub code: &'static str,
     pub name: &'static str,
     pub font: &'static str,
+    pub rtl: bool,
     pub strings: &'static [(&'static str, &'static str)],
 }
 
@@ -59,6 +60,11 @@ pub fn active() -> bool {
 
 pub fn font(default: &'static str) -> &'static str {
     cur().map(|l| l.font).filter(|f| !f.is_empty()).unwrap_or(default)
+}
+
+/// True for a right-to-left language (`rtl = true` in its translation file): the menu is mirrored and its text read right to left.
+pub fn rtl() -> bool {
+    cur().is_some_and(|l| l.rtl)
 }
 
 pub fn name() -> &'static str {
@@ -157,6 +163,13 @@ mod tests {
             assert_eq!(tr(k), v);
             assert_eq!(english(|| tr(k)), k);
             set_code("en");
+        }
+    }
+
+    #[test]
+    fn right_to_left_comes_from_the_language_file() {
+        for l in LANGS {
+            assert_eq!(l.rtl, matches!(l.code, "fa" | "ar" | "he" | "ur"), "{}: set rtl = true in the file of a right-to-left language only", l.code);
         }
     }
 
