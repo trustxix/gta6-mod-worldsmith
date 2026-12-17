@@ -166,14 +166,15 @@ uses that `winmm.dll`.
 
 ## New in this update
 
-- **Any key for the menu**: Menu > Keys binds the menu, the prompt key and the quick menu to any key (cmY's idea).
-- **Body that sticks** through cutscenes, sleep, shops and lead switches (Neo's idea); **Body size**, **Face shape**, **Clothes fit**, **Wetness**.
-- **Teleport**: Places with search, coordinates, nearest road, reveal map. **Become anyone**: any person or animal, 20 saved people; animals bite, call, jump, birds fly.
-- **Player and weapons**: night and thermal vision, never drown, one-hit kill, wanted lock, lock cash, carry / throw, vehicle cannon.
-- **Vehicles**: plate text, seatbelt, sirens, invisible, spawn on the road. **People**: NPC orders and clothes, bodyguard orders and recruit, ESP extras.
-- **World**: waves and flood, ghost mode, blackout, screen looks, race catch-up switch (SailingtheCs's idea).
-- **Italiano** by KingAlcatraz, Ukrainian polish by Samoiliuk, 240 fewer menu texts.
-- **Fixes**: runs on a translation-patched game (reported by Gg), Lucia's body shape in free roam (strider345), key presses that needed several tries.
+- **Keep my look, kind by kind**: Clothes, Hair and make-up, Accessories, Tattoos, Status effects (blood, dirt, damage) and Extra layers, each with its own switch. Missions, cutscenes and sleep leave what you keep; the wardrobe and shops still dress you.
+- **Protagonist swap** (was Look as): play the story as anyone, kept through reloads and saves; **Back to yourself** gives your own hair and clothes back. The **Character creator** lives under it, with skin tone and hair colour saved.
+- **Face from** another person, **face parts** with style and shape sliders, **skin tone** and **hair colour** on anyone.
+- **People**: about 60 more story and mission people named, story people never skipped, **Q** / **X** spawns the highlighted person, spawn by model hash or name; **dances & emotes for everyone near**.
+- **Keys for menu rows** (K in the quick menu), a 30-row quick menu you can reorder, 50 saved people and looks; first and third person **field of view** apart.
+- **Weapons**: No reload keeps the clip, menu guns owned as if bought, Own my weapons, Unown clothes and weapons one by one.
+- **World**: **Properties** in Places, Snow, Wind direction, Wetness and Rain held, Speed vignette, more graphics sliders; **Menu > Automatic** with a switch per item; update check in the menu.
+- **Deutsch** by JUHA2399.
+- **Fixes**: undress keeps heads, Fix my character keeps hair and beard, Kill everyone near crash (#15), face parts crash, garage helipad spot, faster start. The VODKA hotfix (ViceHook side by side, `worldsmith.asi`, F11 / F12) is in too.
 
 ---
 
@@ -206,7 +207,7 @@ garage, with its exact look. Advanced trackers? Gone.
 <td width="50%" valign="top">
 <img src="images/art-guards.svg" alt="Bodyguards that fight" width="100%">
 <h3>Bodyguards that fight</h3>
-Five guards who follow you the way your partner does: they keep up, jump in your car, and
+Up to nine guards who follow you the way your partner does: they keep up, jump in your car, and
 open fire on whoever comes for you. Pick from <b>2,715 people</b>, story characters included,
 or run a <b>Mandy &amp; Vicki</b> squad. Every guard gets a different gun and outfit.
 </td>
