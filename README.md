@@ -174,7 +174,7 @@ uses that `winmm.dll`.
 - **Weapons**: No reload keeps the clip, menu guns owned as if bought, Own my weapons, Unown clothes and weapons one by one.
 - **World**: **Properties** in Places, Snow, Wind direction, Wetness and Rain held, Speed vignette, more graphics sliders; **Menu > Automatic** with a switch per item; update check in the menu.
 - **Deutsch** by JUHA2399.
-- **Fixes**: undress keeps heads, Fix my character keeps hair and beard, Kill everyone near crash (#15), face parts crash, garage helipad spot, faster start. The VODKA hotfix (ViceHook side by side, `worldsmith.asi`, F11 / F12) is in too.
+- **Fixes**: Auto repair car no longer resets the car every second (tow hooks and ATMs work, no phone / arm glitch), undress keeps heads, Fix my character keeps hair and beard, Kill everyone near crash (#15), face parts crash, garage helipad spot, faster start. The VODKA hotfix (ViceHook side by side, `worldsmith.asi`, F11 / F12) is in too.
 
 ---
 
