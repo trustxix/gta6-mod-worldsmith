@@ -84,7 +84,9 @@ pub fn restore() {
 
 const CHARACTER_SLOTS: [u32; 2] = [0xDEA7_1BFA, 0xD07C_7F8D];
 const BANKS: u32 = 0x33D9_3B8C;
+#[cfg(test)]
 const ACCOUNT: u32 = 0x00FC_0216;
+#[cfg(test)]
 const BANK_SLOT: u32 = 0x9E5F_7B71;
 
 pub static BALANCES: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -102,7 +104,7 @@ fn character_of(all: &[crate::garage::Item], mut p: u64) -> Option<usize> {
 
 fn bank_stacks(all: &[crate::garage::Item]) -> Vec<(u64, i64)> {
     let hash_of = |p: u64| all.iter().find(|i| i.ptr == p).map_or(0, |i| i.hash);
-    let accts: Vec<u64> = all.iter().filter(|i| i.hash == ACCOUNT && hash_of(i.parent) == BANKS).map(|i| i.ptr).collect();
+    let accts: Vec<u64> = all.iter().filter(|i| hash_of(i.parent) == BANKS).map(|i| i.ptr).collect();
     all.iter().filter(|i| i.hash == CASH && accts.contains(&i.parent)).map(|i| (i.ptr, read::<i64>(i.ptr + crate::gd::P_A198D018).unwrap_or(0))).collect()
 }
 
@@ -134,6 +136,68 @@ pub fn empty_bank(g: &Game) -> String {
     refresh(g);
     crate::log!("wallet: bank emptied (${total}, {failed} stacks refused)");
     if failed == 0 { format!("{} (${total} {})", tr("bank emptied"), tr("gone")) } else { tr("{failed} of {n} bank stacks refused").replacen("{failed}", &failed.to_string(), 1).replacen("{n}", &stacks.len().to_string(), 1) }
+}
+
+const BANK_PATHS: [u32; 2] = [0x545A_A73A, 0x3CC9_BCDC];
+
+unsafe fn bank_places(base: u64, inv: u64, path: u32, want: i64) -> Vec<([u64; 2], u32, i64)> {
+    unsafe {
+        let find: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + crate::gd::PATHSET_FIND);
+        let set = find(path);
+        let query = read::<u64>(inv + crate::gd::INVENTORY_QUERY + 8).filter(|&q| ptr_ok(q)).unwrap_or(inv);
+        if !ptr_ok(set) {
+            return Vec::new();
+        }
+        const N: usize = crate::gd::INV_PLACE_SIZE as usize;
+        #[repr(C, align(16))]
+        struct Places { cap: u32, n: u32, data: *mut [u8; N], inline: [[u8; N]; 4] }
+        let mut v = Places { cap: 4, n: 0, data: std::ptr::null_mut(), inline: [[0; N]; 4] };
+        v.data = v.inline.as_mut_ptr();
+        let f: unsafe extern "system" fn(u64, u32, i64, *mut Places, u64, u64) -> u8 = std::mem::transmute(base + crate::gd::INV_FIND_ADD);
+        f(query, CASH, want, &mut v, set, 0);
+        let out = (0..v.n.min(64) as usize)
+            .map(|i| {
+                let p = &*v.data.add(i);
+                let at = |o: u64| o as usize;
+                let key = [u64::from_le_bytes(p[0..8].try_into().unwrap()), u64::from_le_bytes(p[8..16].try_into().unwrap())];
+                let amount = i64::from_le_bytes(p[at(crate::gd::INV_PLACE_AMOUNT)..at(crate::gd::INV_PLACE_AMOUNT) + 8].try_into().unwrap());
+                let slot = u32::from_le_bytes(p[at(crate::gd::INV_PLACE_SLOT)..at(crate::gd::INV_PLACE_SLOT) + 4].try_into().unwrap());
+                (key, slot, amount)
+            })
+            .filter(|&(k, s, a)| k != [0, 0] && s != 0 && a > 0)
+            .collect();
+        if v.data != v.inline.as_mut_ptr() {
+            let free: unsafe extern "system" fn(*mut [u8; N]) = std::mem::transmute(base + crate::gd::GAME_FREE);
+            free(v.data);
+        }
+        out
+    }
+}
+
+pub fn fill_bank(g: &Game, ped: u64) -> Result<(i64, i64), String> {
+    let before = balance(g, 1).unwrap_or(0);
+    let id = read::<u32>(ped + crate::gd::ENTITY_ID).unwrap_or(0);
+    let base = g.base;
+    let added = crate::gamethread::call(move || unsafe {
+        let inv_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + crate::gd::INVENTORY_GET);
+        let inv = inv_of(id);
+        if !ptr_ok(inv) {
+            return 0;
+        }
+        let mut added = 0i64;
+        for (key, slot, n) in bank_places(base, inv, BANK_PATHS[0], i64::from(i32::MAX)) {
+            if crate::garage::add_one(base, id, key, slot, CASH, n, crate::garage::REASON_ADD).is_ok() {
+                added += n;
+            }
+        }
+        added
+    })
+    .ok_or_else(|| tr("the game did not answer").to_string())?;
+    if added == 0 && before == 0 {
+        return Err(tr("no bank account").into());
+    }
+    crate::log!("wallet: fill the bank: {before} + {added}");
+    Ok((before, before + added))
 }
 
 #[cfg(test)]

@@ -21,6 +21,27 @@ pub fn world_position(entity: u64) -> Option<[f32; 3]> {
     Some([x + f32::from(cx) * CELL_UNIT, y + f32::from(cy) * CELL_UNIT, z])
 }
 
+pub fn wait_world(g: &Game, max: std::time::Duration) -> Result<[f32; 3], String> {
+    let start = std::time::Instant::now();
+    let hooked = false;
+    loop {
+        let loading = false;
+        let at = player_ped(g).ok().and_then(world_position).filter(|p| *p != [0.0, 0.0, 1.0] && p[0] != 0.0);
+        if !loading && at.is_some() && crate::scriptthread::cmd(crate::gd::IS_SCREEN_FADED_IN, &[]).is_some_and(|r| r[0] as u8 != 0) {
+            return Ok(at.unwrap_or_default());
+        }
+        let why = if loading { "loading screen up" } else if at.is_none() { "title screen (player not placed)" } else { "screen not faded in yet" };
+        let left = max.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Err(format!("{why} after {} s", max.as_secs()));
+        }
+        let woke = hooked || crate::nap(crate::events::TICK);
+        if !woke {
+            return Err("the core is stopping".into());
+        }
+    }
+}
+
 pub fn player_ped(g: &Game) -> Result<u64, String> {
     let o = &g.build.offsets;
     let player: u64 = read(g.base + o.local_player).ok_or("local player global unreadable")?;

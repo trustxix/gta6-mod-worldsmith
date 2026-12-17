@@ -3,24 +3,26 @@
 use crate::lang::tr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-const SET_TIME_SCALE: u64 = crate::gd::SET_TIME_SCALE;
 const GAME: f32 = 100.0;
 const SLOW: f32 = 40.0;
 static PCT: crate::values::F32 = crate::values::F32::new(GAME);
 pub static MENU: crate::values::F32 = crate::values::F32::new(1.0);
+const SET_TIME_SCALE: u64 = crate::gd::SET_TIME_SCALE;
 static HELD: AtomicBool = AtomicBool::new(false);
 static STOP_WANTED: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
 const P_A98ED3C3: u64 = crate::gd::P_A98ED3C3;
-const P_07E28E42: u64 = crate::gd::P_07E28E42;
 const P_5DD00ED1: u64 = crate::gd::P_5DD00ED1;
+const P_07E28E42: u64 = crate::gd::P_07E28E42;
 const UNPAUSE_THREADS: u64 = crate::gd::UNPAUSE_THREADS;
 const P_2DA8360A: u64 = crate::gd::P_2DA8360A;
 const CAMERA: u64 = crate::gd::CAMERA;
 static FLIGHT: std::sync::Mutex<Option<([f32; 3], u32, std::time::Instant)>> = std::sync::Mutex::new(None);
 const FLY: f32 = 3.0;
 const SITE: u64 = crate::gd::P_13B52AA3;
-const SITE_CODE: [u8; 8] = crate::gd::P_D7B75F65;
+fn site_code() -> [u8; 8] {
+    crate::gd::P_D7B75F65::HIDDEN.get()
+}
 static PAGE: AtomicU64 = AtomicU64::new(0);
 const ON_AT: usize = 48;
 const POS_AT: usize = 64;
@@ -31,7 +33,7 @@ fn stub(back: u64) -> Vec<u8> {
     c.extend([0x00, 0x74, 17, 0xc5, 0xf8, 0x10, 0x05]);
     c.extend(((POS_AT - (c.len() + 4)) as i32).to_le_bytes());
     c.extend([0xc5, 0xf8, 0x11, 0x84, 0x24, 0x00, 0x02, 0x00, 0x00]);
-    c.extend(SITE_CODE);
+    c.extend(site_code());
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
     c.extend(back.to_le_bytes());
     c.resize(POS_AT + 16, 0);
@@ -41,7 +43,7 @@ fn stub(back: u64) -> Vec<u8> {
 fn place(at: Option<[f32; 3]>) {
     let mut page = PAGE.load(Ordering::SeqCst);
     if page == 0 && at.is_some() {
-        let ok = crate::vmhook::patch_with(base() + SITE, u64::from_le_bytes(SITE_CODE), |t, back| {
+        let ok = crate::vmhook::patch_with(base() + SITE, u64::from_le_bytes(site_code()), |t, back| {
             page = t;
             stub(back)
         }, 3);
@@ -85,10 +87,12 @@ fn stop_on() {
         STOP_WANTED.store(false, Ordering::Relaxed);
         return crate::log!("speed: no camera state, time not stopped");
     };
-    let was = unsafe { state.read_volatile() };
-    game(P_A98ED3C3, 0);
-    game(P_07E28E42, 0);
-    *FLIGHT.lock().unwrap() = Some((at, was, std::time::Instant::now()));
+    {
+        let was = unsafe { state.read_volatile() };
+        game(P_A98ED3C3, 0);
+        game(P_07E28E42, 0);
+        *FLIGHT.lock().unwrap() = Some((at, was, std::time::Instant::now()));
+    }
     STOPPED.store(true, Ordering::Relaxed);
 }
 
@@ -97,12 +101,14 @@ fn stop_off() {
         return;
     }
     place(None);
-    if let Some((_, was, _)) = FLIGHT.lock().unwrap().take()
-        && let Some(state) = cam_state()
     {
-        unsafe { state.write_volatile(was) };
+        if let Some((_, was, _)) = FLIGHT.lock().unwrap().take()
+            && let Some(state) = cam_state()
+        {
+            unsafe { state.write_volatile(was) };
+        }
+        game(P_5DD00ED1, 0);
     }
-    game(P_5DD00ED1, 0);
     game(UNPAUSE_THREADS, 0);
 }
 
@@ -138,6 +144,8 @@ pub fn game_frame() {
     }
 }
 
+pub fn apply() {}
+
 pub fn frame() {
     let p = held();
     if p < GAME {
@@ -161,6 +169,7 @@ pub fn percent() -> Option<f32> {
 
 pub fn set(p: Option<f32>) {
     PCT.put(p.map_or(GAME, |p| p.clamp(1.0, GAME)));
+    apply();
 }
 
 pub fn slow_motion() -> String {
@@ -174,6 +183,7 @@ pub fn slow_label() -> String {
 
 pub fn stop() -> String {
     STOP_WANTED.fetch_xor(true, Ordering::Relaxed);
+    apply();
     stop_label()
 }
 
@@ -196,13 +206,15 @@ pub fn remove() {
     if STOPPED.load(Ordering::Relaxed) {
         crate::gamethread::call(stop_off);
     }
-    let held = percent().is_some();
-    set(None);
-    if held || HELD.load(Ordering::Relaxed) {
-        crate::scriptthread::call(frame);
+    {
+        let held = percent().is_some();
+        set(None);
+        if held || HELD.load(Ordering::Relaxed) {
+            crate::scriptthread::call(frame);
+        }
     }
     if PAGE.swap(0, Ordering::SeqCst) != 0 {
-        unsafe { crate::vmhook::store_code(base() + SITE, u64::from_le_bytes(SITE_CODE)) };
+        unsafe { crate::vmhook::store_code(base() + SITE, u64::from_le_bytes(site_code())) };
     }
 }
 
@@ -215,7 +227,7 @@ mod tests {
         assert_eq!(i32::from_le_bytes(c[2..6].try_into().unwrap()), super::ON_AT as i32 - 7);
         assert_eq!(c[8], 17);
         assert_eq!(i32::from_le_bytes(c[13..17].try_into().unwrap()), super::POS_AT as i32 - 17);
-        assert_eq!(&c[26..34], &super::SITE_CODE);
+        assert_eq!(&c[26..34], &super::site_code());
         assert_eq!(&c[40..48], &0x1122_3344_5566_7788u64.to_le_bytes());
     }
 }

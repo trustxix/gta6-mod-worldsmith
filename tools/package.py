@@ -2,11 +2,10 @@
 """Build the one-DLL release: the loader with the core and its data lists linked in (feature
 `embed`): one plain DLL that writes and loads nothing else at run time.
 
-The lists (model names, vehicles, liveries, ...) are made from the game, so they are never part of
-this repository: give their folder with --data. Without them only a development build can be made
-(`cargo build --release`), which reads the lists from beside the DLL instead.
+The lists (model names, vehicles, liveries, ...) are made from the game, so they are not in the public
+source: they are read from `lists/` (the developers' copy), or from another folder given with --data.
 
-usage: python tools/package.py --data <lists folder> [out dir]   (out: default ../dist)
+usage: python tools/package.py [--data <lists folder>] [out dir]   (data: default lists/; out: default ../dist)
 Writes <out>/worldsmith-<date>-<commit>/ (worldsmith.dll, winmm.dll for CNF Larp, Install.cmd,
 Uninstall.cmd, README.txt, NOTICE.md, LICENSE) and <out>/worldsmith-<date>-<commit>.zip: the release
 asset, those files in a folder named worldsmith.
@@ -18,7 +17,7 @@ LISTS = ['names.txt', 'names2.txt', 'vehicles.txt', 'props.txt', 'vehicle-names.
          'liveries.tsv', 'unique-variants.tsv', 'vehicle-presets.tsv', 'ped-models.tsv', 'weapon-models.txt',
          'wardrobe.txt', 'appearance.txt', 'emotes.tsv', 'weapon-presets.txt', 'vehicle-slots.tsv', 'prop-catalogue.tsv', 'ipl-names.tsv', 'animals.tsv', 'unique-vehicles.tsv', 'places.tsv']
 ap = argparse.ArgumentParser(description='Build the worldsmith release.')
-ap.add_argument('--data', type=pathlib.Path, required=True, help='folder holding the data lists (never in this repo)')
+ap.add_argument('--data', type=pathlib.Path, default=ws / 'lists', help='folder holding the data lists (default: lists/)')
 ap.add_argument('out', nargs='?', type=pathlib.Path, default=ws.parent / 'dist')
 a = ap.parse_args()
 missing = [f for f in LISTS if not (a.data / f).is_file()]
@@ -34,15 +33,17 @@ target = ws / 'target' / 'package'
 env = dict(os.environ, WORLDSMITH_DATA=str(a.data.resolve()), WORLDSMITH_VERSION=datetime.date.today().strftime('%Y.%m.%d'))
 
 def cargo(*args, **extra):
-    subprocess.run(['cargo', 'build', '--release', '--target-dir', str(target), *args], cwd=ws, check=True, env=dict(env, **extra))
+    subprocess.run(['cargo', 'build', '--profile', 'dist', '--target-dir', str(target), *args], cwd=ws, check=True, env=dict(env, **extra))
 
 features = 'embed'
-subprocess.run(['cargo', 'test', '--release', '--target-dir', str(target), '-p', 'worldsmith-core', '--no-default-features', '--features', features, 'roundtrip'], cwd=ws, check=True, env=env)
+test = subprocess.Popen(['cargo', 'test', '--profile', 'dist', '--target-dir', str(target) + '-test', '-p', 'worldsmith-core', '--no-default-features', '--features', features, 'roundtrip'], cwd=ws, env=env)
 stage = target / 'stage'
 stage.mkdir(parents=True, exist_ok=True)
 for out_name, extra in (('winmm.dll', ',winmm-proxy'), ('worldsmith.dll', '')):
     cargo('-p', 'worldsmith', '--features', features + extra)
-    shutil.copy(target / 'release' / 'worldsmith.dll', stage / out_name)
+    shutil.copy(target / 'dist' / 'worldsmith.dll', stage / out_name)
+if test.wait():
+    sys.exit('the lists roundtrip test failed: no release')
 
 def imports(dll):
     """Names of the DLLs a PE file imports statically (its import directory)."""
@@ -109,7 +110,7 @@ Back up your saves first (Darner: F1 > PAGE > TOOLS > EXPORT SAVE). Single playe
 WHICH LAUNCHER DO YOU START THE GAME WITH?
   Darner (darner.exe), VIctory / VIctory-NVIDIA / ReVictory and other forks (victory.exe),
   Larp (larp.exe from its own installer)  ->  A
-  CNF Larp and other larp builds started with series-x.cmd (LarpCity, larp-amd, ...), VODKA  ->  B
+  CNF Larp and other larp builds started with their own .cmd start script (LarpCity, larp-amd, ...), VODKA  ->  B
   VODKA by hand: copy worldsmith.asi into the mods folder beside vodka.exe (make the folder if it is missing). That's all.
 
 A. Darner, VIctory and its forks, Larp: Install.cmd
@@ -126,15 +127,19 @@ A. Darner, VIctory and its forks, Larp: Install.cmd
   Darner v2026.12.08 or newer: also the line DARNER_MODS=1 in %LOCALAPPDATA%\darner\darner-settings.txt.
 
 B. CNF Larp and other larp builds (no %LOCALAPPDATA% mods folder)
-  Drag your larp folder onto Install.cmd. It finds larp.exe and picks the right spot by itself:
+  Run Install.cmd: it lists every launcher it finds (CNF Larp, LarpCity, bandaid, VODKA ...); pick one with the
+  arrow keys + Enter, or "Choose a folder manually..." (a dragged folder works too). It finds larp.exe,
+  bandaid.exe or vodka.exe and picks the right spot by itself:
    - build with its own mods\ folder (LarpCity and the like): worldsmith.dll goes in mods\;
    - VODKA: worldsmith.asi goes in mods\ beside vodka.exe (made when missing): VODKA loads it, or ViceHook when it is there;
    - a VI-DLL-Loader install (a DLL_Loader\ folder beside larp.exe): worldsmith.dll goes in
      DLL_Loader\dlls\, so it loads alongside your other mods;
    - otherwise: a winmm.dll proxy next to larp.exe, which the game loads on its own at startup.
   It never replaces a winmm.dll that is not ours (another loader) - it tells you where to put
-  worldsmith.dll instead. Then start the game as usual (series-x.cmd) and press F8.
+  worldsmith.dll instead. Then start the game as usual (its start script) and press F8.
   By hand: copy worldsmith.dll into the build's mods\ folder, or winmm.dll next to larp.exe.
+  Other launcher, or Install.cmd cannot tell: https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers
+  bandaid by hand: https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Running-on-bandaid
 
 ViceHook: worldsmith is not a ViceHook plugin and does not need ViceHook. It runs on its own and works beside ViceHook
   in the same mods folder. ViceHook can also load it: use worldsmith.asi (the same file under the name ViceHook loads;

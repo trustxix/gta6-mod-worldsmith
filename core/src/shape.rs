@@ -32,11 +32,15 @@ enum Kind {
 }
 use Kind::*;
 
-const CONTROLS: [(u32, u32, &str, Kind); 50] = [
+const CONTROLS: [(u32, u32, &str, Kind); 54] = [
     (0xf9bc_636e, 0x12b6_dd5f, "Breast height", Top),
     (0x377b_0101, 0x48f9_0678, "Breasts", Top),
     (0xf9dc_7b4c, 0xc771_7edf, "Cleavage", Top),
-    (0x3ce1_2c84, 0x2c8c_653f, "Penis size", Top),
+    (0x839a_e970, 0xc8fc_c966, "Penis size", Top),
+    (0x49c0_9002, 0xd6df_4831, "Penis width", Top),
+    (0x3ce1_2c84, 0x2c8c_653f, "Scrotum", Top),
+    (0x066a_10a8, 0xb5a7_726a, "", Shape),
+    (0x8ce8_bd3f, 0x127e_6f81, "", Shape),
     (0xda5e_7264, 0, "Belly", Shape),
     (0x5a50_2ae2, 0xccd0_4271, "Butt", Shape),
     (0xa064_c82b, 0x9b89_a2b0, "Chest height", Shape),
@@ -137,6 +141,7 @@ struct Part {
     game: f32,
     value: f32,
     num: usize,
+    mine: bool,
 }
 
 impl Part {
@@ -150,7 +155,7 @@ impl Part {
         if self.minus == 0 || (self.kind() == Muscle && self.game >= 0.0) { 0.0 } else { f32::MIN }
     }
     fn owned(&self) -> bool {
-        (self.value - self.game).abs() > EPS
+        self.mine || (self.value - self.game).abs() > EPS
     }
     fn put(&mut self, v: f32) {
         let v = if v.is_finite() { v.max(self.low().min(self.game)) } else { self.game };
@@ -166,6 +171,9 @@ struct Body {
     orig: Vec<(u32, f32)>,
     undo: Vec<Vec<f32>>,
     undo_at: Option<Instant>,
+    lead: bool,
+    held: bool,
+    owner: u64,
 }
 
 struct State {
@@ -180,10 +188,101 @@ struct State {
     sizes: Vec<(u64, f32)>,
     own: Vec<(u64, u64, f32)>,
     size_at: Option<(u64, u64)>,
+    leads: Vec<u64>,
+    lead_sent: Vec<(u64, Vec<(u32, f32)>)>,
+    scales: Vec<(u64, f32)>,
 }
-static S: Mutex<State> = Mutex::new(State { body: None, last: Vec::new(), saved: Vec::new(), remember: true, keep: false, nums: Vec::new(), why: String::new(), away: Vec::new(), sizes: Vec::new(), own: Vec::new(), size_at: None });
+static S: Mutex<State> = Mutex::new(State { body: None, last: Vec::new(), saved: Vec::new(), remember: true, keep: false, nums: Vec::new(), why: String::new(), away: Vec::new(), sizes: Vec::new(), own: Vec::new(), size_at: None, leads: Vec::new(), lead_sent: Vec::new(), scales: Vec::new() });
+
+static TARGET: Mutex<Option<(u64, u64, u32)>> = Mutex::new(None);
+
+pub fn target(e: Option<u64>) {
+    *TARGET.lock().unwrap() = e.and_then(|e| Some((e, crate::outfit::model_of(e), read::<u32>(e + crate::gd::PED_ENTITY_ID)?)));
+}
+
+pub fn targeted() -> bool {
+    TARGET.lock().unwrap().is_some()
+}
+
+static PEDS: Mutex<Vec<(u64, u32, u64)>> = Mutex::new(Vec::new());
+
+fn own_ped(g: &Game, e: u64) -> u64 {
+    let (eid, model) = (read::<u32>(e + crate::gd::PED_ENTITY_ID).unwrap_or(0), crate::outfit::model_of(e));
+    let reused = {
+        let mut p = PEDS.lock().unwrap();
+        let reused = p.iter().any(|x| x.0 == e && (x.1, x.2) != (eid, model));
+        p.retain(|x| x.0 != e || (x.1, x.2) == (eid, model));
+        if !p.iter().any(|x| x.0 == e) {
+            p.push((e, eid, model));
+        }
+        reused
+    };
+    if reused {
+        log!("body: entity {e:#x} holds another ped now: the last one's values dropped");
+        crate::pose::forget(g, e);
+    }
+    let _ = g;
+    e
+}
+
+pub(crate) fn is_ped(owner: u64) -> bool {
+    PEDS.lock().unwrap().iter().any(|x| x.0 == owner)
+}
+
+pub(crate) fn who(g: &Game, picked_too: bool) -> Result<(u64, u64, bool), String> {
+    if picked_too && let Some(p) = picked() {
+        let (e, _, _) = p?;
+        crate::people::no_child(crate::outfit::model_of(e))?;
+        return Ok((own_ped(g, e), e, false));
+    }
+    let e = crate::game::player_ped(g).map_err(|_| tr("No character is played").to_string())?;
+    crate::people::no_child(crate::outfit::model_of(e))?;
+    Ok(if lead_char() { (crate::outfit::model_of(e), e, true) } else { (own_ped(g, e), e, false) })
+}
+
+fn picked() -> Option<Result<(u64, u32, u64), String>> {
+    let (e, model, eid) = (*TARGET.lock().unwrap())?;
+    let same = read::<u32>(e + crate::gd::PED_ENTITY_ID) == Some(eid) && crate::outfit::model_of(e) == model;
+    Some(if same { Ok((e, eid, model)) } else { Err(tr("That NPC is gone").into()) })
+}
+
+pub(crate) fn lead_char() -> bool {
+    matches!(crate::swap::played_character(), 0x072b_3ff4 | 0xd058_819f)
+}
+
+fn lead_played() -> bool {
+    false
+}
+
+fn lead_source(_: &Game, _: u64, _: Option<Vec<(u32, f32)>>, _: Option<f32>) -> Result<f32, String> {
+    Err("no source".into())
+}
+
+fn lead_live(_: &Game, _: u64, _: Vec<(u32, f32)>, _: bool) {}
+
+fn source(b: &Body, keep: bool) -> Vec<(u32, f32)> {
+    b.parts
+        .iter()
+        .filter(|p| keep || p.owned())
+        .flat_map(|p| {
+            let (a, c) = sides(p.value);
+            [(p.plus, a), (p.minus, c)]
+        })
+        .filter(|x| x.0 != 0)
+        .collect()
+}
+
+fn sides_of(key: u32, v: f32) -> Vec<(u32, f32)> {
+    let (a, b) = sides(v);
+    match CONTROLS.iter().find(|c| c.0 == key || c.1 == key) {
+        Some(c) if c.0 == key => [(c.0, a), (c.1, b)].into_iter().filter(|x| x.0 != 0).collect(),
+        Some(c) => vec![(c.1, b)],
+        None => vec![(key, a)],
+    }
+}
 
 struct Away {
+    held: bool,
     eid: u32,
     model: u64,
     store: u64,
@@ -257,7 +356,12 @@ fn store_chain(g: &Game, eid: u32) -> Result<u64, &'static str> {
 
 fn write(g: &Game, s: u64, w: Vec<(u32, f32)>) -> bool {
     BASE.store(g.base, Ordering::Relaxed);
-    write_at(g.base, s, w)
+    let n = w.len();
+    let ok = write_at(g.base, s, w);
+    if n > 0 {
+        log!("body shape: {n} value(s) written: {ok}");
+    }
+    ok
 }
 
 fn write_at(base: u64, s: u64, w: Vec<(u32, f32)>) -> bool {
@@ -268,8 +372,7 @@ fn write_at(base: u64, s: u64, w: Vec<(u32, f32)>) -> bool {
     if !setter_ok(base) {
         return false;
     }
-    let n = w.len();
-    let ok = crate::gamethread::call(move || {
+    crate::gamethread::call(move || {
         let set = unsafe { std::mem::transmute::<u64, extern "system" fn(u64, u32, f32)>(f) };
         if read::<u64>(s + crate::gd::P_94EA8792).is_some_and(ptr_ok) {
             for (id, v) in w {
@@ -280,9 +383,7 @@ fn write_at(base: u64, s: u64, w: Vec<(u32, f32)>) -> bool {
             false
         }
     })
-    .unwrap_or(false);
-    log!("body shape: {n} value(s) written: {ok}");
-    ok
+    .unwrap_or(false)
 }
 
 fn setter_ok(base: u64) -> bool {
@@ -299,7 +400,14 @@ fn setter_ok(base: u64) -> bool {
     true
 }
 
-fn played(g: &Game, known: Option<(u32, u64)>) -> Result<(u32, u64), String> {
+fn played(g: &Game, known: Option<(u32, u64)>) -> Result<(u32, u64, u64), String> {
+    if let Some(p) = picked() {
+        let (e, eid, model) = p?;
+        if known != Some((eid, model)) && !crate::outfit::grown(g, e) {
+            return Err(tr("Not available for this character").into());
+        }
+        return Ok((eid, model, e));
+    }
     let e = crate::game::player_ped(g).map_err(|_| tr("No character is played").to_string())?;
     let p = read::<u64>(g.base + g.build.offsets.local_player).filter(|&p| ptr_ok(p)).ok_or(tr("No character is played"))?;
     let eid = read::<u32>(p + crate::gd::P_C4321E63).ok_or(tr("No character is played"))?;
@@ -307,11 +415,14 @@ fn played(g: &Game, known: Option<(u32, u64)>) -> Result<(u32, u64), String> {
     if known != Some((eid, model)) && !crate::outfit::grown(g, e) {
         return Err(tr("Not available for this character").into());
     }
-    Ok((eid, model))
+    Ok((eid, model, e))
 }
 
 fn leave(g: &Game, s: &mut State, old: Body) {
     note_last(s, &old);
+    if old.lead {
+        return;
+    }
     let want: Vec<(u32, f32)> = old
         .parts
         .iter()
@@ -327,11 +438,13 @@ fn leave(g: &Game, s: &mut State, old: Body) {
         return;
     }
     if want.is_empty() {
-        write(g, old.store, old.orig.clone());
-        log!("body shape: model {:016x} left, {} value(s) given back", old.model, old.orig.len());
+        if old.held {
+            write(g, old.store, old.orig.clone());
+            log!("body shape: model {:016x} left, {} value(s) given back", old.model, old.orig.len());
+        }
     } else {
-        log!("body shape: model {:016x} left, its {} value(s) kept on it", old.model, want.len());
-        s.away.push(Away { eid: old.eid, model: old.model, store: old.store, orig: old.orig, want });
+        log!("body shape: model {:016x} left, its {} value(s) kept on it{}", old.model, want.len(), if old.held { "" } else { " (the game keeps them until it rebuilds that ped)" });
+        s.away.push(Away { held: old.held, eid: old.eid, model: old.model, store: old.store, orig: old.orig, want });
     }
 }
 
@@ -340,8 +453,13 @@ fn changed(b: &Body) -> Vec<(u32, f32)> {
 }
 
 fn note_last(s: &mut State, b: &Body) {
+    if !b.lead && !b.held {
+        return;
+    }
+    let covered = |k: u32| b.parts.iter().any(|p| p.plus == k || p.minus == k);
+    let mut v: Vec<(u32, f32)> = s.last.iter().filter(|l| l.0 == b.model).flat_map(|l| l.1.iter().copied()).filter(|x| !covered(x.0)).collect();
     s.last.retain(|l| l.0 != b.model);
-    let v = changed(b);
+    v.extend(changed(b));
     if !v.is_empty() {
         s.last.push((b.model, v));
     }
@@ -375,14 +493,25 @@ fn num_of(g: &Game, s: &mut State, key: u64, label: &'static str, hint: &'static
     i
 }
 
-fn enter(g: &Game, s: &mut State, eid: u32, model: u64) -> Result<(), String> {
+fn enter(g: &Game, s: &mut State, eid: u32, model: u64, ent: u64) -> Result<(), String> {
     let store = store_of(g, eid).ok_or(tr("This character's body controls were not found"))?;
     let Some((_, mut d)) = dofs(store) else {
         crate::swap::refused("body shape", &format!("store {store:#x} not readable"));
         return Err(tr("This character's body controls were not found").into());
     };
-    let back = s.away.iter().position(|a| a.eid == eid).map(|i| s.away.remove(i)).filter(|a| a.model == model);
-    let orig = back.map_or_else(Vec::new, |a| a.orig);
+    let npc = picked().is_some();
+    let lead = !npc && lead_played();
+    let held = !npc && !false && lead_char();
+    if lead && !s.leads.contains(&model) {
+        s.leads.push(model);
+    }
+    let orig = if lead {
+        Vec::new()
+    } else {
+        let back = s.away.iter().position(|a| a.eid == eid).map(|i| s.away.remove(i)).filter(|a| a.model == model && a.store == store);
+        back.map_or_else(Vec::new, |a| a.orig)
+    };
+    let cur = d.clone();
     for x in &mut d {
         if let Some(o) = orig.iter().find(|o| o.0 == x.0) {
             x.1 = o.1;
@@ -417,21 +546,27 @@ fn enter(g: &Game, s: &mut State, eid: u32, model: u64) -> Result<(), String> {
         let low = if minus == 0 || (kind == Muscle && game >= 0.0) { 0.0 } else { -100.0 };
         let tested = if minus == 0 { (0.0, 1.0) } else { (-1.0, 1.0) };
         let num = num_of(g, s, u64::from(key), label, tr("A body control of the character you play: 0 is none, the game's own bodies stay within -1 to 1."), low, tested);
-        parts.push(Part { plus, minus, ctl, game, value: game, num });
+        let mine = lead && s.lead_sent.iter().any(|l| l.0 == model && l.1.iter().any(|d| d.0 == plus || d.0 == minus) && (plus != 0 || minus != 0));
+        let value = if lead || held { game } else { frame_value(plus, minus, &cur).unwrap_or(game) };
+        parts.push(Part { plus, minus, ctl, game, value, num, mine });
     }
-    let mut b = Body { eid, model, store, parts, orig, undo: Vec::new(), undo_at: None };
-    if let Some((_, v)) = s.last.iter().find(|l| l.0 == model) {
+    let owner = if lead || held { model } else { own_ped(g, ent) };
+    let mut b = Body { eid, model, store, parts, orig, undo: Vec::new(), undo_at: None, lead, held, owner };
+    if (lead || held)
+        && let Some((_, v)) = s.last.iter().find(|l| l.0 == model)
+    {
         apply(&mut b, &v.clone());
     }
-    log!("body shape: model {model:016x}: {} controls ({} named), {} put back", b.parts.len(), b.parts.iter().filter(|p| p.ctl.is_some()).count(), changed(&b).len());
+    log!("body shape: model {model:016x}{}: {} controls ({} named), {} put back", if lead { " (lead: at the source)" } else if held { " (held)" } else if npc { " (a person near you: one write per change)" } else { " (one write per change)" }, b.parts.len(), b.parts.iter().filter(|p| p.ctl.is_some()).count(), changed(&b).len());
     s.body = Some(b);
     Ok(())
 }
 
 fn apply(b: &mut Body, v: &[(u32, f32)]) {
     for p in &mut b.parts {
-        let x = v.iter().find(|x| x.0 == p.key()).map_or(p.game, |x| x.1);
-        p.put(x);
+        let x = v.iter().find(|x| x.0 == p.key()).map(|x| x.1);
+        p.mine &= x.is_some();
+        p.put(x.unwrap_or(p.game));
     }
 }
 
@@ -468,17 +603,20 @@ fn plan(p: &mut Part, d: &[(u32, f32)], orig: &mut Vec<(u32, f32)>, keep: bool) 
     out
 }
 
-fn sync(g: &Game) -> Result<(), String> {
+fn sync(g: &Game, live: bool) -> Result<(), String> {
     let mut s = S.lock().unwrap();
     let known = s.body.as_ref().map(|b| (b.eid, b.model));
     let found = played(g, known);
-    let same = matches!((&found, &s.body), (Ok((eid, model)), Some(b)) if b.eid == *eid && b.model == *model);
+    let same = matches!((&found, &s.body), (Ok((eid, model, _)), Some(b)) if b.eid == *eid && b.model == *model);
     if !same && let Some(old) = s.body.take() {
         leave(g, &mut s, old);
     }
-    let (eid, model) = found.inspect_err(|e| s.why = e.clone())?;
+    let (eid, model, ent) = found.inspect_err(|e| s.why = e.clone())?;
+    if s.body.as_ref().is_some_and(|b| !b.lead && !b.held && store_of(g, eid) != Some(b.store)) {
+        s.body = None;
+    }
     if s.body.is_none() {
-        enter(g, &mut s, eid, model).inspect_err(|e| s.why = e.clone())?;
+        enter(g, &mut s, eid, model, ent).inspect_err(|e| s.why = e.clone())?;
     } else if let Some(b) = s.body.as_mut()
         && dofs(b.store).is_none()
     {
@@ -487,18 +625,81 @@ fn sync(g: &Game) -> Result<(), String> {
         log!("body shape: store {:#x} -> {store:#x}", b.store);
         b.store = store;
     }
+    if let Some(b) = s.body.as_ref()
+        && !b.held
+        && let Some(live) = store_of(g, eid)
+        && let Some((_, d)) = dofs(live)
+        && ((b.lead && live != b.store) || d.iter().any(|x| x.0 != NEVER && !b.parts.iter().any(|p| p.plus == x.0 || p.minus == x.0)))
+    {
+        let old = s.body.take().unwrap();
+        note_last(&mut s, &old);
+        enter(g, &mut s, eid, model, ent).inspect_err(|e| s.why = e.clone())?;
+        if !old.lead
+            && let Some(b) = s.body.as_mut()
+        {
+            b.orig = old.orig;
+        }
+    }
     let keep = s.keep;
     let b = s.body.as_mut().ok_or(tr("Not available for this character"))?;
     let (_, d) = dofs(b.store).ok_or(tr("This character's body controls were not found"))?;
+    if !b.lead && !b.held && !live {
+        follow(b, &d);
+        return Ok(());
+    }
+    let keep = keep && b.held;
     let mut w = Vec::new();
     for p in &mut b.parts {
         w.extend(plan(p, &d, &mut b.orig, keep));
     }
-    let store = b.store;
+    let (store, model, held, src) = (b.store, b.model, b.held, b.lead.then(|| source(b, keep)));
+    let src = src.map(|mut v| {
+        let gone: Vec<(u32, f32)> = s.last.iter().filter(|l| l.0 == model).flat_map(|l| l.1.iter().flat_map(|&(k, x)| sides_of(k, x))).filter(|d| !v.iter().any(|x| x.0 == d.0)).collect();
+        v.extend(gone);
+        v
+    });
     drop(s);
-    write(g, store, w);
-    hook(g);
+    match src {
+        None if held => {
+            write(g, store, w);
+            hook(g);
+        }
+        None => set_once(g, store, w),
+        Some(v) if live => match lead_source(g, model, Some(v.clone()), None) {
+            Ok(_) => {
+                lead_live(g, model, v, false);
+            }
+            Err(e) => {
+                log!("body shape: lead {model:016x} not at the source ({e}): one write, not held");
+                if let Some(b) = S.lock().unwrap().body.as_mut() {
+                    b.lead = false;
+                }
+                set_once(g, store, w);
+            }
+        },
+        Some(_) => {}
+    }
     Ok(())
+}
+
+fn follow(b: &mut Body, d: &[(u32, f32)]) {
+    let Body { parts, orig, .. } = b;
+    for p in parts.iter_mut() {
+        let Some(v) = frame_value(p.plus, p.minus, d) else { continue };
+        if (v - p.value).abs() > EPS {
+            (p.game, p.value, p.mine) = (v, v, false);
+            orig.retain(|o| o.0 != p.plus && o.0 != p.minus);
+        }
+    }
+}
+
+fn set_once(g: &Game, s: u64, w: Vec<(u32, f32)>) {
+    BASE.store(g.base, Ordering::Relaxed);
+    let n = w.len();
+    if n > 0 {
+        let ok = write_at(g.base, s, w);
+        log!("body shape: {n} value(s) set once in that ped's store, not held: {ok}");
+    }
 }
 
 fn hook(g: &Game) {
@@ -510,10 +711,12 @@ fn hook(g: &Game) {
 fn on_param(g: &Game) {
     let busy = {
         let s = S.lock().unwrap();
-        s.keep || !s.last.is_empty() || !s.away.is_empty() || !s.sizes.is_empty() || s.body.as_ref().is_some_and(|b| !b.orig.is_empty())
+        let held = |m: &u64| !s.leads.contains(m);
+        let lead = s.body.as_ref().is_some_and(|b| b.lead);
+        (s.keep && !lead) || s.last.iter().any(|l| held(&l.0)) || s.away.iter().any(|a| a.held) || s.sizes.iter().any(|x| held(&x.0)) || s.body.as_ref().is_some_and(|b| b.held && !b.orig.is_empty())
     };
     if busy {
-        let _ = sync(g);
+        let _ = sync(g, false);
         hold_away(g);
         hold_size(g);
     }
@@ -521,11 +724,14 @@ fn on_param(g: &Game) {
 
 fn hold_away(g: &Game) {
     let mut s = S.lock().unwrap();
-    if s.away.is_empty() {
+    if !s.away.iter().any(|a| a.held) {
         return;
     }
     let mut jobs = Vec::new();
     s.away.retain(|a| {
+        if !a.held {
+            return true;
+        }
         let Some((_, d)) = dofs(a.store) else { return false };
         let w: Vec<(u32, f32)> = a.want.iter().filter(|(id, v)| d.iter().any(|x| x.0 == *id && (x.1 - v).abs() > EPS)).copied().collect();
         if !w.is_empty() {
@@ -558,15 +764,28 @@ pub fn wet_all(g: &Game, on: bool) -> String {
     set_wet(g.base, if on { ALL_WET } else { 0 })
 }
 
-fn wet(base: u64, on: bool) -> String {
-    set_wet(base, if on { ALL_WET } else { 0 })
+fn set_wet(base: u64, parts: u8) -> String {
+    set_wet_at(base, None, parts)
 }
 
-fn set_wet(base: u64, parts: u8) -> String {
+fn wet_parts_of(e: Option<u64>) -> u8 {
+    match e {
+        None => WET_PARTS.load(Ordering::Relaxed),
+        Some(_) => 0,
+    }
+}
+
+fn set_wet_at(base: u64, ped: Option<u64>, parts: u8) -> String {
     use crate::scriptthread::{PLAYER_PED_ID, native};
+    if ped.is_some() {
+        return tr("Not available for this character").into();
+    }
     let f = |on: bool| u64::from(if on { 1.0f32 } else { 0.0f32 }.to_bits());
     let level = crate::scriptthread::call(move || {
-        let p = native(PLAYER_PED_ID, &[]).map(|r| [r[0], r[1]])?;
+        let p = match ped {
+            Some(e) => Some(crate::scriptthread::handle_of(base, e)).filter(|h| h[0] != 0)?,
+            None => native(PLAYER_PED_ID, &[]).map(|r| [r[0], r[1]])?,
+        };
         let skin = parts & SKIN != 0;
         native(crate::gd::_SET_MESH_WETNESS_LOCKED, &[p[0], p[1], 0])?;
         if skin {
@@ -584,12 +803,16 @@ fn set_wet(base: u64, parts: u8) -> String {
         native(crate::gd::_GET_PED_WETNESS_LEVEL, &p).map(|r| f32::from_bits(r[0] as u32))
     })
     .flatten();
-    log!("body: wet {parts:#x}: level {level:?}");
+    log!("body: wet {parts:#x}{}: level {level:?}", ped.map_or(String::new(), |e| format!(" (ped {e:#x})")));
+    let eid = ped.and_then(|e| read::<u32>(e + crate::gd::PED_ENTITY_ID));
     match level {
+        None if ped.is_some() => tr("That NPC is gone").into(),
         None => tr("No character is played").into(),
         Some(l) => {
-            WET_PARTS.store(parts, std::sync::atomic::Ordering::Relaxed);
-            let on = parts & SKIN != 0;
+            match (ped, eid) {
+                (Some(_), _) => {}
+                (None, _) => WET_PARTS.store(parts, std::sync::atomic::Ordering::Relaxed),
+            }
             let _ = (base, l);
             if parts == 0 { tr("Dry").into() } else { tr("Wet skin").into() }
         }
@@ -619,10 +842,6 @@ fn size_w(ped: u64) -> Option<f32> {
     read::<[f32; 16]>(ped + crate::gd::ENTITY_MATRIX).and_then(|m| size_pair(&m))
 }
 
-fn size_now(ped: u64) -> Option<f32> {
-    size_w(ped).map(|w| 1.0 + w)
-}
-
 fn size_write(ped: u64, w: f32) {
     let mats: Vec<u64> = size_mats(ped).into_iter().filter(|&m| read::<[f32; 16]>(m).and_then(|m| size_pair(&m)).is_some_and(|x| (x - w).abs() > 1e-5)).collect();
     if mats.is_empty() {
@@ -641,13 +860,24 @@ fn size_write(ped: u64, w: f32) {
     log!("body size: {:.3} written to {n} matrices", 1.0 + w);
 }
 
+fn size_now(ped: u64) -> Option<f32> {
+    size_w(ped).map(|w| 1.0 + w)
+}
+
 fn size_ped(g: &Game) -> Option<(u64, u64)> {
+    if let Some(p) = picked() {
+        let (e, _, model) = p.ok()?;
+        return crate::outfit::grown(g, e).then_some((e, model));
+    }
     let ped = crate::game::player_ped(g).ok()?;
     let model = crate::outfit::model_of(ped);
     crate::outfit::grown(g, ped).then_some((ped, model))
 }
 
 fn hold_size(g: &Game) {
+    if false {
+        return;
+    }
     let want = {
         let s = S.lock().unwrap();
         if s.sizes.is_empty() {
@@ -657,6 +887,9 @@ fn hold_size(g: &Game) {
         let Ok(ped) = crate::game::player_ped(g) else { return };
         let model = crate::outfit::model_of(ped);
         let mut s = S.lock().unwrap();
+        if s.leads.contains(&model) {
+            return;
+        }
         let Some(&(_, v)) = s.sizes.iter().find(|x| x.0 == model) else { return };
         if !s.own.iter().any(|o| o.0 == ped && o.1 == model) {
             let Some(w) = size_w(ped) else { return };
@@ -672,16 +905,33 @@ fn own_size(s: &State, ped: u64, model: u64) -> Option<f32> {
     s.own.iter().find(|o| o.0 == ped && o.1 == model).map(|o| 1.0 + o.2).or_else(|| size_now(ped))
 }
 
+fn lead_factor(model: u64) -> Option<f32> {
+    if !S.lock().unwrap().leads.contains(&model) {
+        return None;
+    }
+    None
+}
+
 fn get_size(_: usize) -> Option<f32> {
+    let model = S.lock().unwrap().size_at?.1;
+    if picked().is_none()
+        && let Some(f) = lead_factor(model)
+    {
+        return Some((f * 100.0).round());
+    }
     let s = S.lock().unwrap();
     let (ped, model) = s.size_at?;
     let own = own_size(&s, ped, model)?;
-    let now = s.sizes.iter().find(|x| x.0 == model).map_or(own, |x| x.1);
+    let now = if false { size_now(ped).unwrap_or(own) } else { s.sizes.iter().find(|x| x.0 == model).map_or(own, |x| x.1) };
     Some((now / own * 100.0).round())
 }
 
 fn set_size(g: &Game, _: usize, v: Option<f32>) -> Result<(), String> {
     let (ped, model) = size_ped(g).ok_or(tr("Not available for this character"))?;
+    let npc = picked().is_some();
+    if !npc && !S.lock().unwrap().leads.contains(&model) && lead_played() {
+        S.lock().unwrap().leads.push(model);
+    }
     let mut s = S.lock().unwrap();
     s.size_at = Some((ped, model));
     let own = own_size(&s, ped, model).ok_or(tr("This character's body controls were not found"))?;
@@ -692,18 +942,20 @@ fn set_size(g: &Game, _: usize, v: Option<f32>) -> Result<(), String> {
     }
     let own_w = s.own.iter().find(|o| o.0 == ped && o.1 == model).map_or(own - 1.0, |o| o.2);
     let want = v.map_or(own, |p| (own * p / 100.0).clamp(own, SIZE_MAX.max(own)));
-    s.sizes.retain(|x| x.0 != model);
-    let w = if (want - own).abs() > 1e-4 {
-        s.sizes.push((model, want));
-        want - 1.0
-    } else {
-        own_w
-    };
-    drop(s);
-    size_write(ped, w);
-    hook(g);
-    crate::settings::save();
-    Ok(())
+    {
+        s.sizes.retain(|x| x.0 != model);
+        let w = if (want - own).abs() > 1e-4 {
+            s.sizes.push((model, want));
+            want - 1.0
+        } else {
+            own_w
+        };
+        drop(s);
+        size_write(ped, w);
+        hook(g);
+        crate::settings::save();
+        Ok(())
+    }
 }
 
 fn size_note(_: usize) -> String {
@@ -724,7 +976,7 @@ fn size_num(g: &Game, s: &mut State) -> usize {
 }
 
 fn change(g: &Game, quick: bool, f: impl FnOnce(&mut Body) -> Result<String, String>) -> Result<String, String> {
-    sync(g)?;
+    sync(g, false)?;
     let msg = {
         let mut s = S.lock().unwrap();
         let b = s.body.as_mut().ok_or(tr("Not available for this character"))?;
@@ -743,7 +995,7 @@ fn change(g: &Game, quick: bool, f: impl FnOnce(&mut Body) -> Result<String, Str
         s.body = Some(b);
         msg
     };
-    sync(g)?;
+    sync(g, true)?;
     crate::settings::save();
     Ok(msg)
 }
@@ -799,6 +1051,7 @@ fn set_value(g: &Game, id: usize, v: Option<f32>) -> Result<(), String> {
             let p = b.parts.iter_mut().find(|p| p.key() as usize == id).ok_or(tr("This character's body controls were not found"))?;
             let x = v.unwrap_or(p.game);
             p.put(x);
+            p.mine = v.is_some();
         }
         Ok(String::new())
     })
@@ -827,9 +1080,11 @@ pub const PAGE: usize = 300;
 pub const EVERY: usize = 301;
 pub const FACE: usize = 302;
 pub const FIT: usize = 303;
+const WET_PAGE: usize = 304;
 pub const GROUP: usize = 310;
 pub const SAVED: usize = 320;
-pub const ONE: usize = 330;
+const FACE_PART: usize = 340;
+pub const ONE: usize = 350;
 pub const LAST: usize = 399;
 
 pub const NUM: u64 = 1 << 32;
@@ -852,6 +1107,39 @@ const WET: u64 = 17 << 32;
 const DRY: u64 = 18 << 32;
 const FACE_ROW: u64 = 19 << 32;
 const FIT_ROW: u64 = 20 << 32;
+const WET_PART: u64 = 22 << 32;
+const FACE_PART_ROW: u64 = 24 << 32;
+pub const WHO_ROW: u64 = 26 << 32;
+
+const WET_ROWS: [(&str, u8); 4] = [("Everything", ALL_WET), ("Skin", SKIN), ("Hair", HAIR), ("Clothes", CLOTHES)];
+
+const FACE_PARTS: [(&str, &[&str], Option<usize>, &[&str]); 9] = [
+    ("Head", &["head_", "occ", "throat", "neck_"], None, &["Head"]),
+    ("Eyes", &["eye_"], Some(0), &["Eyes", "Eyelashes"]),
+    ("Eyebrows", &[], Some(1), &["Eyebrows"]),
+    ("Nose", &[], Some(2), &[]),
+    ("Lips", &[], Some(3), &["Teeth"]),
+    ("Jaw", &["jaw_"], Some(4), &[]),
+    ("Chin", &["chin_"], Some(5), &[]),
+    ("Cheeks", &["cheek_"], Some(6), &[]),
+    ("Ears", &["ear_"], Some(7), &[]),
+];
+
+fn face_part_shown(k: usize) -> bool {
+    !FACE_PARTS[k].1.is_empty() || false && FACE_PARTS[k].2.is_some()
+}
+
+pub(crate) fn who_name(g: &Game) -> String {
+    who(g, true).map_or_else(|e| e, |(_, ped, lead)| {
+        let m = crate::outfit::model_of(ped);
+        match crate::swap::played_character() {
+            0x072b_3ff4 if lead => "Jason".into(),
+            0xd058_819f if lead => "Lucia".into(),
+            _ if targeted() => crate::npcs::title(crate::npcs::PERSON),
+            _ => crate::menu::person_name(crate::people::name_by_key(m).unwrap_or("?"), m),
+        }
+    })
+}
 
 fn kind(id: u64) -> u64 {
     id & !0xffff_ffff
@@ -867,7 +1155,7 @@ fn saved_here(s: &State) -> Vec<(usize, String)> {
 
 pub fn rows(g: &Game, tag: usize) -> Vec<(u64, String)> {
     if tag == PAGE || tag == EVERY || (GROUP..GROUP + GROUPS.len()).contains(&tag) {
-        if let Err(why) = sync(g) {
+        if let Err(why) = sync(g, false) {
             crate::swap::refused("body shape", &why);
             return vec![(NONE, why)];
         }
@@ -879,17 +1167,45 @@ pub fn rows(g: &Game, tag: usize) -> Vec<(u64, String)> {
             if s.body.is_none() {
                 return vec![(NONE, s.why.clone())];
             }
-            let size = size_num(g, &mut s);
+            let size = (false || TARGET.lock().unwrap().is_none()).then(|| size_num(g, &mut s));
+            let (angle, phys, tone): (Option<usize>, Option<usize>, Option<usize>) = (None, None, None);
             let Some(b) = s.body.as_ref() else { return Vec::new() };
-            let mut v: Vec<(u64, String)> = std::iter::once(one(NUM | size as u64)).chain(b.parts.iter().filter(|p| p.kind() == Top).map(|p| one(NUM | p.num as u64))).collect();
+            crate::pose::show(b.owner);
+            drop(s);
+            let name = who_name(g);
+            let s = S.lock().unwrap();
+            let Some(b) = s.body.as_ref() else { return Vec::new() };
+            let mut v: Vec<(u64, String)> = std::iter::once((WHO_ROW, name)).chain(size.map(|n| one(NUM | n as u64))).chain(tone.map(|n| one(NUM | n as u64))).chain(b.parts.iter().filter(|p| p.kind() == Top).map(|p| one(NUM | p.num as u64))).chain(angle.map(|n| one(NUM | n as u64))).chain(phys.map(|n| one(NUM | n as u64))).collect();
             let groups: Vec<usize> = (0..GROUPS.len()).filter(|&k| !members(b, k).is_empty()).collect();
             v.extend(groups.into_iter().map(|k| one(GROUP_ROW | k as u64)));
-            v.extend([EVERY_ROW, FACE_ROW, FIT_ROW, RANDOM, UNDO, SAVED_ROW, REMEMBER, KEEP, GAME_ALL, WET, DRY].map(one));
+            let (npc, keeps, held) = (TARGET.lock().unwrap().is_some(), b.lead || b.held, b.held);
+            let shown = |r: &u64| match *r {
+                REMEMBER => keeps,
+                KEEP => held,
+                FACE_ROW | FIT_ROW => !false && !npc,
+                _ => true,
+            };
+            v.extend([EVERY_ROW, FACE_ROW, FIT_ROW, WET, RANDOM, UNDO, SAVED_ROW, REMEMBER, KEEP, GAME_ALL].into_iter().filter(shown).map(one));
             v
         }
+        WET_PAGE => (0..WET_ROWS.len() as u64).map(|k| one(WET_PART | k)).chain([one(DRY)]).collect(),
         FACE | FIT => {
             drop(s);
-            crate::pose::nums(g, tag == FIT).into_iter().map(|i| one(NUM | i as u64)).collect()
+            let nums = crate::pose::nums(g, tag == FIT);
+            if tag == FIT {
+                return nums.into_iter().map(|i| one(NUM | i as u64)).collect();
+            }
+            let mut v: Vec<(u64, String)> = (0..FACE_PARTS.len()).filter(|&k| face_part_shown(k)).map(|k| one(FACE_PART_ROW | k as u64)).collect();
+            v
+        }
+        t if (FACE_PART..FACE_PART + FACE_PARTS.len()).contains(&t) => {
+            drop(s);
+            let (_, prefixes, part, kits) = FACE_PARTS[t - FACE_PART];
+            let bones: Vec<(u64, String)> = crate::pose::nums(g, false).into_iter().filter(|&i| values::num(i).and_then(|n| crate::pose::face_key(n.id)).is_some_and(|k| prefixes.iter().any(|p| k.starts_with(p)))).map(|i| one(NUM | i as u64)).collect();
+            {
+                let _ = (part, kits);
+                bones
+            }
         }
         EVERY => s.body.as_ref().map_or_else(Vec::new, |b| b.parts.iter().map(|p| one(NUM | p.num as u64)).collect()),
         t if (GROUP..GROUP + GROUPS.len()).contains(&t) => {
@@ -905,7 +1221,8 @@ pub fn rows(g: &Game, tag: usize) -> Vec<(u64, String)> {
 
 pub fn back(tag: usize) -> Option<usize> {
     match tag {
-        EVERY | SAVED | FACE | FIT => Some(PAGE),
+        EVERY | SAVED | FACE | FIT | WET_PAGE => Some(PAGE),
+        t if (FACE_PART..FACE_PART + FACE_PARTS.len()).contains(&t) => Some(FACE),
         t if (GROUP..SAVED).contains(&t) => Some(PAGE),
         t if (ONE..=LAST).contains(&t) => Some(SAVED),
         _ => None,
@@ -917,6 +1234,8 @@ pub fn title(tag: usize) -> String {
         EVERY => tr("Every part, one by one").into(),
         FACE => tr("Face shape").into(),
         FIT => tr("Clothes fit").into(),
+        WET_PAGE => tr("Wetness").into(),
+        t if (FACE_PART..FACE_PART + FACE_PARTS.len()).contains(&t) => format!("{}  /  {}", tr("Face shape"), tr(FACE_PARTS[t - FACE_PART].0)),
         t if (GROUP..GROUP + GROUPS.len()).contains(&t) => format!("{}  /  {}", tr("Body shape"), tr(GROUPS[t - GROUP].name)),
         SAVED => tr("Saved shapes").into(),
         t if t >= ONE => S.lock().unwrap().saved.get(t - ONE).map_or(String::new(), |x| x.1.clone()),
@@ -933,6 +1252,8 @@ pub fn label(id: u64, text: &str) -> String {
     let k = low(id);
     match kind(id) {
         NONE => text.to_string(),
+        WHO_ROW => format!("{}\t{text}", tr("Character")),
+        FACE_PART_ROW => format!("{}  \u{25b8}", tr(FACE_PARTS[k.min(FACE_PARTS.len() - 1)].0)),
         GROUP_ROW => format!("{}: {}  \u{25b8}", tr(GROUPS[k].name), s.body.as_ref().map_or(String::new(), |b| level_name(b, k))),
         EVERY_ROW => format!("{}  \u{25b8}", tr("Every part, one by one")),
         RANDOM => tr("Random shape").into(),
@@ -944,8 +1265,13 @@ pub fn label(id: u64, text: &str) -> String {
         REMEMBER => format!("{}: {}", tr("Remember this shape"), if s.remember { "on" } else { "off" }),
         KEEP => format!("{}: {}", tr("Keep this shape"), if s.keep { "on" } else { "off" }),
         GAME_ALL => tr("The game's own values").into(),
-        WET => tr("Wet skin").into(),
+        WET => format!("{}  \u{25b8}", tr("Wetness")),
         DRY => tr("Dry off").into(),
+        WET_PART => {
+            let (name, parts) = WET_ROWS[k.min(WET_ROWS.len() - 1)];
+            let on = wet_parts_of(TARGET.lock().unwrap().map(|t| t.0)) & parts == parts;
+            format!("{}: {}", tr(name), if on { tr("on") } else { tr("off") })
+        }
         FACE_ROW => format!("{}  \u{25b8}{}", tr("Face shape"), if crate::pose::any(false) { "  *" } else { "" }),
         FIT_ROW => format!("{}  \u{25b8}{}", tr("Clothes fit"), if crate::pose::any(true) { "  *" } else { "" }),
         LEVEL => {
@@ -974,9 +1300,9 @@ pub fn hint(id: u64) -> &'static str {
         REMEMBER => "Your shape comes back for this character after a restart (saved)",
         KEEP => "Holds every value as it is now: outfits no longer change the body; off lets the game change it again",
         GAME_ALL => "Every value back to what the game gave this body",
-        WET => "Wet from head to toe, as after a swim; Dry off ends it",
+        WET | WET_PART => "Wet from head to toe, as after a swim; Dry off ends it",
         DRY => "",
-        FACE_ROW => "Head, jaw, chin, cheeks, eyes, ears and neck, one by one",
+        FACE_ROW | FACE_PART_ROW => "Head, jaw, chin, cheeks, eyes, ears and neck, one by one",
         FIT_ROW => "How the clothes sit on the body, shoulder width and arm length",
         LEVEL => "This level over the game's own shape",
         SAVE_NEW => "Saves the shape of now under a name (A keeps the name offered)",
@@ -999,6 +1325,9 @@ pub enum Act {
 pub fn act(id: u64) -> Act {
     match kind(id) {
         NONE => Act::Say(tr("Not available for this character").into()),
+        WHO_ROW => Act::Run,
+        FACE_PART_ROW => Act::Page(FACE_PART + low(id)),
+        WET => Act::Page(WET_PAGE),
         GROUP_ROW => Act::Page(GROUP + low(id)),
         EVERY_ROW => Act::Page(EVERY),
         FACE_ROW => Act::Page(FACE),
@@ -1024,7 +1353,7 @@ pub fn run(g: &Game, id: u64) -> String {
             Ok(tr("Random shape").into())
         }),
         UNDO => {
-            let _ = sync(g);
+            let _ = sync(g, false);
             let mut s = S.lock().unwrap();
             match s.body.as_mut().and_then(|b| b.undo.pop().map(|v| (b, v))) {
                 Some((b, v)) => {
@@ -1036,7 +1365,7 @@ pub fn run(g: &Game, id: u64) -> String {
                     note_last(&mut s, &b);
                     s.body = Some(b);
                     drop(s);
-                    sync(g).map(|_| tr("Undo").to_string())
+                    sync(g, true).map(|_| tr("Undo").to_string())
                 }
                 None => Ok(tr("Nothing to undo").into()),
             }
@@ -1058,15 +1387,30 @@ pub fn run(g: &Game, id: u64) -> String {
                 }
                 s.keep
             };
-            sync(g).map(|_| format!("{}: {}", tr("Keep this shape"), if on { tr("on") } else { tr("off") }))
+            sync(g, true).map(|_| format!("{}: {}", tr("Keep this shape"), if on { tr("on") } else { tr("off") }))
         }
-        WET | DRY => Ok(wet(g.base, kind(id) == WET)),
-        GAME_ALL => change(g, false, |b| {
-            for p in &mut b.parts {
-                p.value = p.game;
+        WHO_ROW => Ok(who_name(g)),
+        DRY => Ok(set_wet_at(g.base, TARGET.lock().unwrap().map(|t| t.0), 0)),
+        WET_PART => {
+            let e = TARGET.lock().unwrap().map(|t| t.0);
+            let parts = WET_ROWS[k.min(WET_ROWS.len() - 1)].1;
+            let now = wet_parts_of(e);
+            Ok(set_wet_at(g.base, e, if now & parts == parts { now & !parts } else { now | parts }))
+        }
+        GAME_ALL => {
+            {
+                let mut s = S.lock().unwrap();
+                if let Some(m) = s.body.as_ref().filter(|b| b.lead || b.held).map(|b| b.model) {
+                    s.last.retain(|l| l.0 != m);
+                }
             }
-            Ok(tr("The game's own values").into())
-        }),
+            change(g, false, |b| {
+                for p in &mut b.parts {
+                    (p.value, p.mine) = (p.game, false);
+                }
+                Ok(tr("The game's own values").into())
+            })
+        }
         LEVEL => {
             let (gk, j) = (k >> 8, k & 0xff);
             let (name, a) = GROUPS[gk].looks[j];
@@ -1086,7 +1430,7 @@ pub fn run(g: &Game, id: u64) -> String {
             }
         }
         OVER => {
-            let _ = sync(g);
+            let _ = sync(g, false);
             let mut s = S.lock().unwrap();
             let now = s.body.as_ref().map(changed);
             match (now, s.saved.get_mut(k)) {
@@ -1104,7 +1448,7 @@ pub fn run(g: &Game, id: u64) -> String {
 }
 
 pub fn save_new(g: &Game, name: &str, default: &str) -> String {
-    if let Err(e) = sync(g) {
+    if let Err(e) = sync(g, false) {
         return e;
     }
     let name: String = name.chars().filter(|c| !c.is_control() && !"|=;".contains(*c)).collect();
@@ -1115,6 +1459,34 @@ pub fn save_new(g: &Game, name: &str, default: &str) -> String {
     drop(s);
     crate::settings::save();
     format!("{name}: {}", tr("saved"))
+}
+
+pub fn cam_part(tag: usize, id: u64) -> Option<&'static str> {
+    if !(PAGE..=LAST).contains(&tag) {
+        return None;
+    }
+    let n = values::num(low(id)).map(|n| n.id);
+    Some(match (tag, kind(id)) {
+        (FIT, _) | (_, FIT_ROW) => "torso",
+        (t, _) if (FACE_PART..FACE_PART + FACE_PARTS.len()).contains(&t) => match FACE_PARTS[t - FACE_PART].0 {
+            "Eyes" | "Eyebrows" | "Ears" => "eyes",
+            _ => "face",
+        },
+        (FACE, NUM) => match n.and_then(crate::pose::face_key) {
+            Some(k) if k.starts_with("eye") || k.starts_with("ear") => "eyes",
+            _ => "face",
+        },
+        (FACE, _) | (_, FACE_ROW) => "face",
+        (_, NUM) => match n {
+            Some(i) => match CONTROLS.iter().find(|c| c.0 as usize == i).map(|c| c.2) {
+                Some("Breast height" | "Breasts" | "Cleavage") => "chest",
+                Some("Penis size" | "Penis width" | "Scrotum") => "pelvis",
+                _ => "body",
+            },
+            _ => "body",
+        },
+        _ => "body",
+    })
 }
 
 pub fn delete(k: usize) -> String {
@@ -1145,6 +1517,7 @@ fn random(b: &mut Body) {
     let (fat, muscle, butt, breasts) = (r(-0.4, 1.2), r(-0.2, 1.0), r(-0.4, 1.4), r(-0.6, 1.0));
     for p in &mut b.parts {
         p.put(p.game);
+        p.mine = false;
     }
     set_amount(b, 2, fat);
     set_amount(b, 1, muscle);
@@ -1176,6 +1549,12 @@ pub fn to_settings() -> String {
         for (m, v) in &s.sizes {
             t += &format!("shape_size.{m:016x}={v:.3}\n");
         }
+        for (m, v) in &s.scales {
+            t += &format!("shape_scale.{m:016x}={v:.4}\n");
+        }
+    }
+    if !s.leads.is_empty() {
+        t += &format!("shape_leads={}\n", s.leads.iter().map(|m| format!("{m:016x}")).collect::<Vec<_>>().join(","));
     }
     for (i, (m, name, v)) in s.saved.iter().enumerate() {
         t += &format!("shape_saved.{i}={m:016x}|{name}|{}\n", values_text(v));
@@ -1203,6 +1582,18 @@ pub fn from_settings(g: &Game, text: &str) {
             }
         }
     }
+    for m in get("shape_leads").unwrap_or("").split(',').filter_map(|m| u64::from_str_radix(m.trim(), 16).ok()) {
+        if !s.leads.contains(&m) {
+            s.leads.push(m);
+        }
+    }
+    if s.remember {
+        for (m, v) in text.lines().filter_map(|l| l.strip_prefix("shape_scale.")?.split_once('=')).filter_map(|(m, v)| Some((u64::from_str_radix(m, 16).ok()?, v.trim().parse::<f32>().ok()?))) {
+            if v.is_finite() && (1.0..=2.0).contains(&v) && !s.scales.iter().any(|x| x.0 == m) {
+                s.scales.push((m, v));
+            }
+        }
+    }
     let mut saved: Vec<(usize, (u64, String, Vec<(u32, f32)>))> = text
         .lines()
         .filter_map(|l| l.strip_prefix("shape_saved.")?.split_once('='))
@@ -1216,13 +1607,13 @@ pub fn from_settings(g: &Game, text: &str) {
     if s.body.as_ref().is_some_and(|b| b.orig.is_empty() && changed(b).is_empty()) {
         s.body = None;
     }
-    let busy = s.keep || !s.last.is_empty();
-    let sized = !s.sizes.is_empty();
+    let busy = s.keep || s.last.iter().any(|l| !s.leads.contains(&l.0));
+    let sized = s.sizes.iter().any(|x| !s.leads.contains(&x.0));
     drop(s);
     if busy {
-        let _ = sync(g);
+        let _ = sync(g, false);
     }
-    if sized {
+    if sized && !false {
         hold_size(g);
         hook(g);
     }
@@ -1230,14 +1621,22 @@ pub fn from_settings(g: &Game, text: &str) {
 
 pub fn reset(g: &Game) {
     S.lock().unwrap().keep = false;
-    if !S.lock().unwrap().sizes.is_empty() {
+    if !S.lock().unwrap().sizes.is_empty() || !S.lock().unwrap().scales.is_empty() {
         let _ = set_size(g, SIZE_NUM, None);
-        S.lock().unwrap().sizes.clear();
+        let mut s = S.lock().unwrap();
+        s.sizes.clear();
+        s.scales.clear();
     }
     if S.lock().unwrap().body.is_some() {
+        {
+            let mut s = S.lock().unwrap();
+            if let Some(m) = s.body.as_ref().map(|b| b.model) {
+                s.last.retain(|l| l.0 != m);
+            }
+        }
         let _ = change(g, false, |b| {
             for p in &mut b.parts {
-                p.value = p.game;
+                (p.value, p.mine) = (p.game, false);
             }
             Ok(String::new())
         });
@@ -1245,19 +1644,30 @@ pub fn reset(g: &Game) {
 }
 
 pub fn remove() {
+    let sent: Vec<u64> = S.lock().unwrap().lead_sent.iter().map(|x| x.0).collect();
+    let _ = sent;
     let (b, away, own) = {
         let mut s = S.lock().unwrap();
-        (s.body.take(), std::mem::take(&mut s.away), std::mem::take(&mut s.own))
+        (s.body.take().filter(|b| !b.lead), std::mem::take(&mut s.away), std::mem::take(&mut s.own))
     };
     let base = BASE.load(Ordering::Relaxed);
+    let mine = |eid: u32, store: u64| crate::locate::find_game().is_some_and(|g| store_of(&g, eid) == Some(store));
+    let kept = |store: u64, orig: Vec<(u32, f32)>, want: &[(u32, f32)]| -> Vec<(u32, f32)> {
+        let Some((_, d)) = dofs(store) else { return Vec::new() };
+        orig.into_iter().filter(|o| want.iter().find(|w| w.0 == o.0).is_some_and(|w| d.iter().any(|x| x.0 == o.0 && (x.1 - w.1).abs() <= EPS))).collect()
+    };
     if let Some(b) = b
         && base != 0
         && dofs(b.store).is_some()
     {
-        write_at(base, b.store, b.orig);
+        let back = if b.held { b.orig.clone() } else if mine(b.eid, b.store) { kept(b.store, b.orig.clone(), &source(&b, false)) } else { Vec::new() };
+        let n = back.len();
+        let ok = write_at(base, b.store, back);
+        log!("body shape: unload: {n} value(s) given back: {ok}");
     }
     for a in away.into_iter().filter(|a| base != 0 && dofs(a.store).is_some()) {
-        write_at(base, a.store, a.orig);
+        let back = if a.held { a.orig } else if mine(a.eid, a.store) { kept(a.store, a.orig, &a.want) } else { Vec::new() };
+        write_at(base, a.store, back);
     }
     for (ped, model, v) in own {
         if crate::outfit::model_of(ped) == model {
@@ -1272,8 +1682,10 @@ pub fn remove() {
 pub fn english() -> Vec<&'static str> {
     let mut v: Vec<&'static str> = CONTROLS.iter().map(|c| c.2).filter(|n| !n.is_empty()).collect();
     v.extend(GROUPS.iter().flat_map(|g| [g.name, g.hint].into_iter().chain(g.looks.iter().map(|l| l.0))));
-    v.extend([NONE, GROUP_ROW, EVERY_ROW, RANDOM, UNDO, SAVED_ROW, REMEMBER, KEEP, GAME_ALL, WET, DRY, FACE_ROW, FIT_ROW, LEVEL, SAVE_NEW, SHAPE, USE, OVER, DELETE].map(hint));
-    v.extend(["Face shape", "Clothes fit"]);
+    v.extend([NONE, GROUP_ROW, EVERY_ROW, RANDOM, UNDO, SAVED_ROW, REMEMBER, KEEP, GAME_ALL, WET, DRY, FACE_ROW, FIT_ROW, LEVEL, SAVE_NEW, SHAPE, USE, OVER, DELETE, WET_PART].map(hint));
+    v.extend(FACE_PARTS.map(|p| p.0));
+    v.extend(WET_ROWS.map(|w| w.0));
+    v.extend(["Face shape", "Clothes fit", "Wetness", "Character"]);
     v.extend(crate::pose::english());
     v
 }
@@ -1283,7 +1695,16 @@ mod tests {
     use super::*;
 
     fn part(plus: u32, minus: u32, game: f32, value: f32) -> Part {
-        Part { plus, minus, ctl: None, game, value, num: 0 }
+        Part { plus, minus, ctl: None, game, value, num: 0, mine: false }
+    }
+
+    #[test]
+    fn follow_takes_the_games_rebuild_and_keeps_what_is_still_ours() {
+        let mut b = Body { eid: 1, model: 2, store: 3, parts: vec![part(0x10, 0x11, 0.0, 0.8), part(0x20, 0, 0.0, 0.6)], orig: vec![(0x10, 0.0), (0x11, 0.0), (0x20, 0.0)], undo: Vec::new(), undo_at: None, lead: false, held: false, owner: 0 };
+        follow(&mut b, &[(0x10, 0.8), (0x11, 0.0), (0x20, 0.1)]);
+        assert_eq!((b.parts[0].game, b.parts[0].value), (0.0, 0.8), "still ours: kept, with the game's value it had");
+        assert_eq!((b.parts[1].game, b.parts[1].value), (0.1, 0.1), "rebuilt: the game's now");
+        assert_eq!(b.orig, vec![(0x10, 0.0), (0x11, 0.0)], "nothing to give back for a value the game set again");
     }
 
     #[test]

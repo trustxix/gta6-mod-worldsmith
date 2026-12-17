@@ -30,7 +30,7 @@ const ERASE_REQUEST: u64 = crate::gd::ERASE_REQUEST;
 const P_6CE05783: u64 = crate::gd::P_6CE05783;
 const INPUT_LISTS: u64 = crate::gd::INPUT_LISTS;
 const P_57F51F3E: u64 = crate::gd::P_57F51F3E;
-const OWNER: u64 = 0x5753_4D54;
+pub(crate) const OWNER: u64 = 0x5753_4D54;
 
 fn base() -> u64 {
     crate::scriptthread::game_base()
@@ -110,6 +110,11 @@ pub fn remember_cam(cam: u64) {
     v.push(cam);
     let s = v.iter().map(|c| format!("{c:x}")).collect::<Vec<_>>().join(",");
     unsafe { std::env::set_var(OUR_CAMS, s) };
+}
+
+pub fn forget_cam(cam: u64) {
+    let v: Vec<String> = our_cams().into_iter().filter(|&c| c != cam).map(|c| format!("{c:x}")).collect();
+    unsafe { std::env::set_var(OUR_CAMS, v.join(",")) };
 }
 
 pub fn drop_cams() {

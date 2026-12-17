@@ -382,6 +382,11 @@ pub fn dress_person(g: &Game, e: u64) -> Option<&'static str> {
     })
 }
 
+pub fn worn_of(g: &Game, e: u64, kits: &[u32]) -> String {
+    let w = worn(g, e, true);
+    format!("{} kits; {}", w.len(), kits.iter().map(|k| format!("{k:08x}:{}", u8::from(w.iter().any(|x| x.0 == *k)))).collect::<Vec<_>>().join(" "))
+}
+
 pub fn dress_me() {
     *DRESSING.lock().unwrap() = None;
 }
@@ -895,6 +900,12 @@ fn refill(g: &Game, e: u64, ped: [u64; 2], before: &[(u32, u32, u32)]) {
     }
 }
 
+pub fn undress_again(g: &Game) {
+    let Some((e, ped, _)) = target(g, true) else { return };
+    let worn = strip_me(g, e, ped);
+    crate::log!("outfit: {} pieces off you again after the game dressed you", worn.len());
+}
+
 static GUARDS_BARE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn guards_bare() -> bool {
@@ -1020,6 +1031,21 @@ fn tone(g: &Game, e: u64) -> u32 {
 fn kit_tag(d: u64, key: u32) -> u32 {
     let (Some(at), Some(n)) = (read::<u64>(d + crate::gd::P_3AB79476), read::<u16>(d + crate::gd::P_B39A79EE)) else { return 0 };
     (0..u64::from(n.min(16))).find(|i| read::<u32>(at + i * crate::gd::P_28549481) == Some(key)).and_then(|i| read::<u64>(at + i * crate::gd::P_28549481 + crate::gd::P_9A84F8CA)).and_then(read::<u32>).unwrap_or(0)
+}
+
+pub fn tone_dump(g: &Game, e: u64, kits: &[u32]) -> String {
+    let base = g.base;
+    let ks = kits.to_vec();
+    let kt = crate::gamethread::call(move || ks.iter().map(|&k| {
+        let d = unsafe { std::mem::transmute::<u64, unsafe extern "system" fn(u64, u64) -> u64>(base + KIT_DEF)(0, u64::from(k)) };
+        (k, if d == 0 { u32::MAX } else { kit_tag(d, TONE) })
+    }).collect::<Vec<_>>()).unwrap_or_default();
+    format!("ped {:08x}; kits {:08x?}", tone(g, e), kt)
+}
+
+pub fn wear(g: &Game, kit: u32, var: u32) -> String {
+    let Some((_, ped, _)) = target(g, true) else { return tr("No character is played").into() };
+    format!("{} on", dress(g, ped, &[(kit, var)]))
 }
 
 static HELD: Mutex<Vec<(u64, [u64; 2])>> = Mutex::new(Vec::new());

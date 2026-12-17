@@ -76,14 +76,27 @@ pub(crate) fn story_character(p: [u64; 2]) -> bool {
     native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &p).filter(|r| r[0] != 0).and_then(|i| native(GET_PERSCHAR_INFO_HASH, &[i[0], i[1]])).is_some_and(|r| r[0] as u32 != 0)
 }
 
-fn become_ped(me: [u64; 2], p: [u64; 2]) -> bool {
+fn become_ped(me: [u64; 2], p: [u64; 2], moves: bool) -> bool {
+    let style = if moves && yes(IS_PED_HUMAN, &p) { native(crate::gd::_GET_PED_BRAWLING_STYLE, &me).map_or(0, |r| r[0] as u32) } else { 0 };
     let side = crate::scriptthread::v3([1.5, 0.0, 0.0]);
     if let Some(w) = native(GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS, &[me[0], me[1], side[0], side[1]]) {
         native(SET_ENTITY_COORDS, &[p[0], p[1], w[0], w[1], 0, 1, 1, 0, u64::from((-1.0f32).to_bits())]);
     }
     let player = native(GET_PLAYER_INDEX, &[]).map_or(0, |r| r[0]);
     native(CHANGE_PLAYER_TO_PED, &[player, p[0], p[1], 0, 0, 0]);
-    native(PLAYER_PED_ID, &[]).is_some_and(|r| [r[0], r[1]] == p)
+    let ok = native(PLAYER_PED_ID, &[]).is_some_and(|r| [r[0], r[1]] == p);
+    if ok && style != 0 {
+        native(crate::gd::_SET_PED_BRAWLING_STYLE, &[p[0], p[1], u64::from(style)]);
+        log!("swap: moves {style:08x} given to the person played");
+    }
+    ok
+}
+
+pub(crate) fn partner_ped() -> Option<(u32, [u64; 2])> {
+    let partner = native(GET_PARTNER_CHARACTER_HASH, &[])?[0] as u32;
+    let e = native(QUERY_PERSCHAR_INDEX_FROM_HASH, &[u64::from(partner)]).filter(|r| r[0] != 0)?;
+    let p = native(GET_PERSCHAR_PED_INDEX, &[e[0], e[1]]).map(|r| [r[0], r[1]]).filter(|p| p[0] != 0 && yes(DOES_ENTITY_EXIST, p))?;
+    Some((partner, p))
 }
 
 pub fn switch_lead() -> String {
@@ -95,10 +108,16 @@ pub fn switch_lead() -> String {
         if let Some(why) = busy(me) {
             return Some(why.to_string());
         }
-        let partner = native(GET_PARTNER_CHARACTER_HASH, &[])?[0] as u32;
-        let e = native(QUERY_PERSCHAR_INDEX_FROM_HASH, &[u64::from(partner)]).filter(|r| r[0] != 0)?;
-        let p = native(GET_PERSCHAR_PED_INDEX, &[e[0], e[1]]).map(|r| [r[0], r[1]]).filter(|p| p[0] != 0 && yes(DOES_ENTITY_EXIST, p))?;
-        let ok = become_ped(me, p);
+        let (partner, p) = partner_ped()?;
+        if p == me {
+            return Some(tr("a switch is already going on").to_string());
+        }
+        let was = native(GET_PLAYER_INDEX, &[]).and_then(|pl| native(crate::gd::_GET_PLAYER_CHARACTER_HASH, &[pl[0]])).map_or(0, |r| r[0] as u32);
+        let ok = become_ped(me, p, false);
+        if ok && was != 0 && was != partner {
+            native(crate::gd::_SET_PARTNER_PLAYER_CHARACTER_HASH, &[u64::from(was)]);
+            native(crate::gd::_SET_PARTNER_PLAYER_PED, &me);
+        }
         log!("swap: lead switch to {partner:#x}: {ok}");
         Some(if ok { tr("switched").to_string() } else { tr("the game refused it").to_string() })
     })
@@ -116,6 +135,12 @@ pub fn play_nearest(g: &Game) -> String {
 
 pub fn play_from(g: &Game, near: Vec<u64>, none: &str) -> String {
     let base = g.base;
+    let n = near.len();
+    let near: Vec<u64> = near.into_iter().filter(|&e| crate::people::no_child(crate::outfit::model_of(e)).is_ok()).collect();
+    if near.is_empty() && n > 0 {
+        refused("play as", "a child's model");
+        return tr("Not available for this character").into();
+    }
     let last = crate::people::LAST.lock().unwrap().map_or(0, |h| h[1]);
     let r = crate::scriptthread::call(move || {
         let me = native(PLAYER_PED_ID, &[]).map(|r| [r[0], r[1]])?;
@@ -127,7 +152,7 @@ pub fn play_from(g: &Game, near: Vec<u64>, none: &str) -> String {
         let p = *live.first()?;
         let kind = native(crate::gd::GET_ENTITY_POPULATION_TYPE, &p).map(|r| r[0] as u32);
         log!("swap: play as: population type {kind:?}, story {}", story_character(p));
-        Some(if become_ped(me, p) { Ok(me) } else { Err(tr("the game refused it").to_string()) })
+        Some(if become_ped(me, p, true) { Ok(me) } else { Err(tr("the game refused it").to_string()) })
     })
     .flatten();
     match r {
@@ -146,7 +171,11 @@ pub fn play_as(g: &Game, key: u64, name: &str) -> String {
         refused(name, "playing someone else already");
         return tr("go back to yourself first").into();
     }
-    play_spawned(g, name, |g| crate::people::spawn_story(g, key))
+    if let Err(e) = crate::people::no_child(key) {
+        refused(name, "a child's model");
+        return e.into();
+    }
+    play_spawned(g, name, |g| crate::people::spawn_beside(g, key))
 }
 
 pub fn play_animal(g: &Game, key: u64, name: &str) -> String {
@@ -164,6 +193,10 @@ pub fn play_animal(g: &Game, key: u64, name: &str) -> String {
 }
 
 pub fn become_model(g: &Game, key: u64, outfit: u32, name: &str) -> String {
+    if let Err(e) = crate::people::no_child(key) {
+        refused(name, "a child's model");
+        return e.into();
+    }
     if is_borrowed() {
         let r = back_to_me();
         if is_borrowed() {
@@ -370,7 +403,7 @@ fn play_spawned(g: &Game, name: &str, spawn: impl FnOnce(&Game) -> Result<[u64; 
         if let Some(why) = busy(me) {
             return Some(Err(why));
         }
-        Some(if become_ped(me, p) { Ok(me) } else { Err(tr("the game refused it")) })
+        Some(if become_ped(me, p, true) { Ok(me) } else { Err(tr("the game refused it")) })
     })
     .flatten();
     match r {
@@ -387,6 +420,10 @@ fn play_spawned(g: &Game, name: &str, spawn: impl FnOnce(&Game) -> Result<[u64; 
             why.into()
         }
     }
+}
+
+pub(crate) fn own_body() -> Option<[u64; 2]> {
+    *ORIGINAL.lock().unwrap()
 }
 
 pub fn is_borrowed() -> bool {
@@ -407,7 +444,7 @@ pub fn back_to_me() -> String {
         if let Some(why) = busy(me) {
             return Some(Err(why));
         }
-        Some(if become_ped(me, own) { Ok(()) } else { Err(tr("the game refused it")) })
+        Some(if become_ped(me, own, false) { Ok(()) } else { Err(tr("the game refused it")) })
     })
     .flatten();
     match r {

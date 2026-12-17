@@ -17,9 +17,9 @@ const GET_MS_PER_GAME_MINUTE: u64 = crate::gd::GET_MS_PER_GAME_MINUTE;
 const SET_MS_PER_GAME_MINUTE: u64 = crate::gd::SET_MS_PER_GAME_MINUTE;
 const RESET_MS_PER_GAME_MINUTE: u64 = crate::gd::RESET_MS_PER_GAME_MINUTE;
 const SET_RAIN: u64 = crate::gd::SET_RAIN;
+const RAIN_NONE: f32 = -0.01;
 const SET_WIND_SPEED: u64 = crate::gd::SET_WIND_SPEED;
 const FORCE_LIGHTNING_FLASH: u64 = crate::gd::FORCE_LIGHTNING_FLASH;
-const RAIN_NONE: f32 = -0.01;
 pub const GAME_HOUR_S: f32 = 300.0;
 
 static CLOCK: AtomicU32 = AtomicU32::new(12 << 8);
@@ -193,7 +193,7 @@ pub fn lightning() -> String {
 }
 
 pub fn reset(g: &Game) {
-    for k in [2, 6, 7] {
+    for k in [2, 6, 7, 8, 9, 10] {
         if get(k).is_some() {
             let _ = set(g, k, None);
         }

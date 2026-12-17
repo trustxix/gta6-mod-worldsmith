@@ -55,6 +55,8 @@ pub const MENU_SPEED: usize = 38;
 pub const TRAIN_REACH: usize = 39;
 pub const MENU_SCALE: usize = 40;
 pub const MENU_OPACITY: usize = 43;
+pub const SKY_MORE: usize = 44;
+pub const SPEED_VIGNETTE: usize = 47;
 
 const fn plain(key: &'static str, label: &'static str, hint: &'static str, unit: &'static str, default: f32, tested: (f32, f32), limits: (f32, f32), whole: bool, step: f32, id: usize) -> Num {
     Num {
@@ -135,7 +137,7 @@ const fn jiggle(key: &'static str, label: &'static str, hint: &'static str, test
     }
 }
 
-pub const BUILTIN: [Num; 44] = [
+pub const BUILTIN: [Num; 48] = [
     Num {
         key: "fly",
         label: "Noclip / fly speed",
@@ -248,6 +250,7 @@ pub const BUILTIN: [Num; 44] = [
         get: |_| Some(crate::speed::MENU.get()),
         set: |_, _, v| {
             crate::speed::MENU.put(v.unwrap_or(BUILTIN[MENU_SPEED].default));
+            crate::speed::apply();
             Ok(())
         },
     },
@@ -330,6 +333,29 @@ pub const BUILTIN: [Num; 44] = [
         set: |_, _, v| {
             crate::menu::OPACITY.put(v.unwrap_or(100.0).clamp(30.0, 100.0));
             crate::log!("menu: opacity set {}", crate::menu::OPACITY.get());
+            Ok(())
+        },
+    },
+    sky("Snow", "", "", 1.0, (0.0, 1.0), (0.0, 1.0), false, 0.1, true, 8),
+    sky("Wind direction", "The wind blows toward this compass heading: 0 north, 90 east, 180 south, 270 west.", "°", 0.0, (0.0, 359.0), (0.0, 359.0), true, 15.0, true, 9),
+    sky("Wetness", "", "", 1.0, (0.0, 1.0), (0.0, 1.0), false, 0.1, true, 10),
+    Num {
+        key: "",
+        label: "Speed vignette",
+        hint: "From this speed the screen edges darken while you move fast; full 55 mph later.",
+        unit: " mph",
+        default: 15.0,
+        tested: (0.0, 300.0),
+        limits: (0.0, 1000.0),
+        whole: true,
+        step: 5.0,
+        game: true,
+        signed: false,
+        note: |_| String::new(),
+        id: 0,
+        get: |_| crate::toggles::speed_vignette(),
+        set: |_, _, v| {
+            crate::toggles::set_speed_vignette(v);
             Ok(())
         },
     },
@@ -456,6 +482,9 @@ pub fn text(n: &Num, v: Option<f32>) -> String {
 }
 
 pub fn shown(i: usize) -> String {
+    if let Some(&(_, v)) = SHOWN.lock().unwrap().iter().find(|x| x.0 == i) {
+        return num(i).map_or(String::new(), |n| text(&n, v));
+    }
     num(i).map_or(String::new(), |n| text(&n, (n.get)(n.id)))
 }
 
@@ -501,11 +530,60 @@ fn put(g: &Game, i: usize, v: Option<f32>) -> String {
     format!("{}: {}{tail}", label(&n), shown(i))
 }
 
+static SHOWN: Mutex<Vec<(usize, Option<f32>)>> = Mutex::new(Vec::new());
+static TARGETS: Mutex<Vec<(usize, Option<f32>)>> = Mutex::new(Vec::new());
+static APPLYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static APPLIERS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
 pub fn more(g: &Game, i: usize, up: bool) -> String {
     let Some(n) = num(i) else { return String::new() };
-    let now = (n.get)(n.id).unwrap_or(n.default);
+    let shown_now = SHOWN.lock().unwrap().iter().find(|x| x.0 == i).map(|x| x.1);
+    let now = shown_now.unwrap_or_else(|| (n.get)(n.id)).unwrap_or(n.default);
     let s = step(i);
-    put(g, i, Some(if up { now + s } else { now - s }))
+    let v = if up { now + s } else { now - s };
+    let v = if n.whole { v.round() } else { (v * 100.0).round() / 100.0 };
+    let v = Some(v.clamp(n.limits.0, n.limits.1));
+    {
+        let mut sh = SHOWN.lock().unwrap();
+        sh.retain(|x| x.0 != i);
+        sh.push((i, v));
+        let mut p = TARGETS.lock().unwrap();
+        p.retain(|x| x.0 != i);
+        p.push((i, v));
+    }
+    if !APPLYING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let g = *g;
+        let t = std::thread::spawn(move || {
+            loop {
+                let next = {
+                    let mut p = TARGETS.lock().unwrap();
+                    if p.is_empty() {
+                        APPLYING.store(false, std::sync::atomic::Ordering::SeqCst);
+                        break;
+                    }
+                    p.remove(0)
+                };
+                let r = crate::guard("value apply", || put(&g, next.0, next.1));
+                if !TARGETS.lock().unwrap().iter().any(|x| x.0 == next.0) {
+                    SHOWN.lock().unwrap().retain(|x| x.0 != next.0);
+                }
+                crate::log!("menu: {r}");
+                crate::menu::set_status(r);
+            }
+        });
+        let mut a = APPLIERS.lock().unwrap();
+        a.retain(|h| !h.is_finished());
+        a.push(t);
+    }
+    format!("{}: {}", label(&n), shown(i))
+}
+
+pub fn stop() {
+    TARGETS.lock().unwrap().clear();
+    for t in std::mem::take(&mut *APPLIERS.lock().unwrap()) {
+        let _ = t.join();
+    }
+    SHOWN.lock().unwrap().clear();
 }
 
 pub fn reset(g: &Game, i: usize) -> String {

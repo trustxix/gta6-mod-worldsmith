@@ -16,9 +16,44 @@ static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 
 static BASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+fn slot() -> Option<u64> {
+    const READ: [u8; 9] = [0x65, 0x48, 0x8b, 0x04, 0x25, 0x58, 0, 0, 0];
+    static SLOT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    let base = crate::scriptthread::game_base();
+    if base == 0 {
+        return None;
+    }
+    *SLOT.get_or_init(|| {
+        let site = base + crate::gd::P_65A68257;
+        let b: [u8; 9] = read(site)?;
+        let at = if b == READ {
+            return Some(0);
+        } else if b[0] == 0xe8 {
+            (site + 5).wrapping_add(i64::from(i32::from_le_bytes(b[1..5].try_into().ok()?)) as u64)
+        } else {
+            return None;
+        };
+        let s: [u8; 17] = read(at)?;
+        let d = if s[..9] != READ {
+            None
+        } else if s[9] == 0xc3 {
+            Some(0)
+        } else if s[9..12] == [0x48, 0x8d, 0x80] && s[16] == 0xc3 {
+            Some(i64::from(i32::from_le_bytes(s[12..16].try_into().ok()?)) as u64)
+        } else {
+            None
+        };
+        crate::dlog!("scriptspawn: TLS slot offset {d:x?} (site {:02x?})", &b[..5]);
+        d
+    })
+}
+
 fn block() -> u64 {
     let t: u64;
     unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) t) };
+    if let Some(d) = slot() {
+        return read::<u64>(t.wrapping_add(d)).unwrap_or(0);
+    }
     let base = BASE.load(std::sync::atomic::Ordering::Relaxed);
     let game = |p: u64| base != 0 && p > base && p < base + 0x1000_0000;
     (0..64u64)
@@ -30,6 +65,17 @@ fn block() -> u64 {
 fn program() -> u64 {
     let Some(ctx) = read::<u64>(block() + crate::gd::P_8BB53850).filter(|&c| c != 0) else { return 0 };
     let Some(f) = read::<u64>(ctx).and_then(|vt| read::<u64>(vt + crate::gd::P_C7B239FA)) else { return 0 };
+    static TEXT: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
+    let (lo, hi) = match TEXT.get() {
+        Some(&t) => t,
+        None => match crate::natives::text_range(BASE.load(std::sync::atomic::Ordering::Relaxed)) {
+            Some(t) => *TEXT.get_or_init(|| t),
+            None => return 0,
+        },
+    };
+    if !(lo..hi).contains(&f) {
+        return 0;
+    }
     let f: unsafe extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(f) };
     unsafe { f(ctx) }
 }
@@ -108,6 +154,29 @@ fn create(g: &Game, cell0: impl FnOnce() -> u64 + Send + 'static, pos: [f32; 3],
     })
 }
 
+thread_local! {
+    static THROUGH_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+static STALE: std::sync::Mutex<Vec<(u64, [u64; 4])>> = std::sync::Mutex::new(Vec::new());
+
+fn sweep(base: u64, thread: u64) {
+    let mut v = STALE.lock().unwrap();
+    let before = v.len();
+    v.retain(|(t, holder)| {
+        if *t != thread || crate::mem::read_bytes(resolve(holder[0] as u32), 0x40).is_some_and(|q| q[0x12] != 5) {
+            return true;
+        }
+        let mut h = *holder;
+        let unpin: unsafe extern "system" fn(*mut u64) = unsafe { std::mem::transmute(base + UNPIN) };
+        unsafe { unpin(h.as_mut_ptr()) };
+        false
+    });
+    if v.len() != before {
+        log!("scriptspawn: {} late task(s) let go, {} still running", before - v.len(), v.len());
+    }
+}
+
 pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOnce(u32) -> Vec<u64> + Send + 'static) -> Option<([u64; 2], u64)> {
     let base = g.base;
     BASE.store(base, std::sync::atomic::Ordering::Relaxed);
@@ -127,19 +196,21 @@ pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOn
         if holder[0] as u32 == 0 {
             return Err(tr("Not done"));
         }
-        Ok(holder)
+        Ok((holder, resolve(holder[0] as u32)))
     });
-    let (holder, thread) = match started {
+    let ((holder, at), thread) = match started {
         Some((Ok(h), t)) => (h, t),
         Some((Err(e), _)) => { log!("scriptspawn: {e}"); return None }
         None => { log!("scriptspawn: no script thread with task type {ty:x} ran the call"); return None }
     };
+    let _ = at;
     let t0 = std::time::Instant::now();
     for _ in 0..300 {
         if t0.elapsed() > Duration::from_secs(10) {
             break;
         }
         let done = st::call_in(thread, want, Duration::from_secs(5), move || {
+            sweep(base, thread);
             let at = resolve(holder[0] as u32);
             let q = crate::mem::read_bytes(at, 0x40)?;
             LAST.store(u64::from(q[0x12]) | (at << 8), std::sync::atomic::Ordering::Relaxed);
@@ -160,12 +231,14 @@ pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOn
             }
             return r.map(|h| (h, thread));
         }
-        if !crate::nap(Duration::from_millis(16)) {
-            break;
-        }
+        let end = if THROUGH_STOP.get() { Duration::from_secs(3) } else if crate::nap(Duration::ZERO) { Duration::from_secs(10) } else { break };
+        let Some(left) = end.checked_sub(t0.elapsed()) else { break };
+        let _ = left;
+        std::thread::sleep(Duration::from_millis(16));
     }
+    STALE.lock().unwrap().push((thread, holder));
     let l = LAST.load(std::sync::atomic::Ordering::Relaxed);
-    log!("scriptspawn: {id:x} not done in time (task {:#x} status {})", l >> 8, l & 0xff);
+    log!("scriptspawn: {id:x} not done in time (task {:#x} status {}): let go once it finishes", l >> 8, l & 0xff);
     None
 }
 
@@ -186,14 +259,16 @@ pub fn run_tasks(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: Vec<Box<
                 let mut holder = [0u64; 4];
                 let pin: unsafe extern "system" fn(*mut u64, u64) = unsafe { std::mem::transmute(base + PIN) };
                 unsafe { pin(holder.as_mut_ptr(), task) };
-                (holder[0] as u32 != 0).then_some(holder)
+                (holder[0] as u32 != 0).then(|| (holder, resolve(holder[0] as u32)))
             })
             .collect::<Vec<_>>()
     });
-    let Some((holders, thread)) = started else {
+    let Some((started, thread)) = started else {
         log!("scriptspawn: no script thread with task type {ty:x} ran the calls");
         return (vec![None; n], 0);
     };
+    let holders: Vec<Option<[u64; 4]>> = started.iter().map(|x| x.map(|x| x.0)).collect();
+    let _ = &started;
     let mut out: Vec<Option<Option<[u64; 2]>>> = holders.iter().map(|h| if h.is_some() { None } else { Some(None) }).collect();
     let t0 = std::time::Instant::now();
     for _ in 0..300 {
@@ -205,6 +280,7 @@ pub fn run_tasks(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: Vec<Box<
             break;
         }
         let done = st::call_in(thread, want, Duration::from_secs(5), move || {
+            sweep(base, thread);
             open.into_iter()
                 .filter_map(|(i, holder)| {
                     let q = crate::mem::read_bytes(resolve(holder[0] as u32), 0x40)?;
@@ -223,9 +299,17 @@ pub fn run_tasks(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: Vec<Box<
         for (i, r) in done.map(|(d, _)| d).unwrap_or_default() {
             out[i] = Some(r);
         }
-        if !crate::nap(Duration::from_millis(16)) {
+        if !crate::nap(Duration::ZERO) || out.iter().all(Option::is_some) {
             break;
         }
+        let Some(left) = Duration::from_secs(10).checked_sub(t0.elapsed()) else { break };
+        let _ = left;
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    let late: Vec<(u64, [u64; 4])> = holders.iter().zip(&out).filter(|(_, o)| o.is_none()).filter_map(|(h, _)| h.map(|h| (thread, h))).collect();
+    if !late.is_empty() {
+        log!("scriptspawn: {} of {n} tasks {id:x} not done in time: let go once they finish", late.len());
+        STALE.lock().unwrap().extend(late);
     }
     (out.into_iter().map(Option::flatten).collect(), thread)
 }

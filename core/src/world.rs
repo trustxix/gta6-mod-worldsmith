@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const DOES_ENTITY_EXIST: u64 = crate::gd::DOES_ENTITY_EXIST;
 const IS_PED_DEAD_OR_DYING: u64 = crate::gd::IS_PED_DEAD_OR_DYING;
 const IS_PED_A_PLAYER: u64 = crate::gd::IS_PED_A_PLAYER;
-const IS_ENTITY_A_MISSION_ENTITY: u64 = crate::gd::IS_ENTITY_A_MISSION_ENTITY;
 const SET_ENTITY_HEALTH: u64 = crate::gd::SET_ENTITY_HEALTH;
 const ADD_EXPLOSION: u64 = crate::gd::ADD_EXPLOSION;
 const GET_DRIVER_OF_VEHICLE: u64 = crate::gd::GET_DRIVER_OF_VEHICLE;
@@ -30,7 +29,7 @@ pub fn kill_near(g: &Game) -> String {
     let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
     let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let peds = crate::people::peds_near(g, me, p, KILL_RADIUS);
-    let (base, guards) = (g.base, crate::people::guards());
+    let (base, guards, own) = (g.base, crate::people::guards(), crate::swap::own_body());
     let n = crate::scriptthread::call(move || {
         let mut n = 0;
         for e in peds {
@@ -39,10 +38,7 @@ pub fn kill_near(g: &Game) -> String {
             }
             let h = crate::scriptthread::handle_of(base, e);
             let yes = |id: u64, rest: &[u64]| native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
-            if h[0] == 0 || guards.contains(&h) || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) || yes(IS_PED_A_PLAYER, &[]) {
-                continue;
-            }
-            if yes(IS_ENTITY_A_MISSION_ENTITY, &[]) {
+            if h[0] == 0 || guards.contains(&h) || Some(h) == own || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) || yes(IS_PED_A_PLAYER, &[]) {
                 continue;
             }
             native(SET_ENTITY_HEALTH, &[h[0], h[1], 0, 0, 0, 1, 1]);
@@ -230,7 +226,8 @@ pub fn chaos_tick(g: &Game) {
     let Some(p) = crate::game::world_position(me_e) else { return };
     let dr = DIE_RADIUS.get();
     let reach = if die { dr.max(RIOT_RADIUS) } else { RIOT_RADIUS };
-    let (base, guards, g2) = (g.base, crate::people::guards(), *g);
+    let (base, mut guards, g2) = (g.base, crate::people::guards(), *g);
+    guards.extend(crate::swap::own_body());
     let (old, made) = (RIOTERS.lock().unwrap().clone(), KILLABLE.lock().unwrap().clone());
     let theirs: Vec<[u64; 2]> = HOSTILES.lock().unwrap().iter().map(|x| x.0).collect();
     let r = crate::scriptthread::call(move || {
@@ -251,7 +248,7 @@ pub fn chaos_tick(g: &Game) {
                     killable.push(story);
                 }
             }
-            if riot && close && !theirs.contains(&h) && !yes(IS_ENTITY_A_MISSION_ENTITY, &[]) {
+            if riot && close && !theirs.contains(&h) {
                 crowd.push(h);
             }
         }
@@ -451,7 +448,8 @@ fn people_pass(g: &Game, hostile: bool, weapons: bool) {
     let Ok(me_e) = crate::game::player_ped(g) else { return };
     let Some(p) = crate::game::world_position(me_e) else { return };
     let r = if hostile { HOSTILE_RADIUS.get() } else { 0.0 }.max(if weapons { CHAOS_RADIUS.get() } else { 0.0 });
-    let (base, guards, g2) = (g.base, crate::people::guards(), *g);
+    let (base, mut guards, g2) = (g.base, crate::people::guards(), *g);
+    guards.extend(crate::swap::own_body());
     let rioters = RIOTERS.lock().unwrap().clone();
     let old_h: Vec<[u64; 2]> = HOSTILES.lock().unwrap().iter().map(|x| x.0).collect();
     let old_w = ARMED.lock().unwrap().clone();
@@ -469,7 +467,7 @@ fn people_pass(g: &Game, hostile: bool, weapons: bool) {
                 continue;
             }
             let yes = |id: u64, rest: &[u64]| native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
-            if h[0] == 0 || h == me || guards.contains(&h) || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) || !yes(IS_PED_HUMAN, &[]) || yes(IS_PED_A_PLAYER, &[]) || yes(IS_ENTITY_A_MISSION_ENTITY, &[]) {
+            if h[0] == 0 || h == me || guards.contains(&h) || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) || !yes(IS_PED_HUMAN, &[]) || yes(IS_PED_A_PLAYER, &[]) {
                 continue;
             }
             let c = |id: u64, rest: &[u64]| {

@@ -303,7 +303,7 @@ fn records() -> Vec<Record> {
 fn note(line: &str) {
     use std::io::Write;
     if let Some(p) = crate::log::beside("spawned.txt")
-        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p)
+        && let Some(mut f) = crate::log::append(&p)
     {
         let _ = writeln!(f, "{} {line}", std::process::id());
     }
@@ -372,7 +372,7 @@ pub fn spawn_model(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Opti
 fn journal(line: &str) {
     use std::io::Write;
     if let Some(p) = crate::log::beside("spawn-journal.txt")
-        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p)
+        && let Some(mut f) = crate::log::append(&p)
     {
         let _ = writeln!(f, "{line}");
         let _ = f.sync_all();
@@ -409,7 +409,7 @@ fn crashed_before(hash: u64) -> bool {
             set.insert(h);
             if let Some(p) = crate::log::beside("crash-models.txt") {
                 use std::io::Write;
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                if let Some(mut f) = crate::log::append(&p) {
                     let _ = writeln!(f, "{h:016x} journal");
                 }
             }
@@ -1198,11 +1198,16 @@ fn model_data_ranges(g: &Game) -> Vec<(u64, u64)> {
         (unsafe { VirtualQuery(a as *const _, &mut mbi, size_of::<MEMORY_BASIC_INFORMATION>()) } != 0).then_some(mbi)
     };
     let mut bases: Vec<u64> = Vec::new();
+    let mut seen: Vec<(u64, u64)> = Vec::new();
     for &d in item_defs(g).values() {
         let (n, l) = (read::<u32>(d + crate::gd::P_9BCDA0C0).unwrap_or(0), read::<u64>(d + crate::gd::P_F98737DA).unwrap_or(0));
         for j in 0..u64::from(n.min(4)) {
             let Some(v) = read::<u64>(l + 8 * j).and_then(|e| read::<u64>(e + crate::gd::P_6C093634)).filter(|&v| ptr_ok(v)) else { continue };
+            if seen.iter().any(|&(a, b)| a <= v && v < b) {
+                continue;
+            }
             if let Some(m) = query(v) {
+                seen.push((m.BaseAddress as u64, m.BaseAddress as u64 + m.RegionSize as u64));
                 let ab = m.AllocationBase as u64;
                 if !bases.contains(&ab) {
                     bases.push(ab);
@@ -1705,21 +1710,6 @@ pub fn give_cash(g: &Game, ped: u64, amount: u32) -> bool {
         txn != none
     })
     .unwrap_or(false)
-}
-
-pub fn fill_bank(g: &Game, ped: u64) -> Result<(i64, i64), String> {
-    use crate::garage::{create_stack, items, Item};
-    const CASH: u32 = 0x7C40_7083;
-    let all = items(g, ped);
-    let hash_of = |p: u64| all.iter().find(|i| i.ptr == p).map_or(0, |i| i.hash);
-    let Some(acct) = all.iter().find(|i| i.hash == 0x00FC_0216 && hash_of(i.parent) == 0x33D9_3B8C).map(|i| i.ptr) else {
-        return Err(tr("no bank account").into());
-    };
-    let balance = |all: &[Item]| all.iter().filter(|i| i.parent == acct && i.hash == CASH).filter_map(|i| read::<i64>(i.ptr + crate::gd::P_FB0D2129)).sum::<i64>();
-    let before = balance(&all);
-    create_stack(g, ped, acct, 0x9E5F_7B71, CASH, 1_000_000)?;
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    Ok((before, balance(&items(g, ped))))
 }
 
 pub fn paint_colours(g: &Game) -> Vec<(u16, u32, [u8; 3])> {

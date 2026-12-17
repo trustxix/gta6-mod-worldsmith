@@ -132,6 +132,7 @@ fn run_affine() {
 }
 
 #[track_caller]
+#[inline]
 pub fn call_in<R: Send + 'static>(thread: u64, want: fn() -> bool, wait: Duration, f: impl FnOnce() -> R + Send + 'static) -> Option<(R, u64)> {
     if !crate::gd::here() {
         return None;
@@ -217,7 +218,16 @@ pub fn remove() {
     AFFINE.lock().unwrap().clear();
 }
 
+pub fn handler(id: u64) -> u64 {
+    HANDLERS.get().and_then(|m| m.get(&id).copied()).unwrap_or(0)
+}
+
+pub fn is_open() -> bool {
+    OPEN.load(Ordering::SeqCst)
+}
+
 #[track_caller]
+#[inline]
 pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
     if !crate::gd::here() {
         return None;

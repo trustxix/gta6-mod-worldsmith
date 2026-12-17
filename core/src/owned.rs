@@ -65,13 +65,14 @@ fn missing(g: &Game, all: &[crate::garage::Item], w: &crate::garage::Item, tag: 
     for c in &mine {
         *used.entry(c.slot).or_default() += 1;
     }
+    let armour = joaat("slotid_wardrobe_armor_torso");
     let db = read::<u64>(g.base + ITEM_DB).unwrap_or(0);
     let (Some(tab), Some(n)) = (read::<u64>(db + crate::gd::P_558755B2).filter(|&p| ptr_ok(p)), read::<u16>(db + crate::gd::P_0C32014A)) else { return Vec::new() };
-    let mut out = Vec::new();
+    let mut want = Vec::new();
     for i in 0..u64::from(n) {
         let rec = tab + i * crate::gd::P_E40286DD;
         let (Some(hash), Some(class)) = (read::<u32>(rec), read::<u64>(rec + crate::gd::P_803C6F81)) else { continue };
-        if have.contains(&hash) {
+        if !have.insert(hash) {
             continue;
         }
         let t = tags(rec + crate::gd::P_803C6F81);
@@ -80,15 +81,34 @@ fn missing(g: &Game, all: &[crate::garage::Item], w: &crate::garage::Item, tag: 
         }
         let cs = class_slots(class);
         let Some(&(slot, max)) = slots.iter().find(|s| cs.contains(&s.0)) else { continue };
-        let u = used.entry(slot).or_default();
-        if *u >= max {
-            continue;
+        if slot != armour {
+            want.push((slot, hash, max));
         }
-        *u += 1;
-        have.insert(hash);
-        out.push((slot, hash));
     }
-    out
+    let keys: Vec<u32> = want.iter().map(|x| x.1).collect();
+    let open = crate::scriptthread::call(move || {
+        keys.iter()
+            .map(|&k| {
+                let sold = crate::scriptthread::native(crate::gd::_ITEMDATABASE_GET_ACQUIRE_COSTS_COUNT, &[u64::from(k), 0]).is_some_and(|r| r[0] as u32 > 0);
+                !sold || crate::scriptthread::native(crate::gd::UNLOCK_IS_UNLOCKED, &[u64::from(k), 0]).is_some_and(|r| r[0] & 0xff != 0)
+            })
+            .collect::<Vec<bool>>()
+    })
+    .unwrap_or_default();
+    if open.len() != want.len() {
+        return Vec::new();
+    }
+    want.into_iter()
+        .zip(open)
+        .filter(|&(_, ok)| ok)
+        .filter_map(|((slot, hash, max), _)| {
+            let u = used.entry(slot).or_default();
+            (*u < max).then(|| {
+                *u += 1;
+                (slot, hash)
+            })
+        })
+        .collect()
 }
 
 pub fn own_all(g: &Game) -> String {
@@ -107,12 +127,6 @@ pub fn own(g: &Game, limit: usize) -> String {
     todo.truncate(limit);
     let n = crate::garage::create_many(g, ped, w.ptr, &todo, REASON);
     crate::log!("owned: {name}: {n} of {} added to the wardrobe", todo.len());
-    if let Some(p) = crate::log::beside("owned-added.txt") {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
-            todo.iter().for_each(|x| _ = writeln!(f, "{tag:016x} {:08x}", x.1));
-        }
-    }
     tr("{n} pieces now owned by {name}: they show in the game's wardrobe").replacen("{n}", &n.to_string(), 1).replacen("{name}", name, 1)
 }
 
@@ -123,6 +137,7 @@ pub fn english() -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+
     #[test]
     fn reason_is_purchase() {
         assert_eq!(crate::garage::joaat("purchase"), super::REASON);

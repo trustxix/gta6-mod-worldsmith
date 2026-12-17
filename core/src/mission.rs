@@ -131,6 +131,12 @@ fn module_code(g: &crate::locate::Game, hash: u32) -> Option<(u64, usize)> {
     })
 }
 
+fn frames(n: usize) {
+    for _ in 0..n {
+        crate::scriptthread::call(|| ());
+    }
+}
+
 fn write(at: u64, bytes: &'static [u8]) {
     crate::gamethread::call(move || unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) });
 }
@@ -145,10 +151,10 @@ pub fn skip_mission(g: &crate::locate::Game) -> String {
     write(at + 3, &PAYLOAD);
     write(at + 2, &[ARM]);
     log!("mission: skip armed at {at:#x}");
-    crate::nap(Duration::from_millis(150));
+    frames(5);
     if module_code(g, CONTROLLER).is_some_and(|c| c.0 == code) {
         write(at + 2, &ORIG[2..3]);
-        crate::nap(Duration::from_millis(50));
+        frames(2);
         if module_code(g, CONTROLLER).is_some_and(|c| c.0 == code) {
             write(at + 3, &ORIG[3..]);
         }

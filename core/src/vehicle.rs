@@ -22,6 +22,7 @@ const BLIP_ANCHOR: u64 = 0xEA2B_E367;
 
 pub static AIR: AtomicBool = AtomicBool::new(false);
 pub static NO_DENTS: AtomicBool = AtomicBool::new(false);
+pub static NO_TRACKER: AtomicBool = AtomicBool::new(false);
 pub static AIR_HEIGHT: F32 = F32::new(150.0);
 pub static REACH: F32 = F32::new(30.0);
 pub static TRAIN_REACH: F32 = F32::new(400.0);
@@ -51,7 +52,9 @@ fn on_change(g: &Game) {
     if LAST_CAR.swap(v, Ordering::Relaxed) == v && PROTECTED.load(Ordering::Relaxed) == v {
         return;
     }
-    untrack(g, v);
+    if NO_TRACKER.load(Ordering::Relaxed) {
+        untrack(g, v);
+    }
     let base = g.base;
     let held = crate::scriptthread::call(move || native(GET_VEHICLE_TYRES_CAN_BURST, &handle_of(base, v)).is_some_and(|r| r[0] & 0xff == 0)).unwrap_or(false);
     TYRES_HELD.store(held, Ordering::Relaxed);
@@ -143,6 +146,22 @@ pub fn toggle_dents(g: &Game) -> String {
         PROTECTED.store(0, Ordering::Relaxed);
     }
     format!("{}: {}", tr("No dents or fires"), if on { tr("on") } else { tr("off") })
+}
+
+pub fn toggle_tracker(g: &Game) -> String {
+    let on = !NO_TRACKER.fetch_xor(true, Ordering::Relaxed);
+    if on && let Some(v) = my_car(g) {
+        untrack(g, v);
+    }
+    tracker_label_with(on)
+}
+
+pub fn tracker_label() -> String {
+    tracker_label_with(NO_TRACKER.load(Ordering::Relaxed))
+}
+
+fn tracker_label_with(on: bool) -> String {
+    format!("{}: {}", tr("Cars lose their tracker"), if on { tr("on") } else { tr("off") })
 }
 
 pub fn dents_label() -> String {
@@ -273,9 +292,10 @@ pub fn stop() {
 
 pub fn to_settings() -> String {
     format!(
-        "vehicle.air={}\nvehicle.no_dents={}\nvehicle.replace={}\n",
+        "vehicle.air={}\nvehicle.no_dents={}\nvehicle.no_tracker={}\nvehicle.replace={}\n",
         u8::from(AIR.load(Ordering::Relaxed)),
         u8::from(NO_DENTS.load(Ordering::Relaxed)),
+        u8::from(NO_TRACKER.load(Ordering::Relaxed)),
         u8::from(REPLACE.load(Ordering::Relaxed))
     )
 }
@@ -284,12 +304,14 @@ pub fn from_settings(text: &str) {
     let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::trim);
     AIR.store(get("vehicle.air") == Some("1"), Ordering::Relaxed);
     NO_DENTS.store(get("vehicle.no_dents") == Some("1"), Ordering::Relaxed);
+    NO_TRACKER.store(get("vehicle.no_tracker") == Some("1"), Ordering::Relaxed);
     REPLACE.store(get("vehicle.replace") == Some("1"), Ordering::Relaxed);
 }
 
 pub fn reset(g: &Game) {
     AIR.store(false, Ordering::Relaxed);
     REPLACE.store(false, Ordering::Relaxed);
+    NO_TRACKER.store(false, Ordering::Relaxed);
     TRIED.store(0, Ordering::Relaxed);
     if NO_DENTS.load(Ordering::Relaxed) {
         toggle_dents(g);

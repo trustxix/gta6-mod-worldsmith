@@ -5,10 +5,31 @@ include!(concat!(env!("OUT_DIR"), "/gamedata.rs"));
 use std::sync::Mutex;
 
 pub fn probe_key(rva: u32, i: usize) -> u8 {
-    let mut x = SIG_KEY ^ (u64::from(rva) << 16) ^ i as u64;
+    key(SIG_KEY, rva, i)
+}
+
+fn key(seed: u64, rva: u32, i: usize) -> u8 {
+    let mut x = seed ^ (u64::from(rva) << 16) ^ i as u64;
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     (x ^ (x >> 31)) as u8
+}
+
+#[derive(Clone, Copy)]
+pub struct Hidden<const N: usize>(pub [u8; N], pub u32);
+
+impl<const N: usize> Hidden<N> {
+    #[inline(never)]
+    pub fn get(&self) -> [u8; N] {
+        let seed = std::hint::black_box(SIG_KEY);
+        std::array::from_fn(|i| self.0[i] ^ key(seed, self.1, i))
+    }
+}
+
+impl Hidden<8> {
+    pub fn u64(&self) -> u64 {
+        u64::from_le_bytes(self.get())
+    }
 }
 
 pub fn ok(file: &str) -> bool {
@@ -35,6 +56,16 @@ pub fn here() -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    #[cfg_attr(gd_withheld, ignore)]
+    fn hidden_rows_unmask() {
+        let pairs = super::hidden_pairs();
+        assert!(!pairs.is_empty());
+        for (plain, got) in pairs {
+            assert_eq!(plain, &got[..]);
+        }
+    }
 
     #[test]
     fn withheld_values_turn_modules_off() {

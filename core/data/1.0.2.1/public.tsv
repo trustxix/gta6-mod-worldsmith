@@ -44,6 +44,12 @@ addr	INPUT_LISTS	0xab778d0	VIper mods/examples/kbm/src/kbm.rs
 addr	INVENTORY_GET	0x50ab0d0	Kerosene research/cash/NOTES.md
 addr	INV_ADD_ITEMS_CHECKED	0x11fc930	Kerosene src/wallet.cpp
 addr	INV_BEGIN_TXN	0x2ec2410	VIper crates/viper-layout/src/game.rs
+addr	INV_FIND_ADD	0x8f8c70	VIper mods/examples/bank-balance-editor/src/lib.rs RVA_INV_FIND_PLACEMENTS_ADD
+addr	PATHSET_FIND	0x3338d40	VIper mods/examples/bank-balance-editor/src/lib.rs RVA_SLOT_REGISTRY_FIND
+addr	GAME_FREE	0x4d9c130	VIper mods/examples/bank-balance-editor/src/lib.rs RVA_GAME_FREE
+off	INV_PLACE_SIZE	0x38	VIper mods/examples/bank-balance-editor/src/lib.rs Placement
+off	INV_PLACE_AMOUNT	0x20	VIper mods/examples/bank-balance-editor/src/lib.rs Placement.amount
+off	INV_PLACE_SLOT	0x30	VIper mods/examples/bank-balance-editor/src/lib.rs Placement.slot_id
 addr	INV_NO_TXN	0xab3cd80	Kerosene src/wallet.cpp
 addr	INV_OP_DROP	0xbfe920	VIper mods/examples/bank-balance-editor/src/lib.rs
 addr	INV_OP_INIT	0x2eba520	VIper mods/examples/bank-balance-editor/src/lib.rs
@@ -237,6 +243,8 @@ hash	CLEAR_RELATIONSHIP_UPPER_BOUND	0x1801667a89fc9fd1	VISE profiles/natives.1.0
 hash	CLEAR_STATE_REQUEST	0xccfb5b184d9361ea	VISE profiles/natives.1.0.2.1.json
 hash	CLEAR_WEATHER_TYPE_PERSIST	0xece1b51627a201a3	VISE profiles/natives.1.0.2.1.json
 hash	COPY_PED_OUTFIT_TO_COLLECTION	0xb50c7619ae6b8700	VISE profiles/natives.1.0.2.1.json
+hash	COPY_APPEARANCE_OF_PED_TO_OUTFIT_COLLECTION	0xc4a66b60b1ab2291	VISE profiles/natives.1.0.2.1.json
+hash	COPY_OUTFIT_COLLECTION_TO_PERSCHAR_OUTFIT	0xfe3b247c095de5e5	VISE profiles/natives.1.0.2.1.json
 hash	CREATE_CAMERA	0x15b993b9a8320786	VISE profiles/natives.1.0.2.1.json
 hash	CREATE_PED	0xc3a8018f37c83a00	VISE profiles/natives.1.0.2.1.json
 hash	CREATE_VEHICLE	0xe964952958def7b3	VISE profiles/natives.1.0.2.1.json
@@ -362,6 +370,7 @@ hash	IS_PED_HUMAN	0x566d8862467ff9e2	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_IN_ANY_VEHICLE	0xe2da35f466854298	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_IN_COMBAT	0x9959d871b7a60e03	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_IN_VEHICLE	0xd86446245c11b5f8	VISE profiles/natives.1.0.2.1.json
+hash	IS_PED_TRYING_TO_ENTER_A_LOCKED_VEHICLE	0x201a0973bb2d72a2	vicehook data/natives-1794606036.json
 hash	IS_PED_MALE	0x8b7745b99260a055	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_SHOOTING	0x32f80e5ecb9e97d7	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_SITTING_IN_ANY_VEHICLE	0x124601077d955a79	VISE profiles/natives.1.0.2.1.json
@@ -369,6 +378,7 @@ hash	IS_PED_USING_ANY_SCENARIO	0x7f07aebca854b5cf	VISE profiles/natives.1.0.2.1.
 hash	IS_PED_USING_SCENARIO_HASH	0xa837dd93cb2953ee	VISE profiles/natives.1.0.2.1.json
 hash	IS_PLAYER_BEING_ARRESTED	0x9c3a7c8b37e7c516	VISE profiles/natives.1.0.2.1.json
 hash	IS_PLAYER_SWITCH_IN_PROGRESS	0xad6886e212df34e0	VISE profiles/natives.1.0.2.1.json
+hash	IS_SCREEN_FADED_IN	0x0430b50dc8065bd9	VISE profiles/natives.1.0.2.1.json
 hash	IS_SCREEN_FADED_OUT	0x20d007b80ab8d37f	VISE profiles/natives.1.0.2.1.json
 hash	IS_THIS_MODEL_A_TRAIN	0x3e120e8b03f73707	VISE profiles/natives.1.0.2.1.json
 hash	IS_VEHICLE_DRIVEABLE	0xf09d8c864792d64e	VISE profiles/natives.1.0.2.1.json
@@ -391,7 +401,7 @@ hash	REMOVE_CONTROL_REQUEST	0xb02b860c01d73770	VISE profiles/natives.1.0.2.1.jso
 hash	REMOVE_DECALS_FROM_VEHICLE	0x28d1ea2eead34512	VISE profiles/natives.1.0.2.1.json
 hash	REMOVE_OUTFIT_KIT_FROM_PED	0xd91aa37e72b91618	VISE profiles/natives.1.0.2.1.json
 hash	REMOVE_VEHICLE_CUSTOM_ITEM	0xbaf45734dd937c4e	VISE profiles/natives.1.0.2.1.json
-hash	REMOVE_WEAPON_FROM_PED	0xff803f19df75e777	VISE profiles/natives.1.0.2.1.json
+hash	REMOVE_WEAPON_FROM_PED_BY_GUID	0x6e7eeb7aae3c48ea	VISE profiles/natives.1.0.2.1.json
 hash	RENDER_SCRIPT_CAMS	0x1b6bd1b0ccd7ee98	VISE profiles/natives.1.0.2.1.json
 hash	REQUEST_COLLECTION	0xf3c87e2f9f2ff6b1	VISE profiles/natives.1.0.2.1.json
 hash	REQUEST_OUTFIT_FOR_PED_FROM_KIT	0xaab1da038e5c18c0	VISE profiles/natives.1.0.2.1.json
@@ -518,6 +528,7 @@ hash	SET_WEAPON_SOOT	0x13271b19192bee83	VISE profiles/natives.1.0.2.1.json
 hash	SET_WEATHER_TYPE	0x01f6a4a5a6e8b0e5	VISE profiles/natives.1.0.2.1.json
 hash	SET_WEATHER_TYPE_FROZEN	0x247eeb5028b53208	VISE profiles/natives.1.0.2.1.json
 hash	SET_WIND_SPEED	0x23fb56602ff3d27d	VISE profiles/natives.1.0.2.1.json
+hash	SHOOT_TRIGGER_AT_COORDS	0xeaab194fb3a80d82	vicehook data/natives-1794606036.json
 hash	START_SHAPE_TEST_LOS_PROBE_SYNC	0x5ce1aa79c886f927	VISE profiles/natives.1.0.2.1.json
 hash	SUBMIT_SCRIPT_EVENT	0xe220c2324e227f3c	VISE profiles/natives.1.0.2.1.json
 hash	TASK_COMBAT_HATED_TARGETS	0x5d642a687e7d4a9e	VISE profiles/natives.1.0.2.1.json
@@ -569,6 +580,8 @@ hash	_SET_ENEMY_AWARENESS_LEVEL	0x9ba014f6206a6627	VISE profiles/natives.1.0.2.1
 hash	_SET_ENTITY_FOR_CONTENT_LOCATION_SLOT	0x65f45909812a5248	VISE profiles/natives.1.0.2.1.json
 hash	_SET_FACTION_STANDING_FOR_ENTITY	0xbb220f6518a9d70e	VISE profiles/natives.1.0.2.1.json
 hash	_SET_ITEM_FOR_ENTITY	0x9b10d2f10dc7c11e	VISE profiles/natives.1.0.2.1.json
+hash	_SET_PARTNER_PLAYER_CHARACTER_HASH	0xabfd1f427d5d3214	VISE profiles/natives.1.0.2.1.json
+hash	_SET_PARTNER_PLAYER_PED	0x105dbd64ea6217f7	VISE profiles/natives.1.0.2.1.json
 hash	_SET_PED_ACCURACY_PROFILE	0x9b68cbaf97fbc591	VISE profiles/natives.1.0.2.1.json
 hash	_SET_PED_HEALTH_SEGMENT_LOCKED	0xea8c9c6ae5a5c392	VISE profiles/natives.1.0.2.1.json
 hash	_SET_PED_IS_INTERRUPTIBLE	0xf06f288995004337	VISE profiles/natives.1.0.2.1.json
@@ -653,3 +666,22 @@ off	SKEL_SLOTS	0x1d8	Kerosene src/bodyshape.cpp openSkel
 off	SKELETON_FIRST_DATA	0x18	Kerosene src/bodyshape.cpp parentOf
 off	SKELETON_DATA_PARENTS	0x40	Kerosene src/bodyshape.cpp parentOf
 off	SKEL_EXTRA_PARENTS	0x198	Kerosene src/bodyshape.cpp parentOf
+hash	GET_ANIM_SCRIPT_DATA	0xc4b8bf0e06733f78	the-title-hash-database natives.tsv (openrage: ANIMSCRIPT::_GET_ANIM_SCRIPT_DATA)
+hash	ATTACH_CAM_TO_PED_BONE	0xb3fcdb35203e1b5b	VISE profiles/natives.1.0.2.1.json
+hash	POINT_CAM_AT_PED_BONE	0x631c84d85c0a271f	VISE profiles/natives.1.0.2.1.json
+hash	SET_CAM_ACTIVE_WITH_INTERP	0x783e537074ea51d6	VISE profiles/natives.1.0.2.1.json
+hash	ATTACH_CAM_TO_ENTITY	0x904f5a6d023f2080	VISE profiles/natives.1.0.2.1.json
+hash	POINT_CAM_AT_ENTITY	0xf8b2c59e03d79819	VISE profiles/natives.1.0.2.1.json
+hash	GET_PED_BONE_INDEX	0x41a551cec0bd72f7	VISE profiles/natives.1.0.2.1.json
+hash	GET_ENTITY_BONE_INDEX_BY_NAME	0x3893edb145357016	VISE profiles/natives.1.0.2.1.json
+hash	STOP_CAM_POINTING	0xca838e0e35e4cf5c	VISE profiles/natives.1.0.2.1.json
+hash	DETACH_CAM	0x14aa6aa9fa4be224	VISE profiles/natives.1.0.2.1.json
+addr	WEAPON_ITEM_BY_HASH	0x1aeea70	VISE docs/re-deep/inventory-weapons-combat-1.0.2.1.md
+bytes	WEAPON_ITEM_BY_HASH_CODE	56 57 48 83 ec 38 8b 89	code at WEAPON_ITEM_BY_HASH (VISE docs/re-deep/inventory-weapons-combat-1.0.2.1.md)
+addr	MISSION_FAIL_STATS	0x4464300	vicehook data/natives-1794606036.json (_0xDC31B251A004317E)
+bytes	MISSION_FAIL_STATS_CODE	56 48 83 ec 20 83 79 10	code at MISSION_FAIL_STATS (push rsi; sub rsp, 0x20 | cmp dword [rcx+0x10], 0)
+hash	_IS_ENTITY_FROZEN	0xa848bff0f7c2b682	vicehook data/natives-1794606036.json
+hash	UNLOCK_IS_UNLOCKED	0x49fbf18a3b499f38	vicehook sdk/inc/natives.h
+hash	_ITEMDATABASE_GET_ACQUIRE_COSTS_COUNT	0x6d2fbebbfe02252c	vicehook sdk/inc/natives.h
+hash	_GET_PED_BRAWLING_STYLE	0xbba013ae1394a641	vicehook sdk/inc/natives.h
+hash	_SET_PED_BRAWLING_STYLE	0xd7732a927457c33b	vicehook sdk/inc/natives.h

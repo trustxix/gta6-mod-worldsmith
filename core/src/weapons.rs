@@ -219,6 +219,26 @@ pub fn item_text(g: &Game, h: u32) -> String {
     .unwrap_or_default()
 }
 
+pub fn item_names(g: &Game, hs: Vec<u32>) -> Vec<String> {
+    let b = g.base;
+    if ![NAME_LABEL, TEXT_GET_STRING].iter().all(|f| code_ok(b, f)) {
+        return Vec::new();
+    }
+    crate::gamethread::call(move || unsafe {
+        let label: unsafe extern "system" fn(u32, *mut u32, u8) -> u8 = std::mem::transmute(b + NAME_LABEL.0);
+        let text: unsafe extern "system" fn(u32, u8) -> *const std::ffi::c_char = std::mem::transmute(b + TEXT_GET_STRING.0);
+        hs.iter()
+            .map(|&h| {
+                let mut l = h;
+                label(h, &mut l, 0);
+                let s = text(l, 1);
+                if s.is_null() { String::new() } else { std::ffi::CStr::from_ptr(s).to_string_lossy().into_owned() }
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 fn name(g: &Game, w: u32) -> String {
     list(g).into_iter().find(|x| x.hash == w).map_or(format!("{w:08x}"), |x| x.name)
 }
@@ -228,7 +248,8 @@ const GET_PED_AMMO_TYPE_FROM_WEAPON: u64 = crate::gd::GET_PED_AMMO_TYPE_FROM_WEA
 const GET_PED_AMMO_BY_TYPE: u64 = crate::gd::GET_PED_AMMO_BY_TYPE;
 const SET_PED_AMMO_BY_TYPE: u64 = crate::gd::SET_PED_AMMO_BY_TYPE;
 const GET_MAX_AMMO: u64 = crate::gd::GET_MAX_AMMO;
-const REMOVE_WEAPON_FROM_PED: u64 = crate::gd::REMOVE_WEAPON_FROM_PED;
+const REMOVE_WEAPON_FROM_PED_BY_GUID: u64 = crate::gd::REMOVE_WEAPON_FROM_PED_BY_GUID;
+const WEAPON_ITEM_BY_HASH: (u64, [u8; 8]) = (crate::gd::WEAPON_ITEM_BY_HASH, crate::gd::WEAPON_ITEM_BY_HASH_CODE);
 const GET_CURRENT_PED_WEAPON: u64 = crate::gd::GET_CURRENT_PED_WEAPON;
 const SET_WEAPON_SOOT: u64 = crate::gd::SET_WEAPON_SOOT;
 const SET_WEAPON_DIRT: u64 = crate::gd::SET_WEAPON_DIRT;
@@ -373,15 +394,6 @@ pub fn restore(g: &Game) -> String {
     }
     remove_all(g);
     ensure_carry(g);
-    let mut left = usize::MAX;
-    for _ in 0..10 {
-        crate::nap(std::time::Duration::from_millis(300));
-        let now = carried(g).len();
-        if now >= left {
-            break;
-        }
-        left = now;
-    }
     let have = carried(g);
     for &(w, r) in &set {
         if have.contains(&w) {
@@ -415,15 +427,38 @@ pub fn refill(g: &Game) -> String {
 }
 
 pub fn remove_all(g: &Game) -> String {
-    let have = carried(g);
-    let n = have.len();
+    let (b, Ok(ped)) = (g.base, crate::game::player_ped(g)) else { return tr("Nothing found").into() };
+    if !code_ok(b, &WEAPON_ITEM_BY_HASH) {
+        return tr("Nothing found").into();
+    }
+    let guid = move |w: u32| {
+        let item = crate::gamethread::call(move || unsafe { std::mem::transmute::<u64, unsafe extern "system" fn(u64, u32) -> u64>(b + WEAPON_ITEM_BY_HASH.0)(ped, w) })?;
+        read::<[u64; 2]>(item + crate::gd::ITEM_GUID).filter(|_| crate::mem::ptr_ok(item))
+    };
+    let tools: Vec<u32> = list(g).iter().filter(|w| KINDS[w.kind].1 == "Tools").map(|w| w.hash).collect();
+    let (kept, sent): (Vec<u32>, Vec<u32>) = carried(g).into_iter().partition(|w| tools.contains(w));
+    log!("weapons: tools kept {kept:08x?}");
+    let items: Vec<(u32, [u64; 2])> = sent.into_iter().filter_map(|w| Some((w, guid(w)?))).collect();
+    let hooked = crate::events::hook(g, crate::events::Event::InventoryChanged);
+    let mut since = crate::events::count(crate::events::Event::InventoryChanged);
+    let sent: Vec<(u32, [u32; 4])> = items.iter().map(|(w, q)| (*w, [(q[0] >> 32) as u32, q[0] as u32, (q[1] >> 32) as u32, q[1] as u32])).collect();
+    let reason = u64::from(crate::garage::joaat("default"));
     crate::scriptthread::call(move || {
-        if let Some(p) = me() {
-            for w in have {
-                native(REMOVE_WEAPON_FROM_PED, &[p[0], p[1], u64::from(w)]);
-            }
-        }
+        let p = me()?;
+        let r: Vec<(u32, u64)> = sent.iter().map(|(w, g)| (*w, native(REMOVE_WEAPON_FROM_PED_BY_GUID, &[p[0], p[1], g.as_ptr() as u64, reason]).map_or(u64::MAX, |r| r[0]))).collect();
+        log!("weapons: remove by guid {r:x?}");
+        Some(())
     });
+    let gone = || items.iter().filter(|(w, q)| guid(*w) != Some(*q)).count();
+    let mut n = gone();
+    while hooked && n < items.len() {
+        if crate::events::wait(crate::events::Event::InventoryChanged, since, std::time::Duration::from_millis(1500)) != Some(true) {
+            break;
+        }
+        since = crate::events::count(crate::events::Event::InventoryChanged);
+        n = gone();
+    }
+    log!("weapons: {n} of {} removed", items.len());
     tr("Took {n} weapons away").replacen("{n}", &n.to_string(), 1)
 }
 
@@ -662,8 +697,7 @@ fn on_shot(g: &Game) {
                     }
                 }
                 DELETE => {
-                    let person = ent[1] != 0 && native(crate::gd::IS_ENTITY_A_PED, &ent).is_some_and(|r| r[0] & 0xff != 0) && !crate::swap::story_character(ent) && !guards.iter().any(|g| g[1] == ent[1]);
-                    if person {
+                    if deletable(ent, &guards) {
                         *DELETE_HIT.lock().unwrap() = Some(ent);
                     }
                 }
@@ -907,4 +941,12 @@ pub fn carry_drop() {
         native(crate::gd::FREEZE_ENTITY_POSITION, &[e[0], e[1], 0]);
         native(crate::gd::SET_ENTITY_COLLISION, &[e[0], e[1], 1, 0, 0]);
     }
+}
+
+fn deletable(ent: [u64; 2], guards: &[[u64; 2]]) -> bool {
+    ent[1] != 0
+        && native(crate::gd::IS_ENTITY_A_PED, &ent).is_some_and(|r| r[0] & 0xff != 0)
+        && crate::swap::own_body().is_none_or(|o| o[1] != ent[1])
+        && crate::swap::partner_ped().is_none_or(|o| o.1[1] != ent[1])
+        && !guards.iter().any(|g| g[1] == ent[1])
 }

@@ -18,6 +18,7 @@ fn gamedata() {
     let mut names = BTreeMap::new();
     let mut missing = Vec::new();
     let mut sigs = Vec::new();
+    let mut hidden = Vec::new();
     let key_file = core.join("../tools/private-names.key");
     println!("cargo:rerun-if-changed={}", key_file.display());
     let key = std::fs::read_to_string(&key_file).ok().map(|k| k.trim().to_string());
@@ -91,11 +92,17 @@ fn gamedata() {
                 "bytes" => {
                     let bytes: Vec<String> = if withheld {
                         let n: usize = value[1..].parse().unwrap_or_else(|_| fail("a withheld bytes value is -<count>"));
-                        vec!["0".into(); n]
+                        vec!["0x00".into(); n]
                     } else {
                         value.split_whitespace().map(|b| format!("0x{:02x}", u8::from_str_radix(b, 16).unwrap_or_else(|_| fail(&format!("{b:?} is not a hex byte"))))).collect()
                     };
                     writeln!(out, "pub const {name}: [u8; {}] = [{}];", bytes.len(), bytes.join(", ")).unwrap();
+                    if !fname.starts_with("public") {
+                        let salt = fnv1a64(name) as u32;
+                        let masked: Vec<String> = bytes.iter().enumerate().map(|(i, b)| format!("{:#04x}", u8::from_str_radix(&b[2..], 16).unwrap() ^ probe_key(sig_key, salt, i))).collect();
+                        hidden.push(format!("(&{name}[..], {name}::HIDDEN.get().to_vec())"));
+                        writeln!(out, "#[allow(non_snake_case)]\npub mod {name} {{\n    pub const HIDDEN: super::Hidden<{}> = super::Hidden([{}], {salt:#x});\n}}", bytes.len(), masked.join(", ")).unwrap();
+                    }
                 }
                 _ => fail("kind must be addr, off, hash, num or bytes"),
             }
@@ -134,6 +141,7 @@ fn gamedata() {
     off.sort();
     writeln!(out, "/// Keystream seed of the probes' bytes (`probe_key`).\npub const SIG_KEY: u64 = {sig_key:#x};").unwrap();
     writeln!(out, "/// (RVA of the first byte, bytes masked with `probe_key`, mask: 0xff = must match).\npub type Probe = (u32, &'static [u8], &'static [u8]);\n/// Signatures of the game addresses at their known places (`sig` rows), by address name.\npub const SIGNATURES: &[(&str, &[Probe])] = &[{}];", sigs.join(",\n")).unwrap();
+    writeln!(out, "/// Every private bytes row: (plain, unmasked), for the test that they match.\n#[cfg(test)]\npub fn hidden_pairs() -> Vec<(&'static [u8], Vec<u8>)> {{\n    vec![{}]\n}}", hidden.join(", ")).unwrap();
     writeln!(out, "/// Names whose values this build does not have (the private file is not here).\npub const MISSING: &[&str] = &{missing:?};").unwrap();
     writeln!(out, "/// Modules that are off for want of game data.\npub const MODULES_OFF: &[&str] = &{off:?};").unwrap();
     println!("cargo:rustc-check-cfg=cfg(gd_withheld)");
@@ -167,7 +175,10 @@ fn probe_key(seed: u64, rva: u32, i: usize) -> u8 {
 
 fn main() {
     gamedata();
+    embed_data();
     println!("cargo:rerun-if-env-changed=WORLDSMITH_TRANSLATIONS");
+    println!("cargo:rerun-if-env-changed=WORLDSMITH_VERSION");
+    println!("cargo:rerun-if-env-changed=WORLDSMITH_UPDATE_URL");
     let dir = std::env::var_os("WORLDSMITH_TRANSLATIONS").map(PathBuf::from).unwrap_or_else(|| {
         let core = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
         [core.join("../translations"), core.join("../../worldsmith-public/translations")].into_iter().find(|d| d.is_dir()).unwrap_or_else(|| core.join("../translations"))
@@ -218,4 +229,39 @@ fn main() {
     out.push_str("];\n");
     let dest = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("lang_data.rs");
     std::fs::write(dest, out).unwrap();
+}
+
+fn embed_data() {
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let dest = out_dir.join("embedded.rs");
+    if std::env::var_os("CARGO_FEATURE_EMBED").is_none() {
+        std::fs::write(dest, "pub const N: usize = 0;\npub static FILES: &[(&str, &[u8])] = &[];\n").unwrap();
+        return;
+    }
+    #[allow(unused_mut)]
+    let mut names = vec![
+        "names.txt", "names2.txt", "vehicles.txt", "props.txt", "vehicle-names.txt",
+        "property-names.tsv", "liveries.tsv", "unique-variants.tsv", "vehicle-presets.tsv",
+        "ped-models.tsv", "weapon-models.txt", "wardrobe.txt", "appearance.txt", "emotes.tsv", "weapon-presets.txt", "vehicle-slots.tsv", "prop-catalogue.tsv", "ipl-names.tsv", "animals.tsv", "unique-vehicles.tsv", "places.tsv",
+    ];
+    let data = PathBuf::from(std::env::var_os("WORLDSMITH_DATA").expect("WORLDSMITH_DATA for an embed build"));
+    println!("cargo:rerun-if-env-changed=WORLDSMITH_DATA");
+    let lists: Vec<(String, Vec<u8>)> = names
+        .iter()
+        .map(|name| {
+            let path = data.join(name);
+            println!("cargo:rerun-if-changed={}", path.display());
+            (name.to_string(), std::fs::read(&path).unwrap_or_else(|e| panic!("embed: {}: {e}", path.display())))
+        })
+        .collect();
+    {
+        let mut out = format!("pub const N: usize = {};\npub static FILES: &[(&str, &[u8])] = &[\n", lists.len());
+        for (name, bytes) in &lists {
+            let f = out_dir.join(format!("{name}.z"));
+            std::fs::write(&f, miniz_oxide::deflate::compress_to_vec(bytes, 10)).unwrap();
+            out.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", f.display().to_string()));
+        }
+        out.push_str("];\n");
+        std::fs::write(dest, out).unwrap();
+    }
 }

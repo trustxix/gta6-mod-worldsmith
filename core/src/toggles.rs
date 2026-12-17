@@ -99,13 +99,13 @@ const STAGGER: usize = 18;
 const BULLET: usize = 19;
 const FIRE: usize = 20;
 const FUEL: usize = 21;
-const NO_RAIN: usize = 22;
+pub const NO_RAIN: usize = 22;
 pub const NOCLIP: usize = 23;
 const ARMED: usize = 24;
 pub const BOND: usize = 25;
 const CRIME: usize = 26;
 const SKIP: usize = 27;
-const FAIL_SKIP: usize = 28;
+pub const FAIL_SKIP: usize = 28;
 pub(crate) const FIRST_PERSON: usize = 29;
 pub const WALLET: usize = 30;
 const SPEEDO: usize = 31;
@@ -687,6 +687,7 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
                 crate::wanted::set_crime_tier(c.ped, want);
             }
         }
+        AMMO if first => crate::player::no_reload(true),
         SKIP => skip_cutscene(),
         FAIL_SKIP => crate::mission::fail_tick(c.ped),
         FIRST_PERSON => {
@@ -847,7 +848,9 @@ pub fn request_view(state: u32) {
 const P_5513CCF8: u64 = crate::gd::P_5513CCF8;
 const TC_UPDATE: u64 = crate::gd::TC_UPDATE;
 const P_277E06A5: u64 = crate::gd::P_277E06A5;
-const P_728FC70C: [u8; 16] = crate::gd::P_728FC70C;
+fn p_728fc70c() -> [u8; 16] {
+    crate::gd::P_728FC70C::HIDDEN.get()
+}
 pub const VIGNETTES: [(&str, [f32; 4]); 8] = [
     ("Game", [0.0; 4]),
     ("Off", [0.0, 0.0, 0.0, 0.0]),
@@ -901,6 +904,12 @@ pub fn step_vignette(fwd: bool) -> String {
     set_vignette((VIGNETTE.load(Ordering::Relaxed) as usize + if fwd { 1 } else { n - 1 }) % n);
     vignette_label()
 }
+
+pub fn speed_vignette() -> Option<f32> {
+    None
+}
+
+pub fn set_speed_vignette(_: Option<f32>) {}
 
 pub fn vignette_label() -> String {
     format!("{}: {}", tr("Vignette"), tr(VIGNETTES[VIGNETTE.load(Ordering::Relaxed) as usize % VIGNETTES.len()].0))
@@ -976,9 +985,9 @@ fn picture_list(v: usize, pct: [u32; 8]) -> [[u32; 4]; ENTRIES] {
     }
     let mut i = 4;
     for (k, g) in GRAPHICS.iter().enumerate() {
-        let on = pct[k] != 100;
         let fx = fixed(k, pct[k]);
         for (j, &(var, n)) in g.1.iter().enumerate() {
+            let on = pct[k] != 100;
             l[i] = match fx {
                 Some(f) => e(f[j].0, f[j].1, 0.0, on),
                 None => e(var, n, pct[k] as f32 / 100.0, on),
@@ -1004,8 +1013,8 @@ fn vignette(on: bool) {
         let b = crate::scriptthread::game_base();
         let site = b + P_5513CCF8;
         adopt_leftover(b, site);
-        let ok = crate::mem::read::<[u8; 16]>(site) == Some(P_728FC70C)
-            && crate::vmhook::patch_with(site, u64::from_le_bytes(P_728FC70C[..8].try_into().unwrap()), |t, _| {
+        let ok = crate::mem::read::<[u8; 16]>(site) == Some(p_728fc70c())
+            && crate::vmhook::patch_with(site, u64::from_le_bytes(p_728fc70c()[..8].try_into().unwrap()), |t, _| {
                 VIGNETTE_LIST.store(t + LIST as u64, Ordering::SeqCst);
                 picture_stub(b, t, &list)
             }, 3);
@@ -1035,7 +1044,7 @@ fn adopt_leftover(b: u64, site: u64) {
     let mut head = [0x48, 0x83, 0xec, 0x28, 0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0];
     head[6..].copy_from_slice(&(b + TC_UPDATE).to_le_bytes());
     if crate::mem::read::<[u8; 14]>(to) == Some(head) {
-        unsafe { crate::vmhook::store_code(site, u64::from_le_bytes(P_728FC70C[..8].try_into().unwrap())) };
+        unsafe { crate::vmhook::store_code(site, u64::from_le_bytes(p_728fc70c()[..8].try_into().unwrap())) };
         crate::log!("toggles: an earlier core's picture stub was still hooked; taken over");
     }
 }
@@ -1066,7 +1075,7 @@ pub fn vignette_off() {
     if site != 0 {
         VIGNETTE_LIST.store(0, Ordering::SeqCst);
         LISTED.store(u64::MAX, Ordering::Relaxed);
-        unsafe { crate::vmhook::store_code(site, u64::from_le_bytes(P_728FC70C[..8].try_into().unwrap())) };
+        unsafe { crate::vmhook::store_code(site, u64::from_le_bytes(p_728fc70c()[..8].try_into().unwrap())) };
         crate::log!("toggles: vignette and graphics back to the game's (timecycle task restored)");
     }
 }
@@ -1074,7 +1083,10 @@ pub fn vignette_off() {
 fn restore(i: usize, c: &Ctx) {
     match i {
         VIGNETTE_BIT => vignette_off(),
-        AMMO => ent(SET_PED_INFINITE_AMMO_CLIP, c.ped, &[0]),
+        AMMO => {
+            crate::player::no_reload(false);
+            ent(SET_PED_INFINITE_AMMO_CLIP, c.ped, &[0]);
+        }
         RAGDOLL => ent(SET_PED_CAN_RAGDOLL, c.ped, &[1]),
         FALL => {
             ent(SET_PED_FALL_DAMAGE_SCALE, c.ped, &[f(FALL_SCALE_DEFAULT)]);
@@ -1108,7 +1120,9 @@ fn restore(i: usize, c: &Ctx) {
         }
         CAR_GOD => c.veh.into_iter().for_each(|v| {
             ent(SET_ENTITY_INVINCIBLE, v, &[0]);
-            ent(SET_VEHICLE_STRONG, v, &[0]);
+            if !crate::vehicle::NO_DENTS.load(Ordering::Relaxed) {
+                ent(SET_VEHICLE_STRONG, v, &[0]);
+            }
             ent(SET_VEHICLE_TYRES_CAN_BURST, v, &[1]);
         }),
         SLOWMO => {
@@ -1424,6 +1438,7 @@ pub fn shutdown() {
     if is_on(NIGHT_VISION) {
         crate::scriptthread::call(nv_off);
     }
+    set_speed_vignette(None);
     if LOOK_ON.load(Ordering::Relaxed) != 0 {
         crate::scriptthread::call(looks_off);
     }
@@ -1512,16 +1527,14 @@ fn jet_off(ped: [u64; 2]) {
 
 const PHOTO_MODE_THIS_FRAME: u64 = crate::gd::PHOTO_MODE_THIS_FRAME;
 const CREATE_CAMERA: u64 = crate::gd::CREATE_CAMERA;
-const DEFAULT_SCRIPTED_CAMERA: u64 = 0x0192_86A9;
+pub(crate) const DEFAULT_SCRIPTED_CAMERA: u64 = 0x0192_86A9;
 const SET_CAM_ACTIVE: u64 = crate::gd::SET_CAM_ACTIVE;
 const RENDER_SCRIPT_CAMS: u64 = crate::gd::RENDER_SCRIPT_CAMS;
 const SET_CAM_COORD: u64 = crate::gd::SET_CAM_COORD;
 const SET_CAM_ROT: u64 = crate::gd::SET_CAM_ROT;
 const SET_FOCUS_POS_AND_VEL: u64 = crate::gd::SET_FOCUS_POS_AND_VEL;
 const GET_GAMEPLAY_CAM_COORD: u64 = crate::gd::GET_GAMEPLAY_CAM_COORD;
-const ADD_CONTROL_REQUEST: u64 = crate::gd::ADD_CONTROL_REQUEST;
-const NO_PLAYER_CONTROL: u64 = 0x250A_2665;
-static CAM_CONTROL: AtomicU64 = AtomicU64::new(0);
+const CAM_HOLD_SLOTS: [u64; 2] = [0, 2];
 static CAM: AtomicU64 = AtomicU64::new(0);
 static CAM_FOV: AtomicU32 = AtomicU32::new(0);
 const GET_GAMEPLAY_CAM_FOV: u64 = crate::gd::GET_GAMEPLAY_CAM_FOV;
@@ -1551,8 +1564,10 @@ fn free_cam(c: &Ctx, first: bool) {
         crate::unstick::remember_cam(cam);
         let e = c.veh.unwrap_or(c.ped);
         ent(FREEZE_ENTITY_POSITION, e, &[1]);
-        if let Some(h) = native(ADD_CONTROL_REQUEST, &[NO_PLAYER_CONTROL, 2, 0]).map(|r| r[0] & 0xffff_ffff).filter(|&h| h != 0) {
-            CAM_CONTROL.store(h, Ordering::Relaxed);
+        if let Some(player) = native(crate::gd::GET_CURRENT_PLAYER_ID, &[]).map(|r| r[0] & 0xffff_ffff).filter(|&p| p != 0) {
+            for slot in CAM_HOLD_SLOTS {
+                native(crate::gd::ADD_STATE_REQUEST, &[player, slot, crate::unstick::OWNER]);
+            }
         }
         *CAM_AT.lock().unwrap() = (at, Some(e));
         let v = crate::scriptthread::v3(at);
@@ -1589,7 +1604,7 @@ fn free_cam(c: &Ctx, first: bool) {
 }
 
 fn fov_factor() -> f32 {
-    crate::fov::STEPS[crate::fov::PICK.load(Ordering::Relaxed) % crate::fov::STEPS.len()] as f32 / 100.0
+    crate::fov::percent(crate::fov::THIRD) as f32 / 100.0
 }
 
 const CAM_SPEED: f32 = 0.33;
@@ -1599,13 +1614,13 @@ fn cam_off() {
     if let Some(e) = CAM_AT.lock().unwrap().1.take() {
         ent(FREEZE_ENTITY_POSITION, e, &[0]);
     }
-    CAM_CONTROL.store(0, Ordering::Relaxed);
     crate::unstick::here();
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
+    #[cfg_attr(gd_withheld, ignore)]
     fn picture_stub_layout() {
         use super::{ENTRIES, GRAPHICS, LIST, SKIP_VAR, VIGNETTES};
         assert_eq!(ENTRIES, 4 + GRAPHICS.iter().map(|g| g.1.len()).sum::<usize>() + super::BLACKOUT_VARS.len());

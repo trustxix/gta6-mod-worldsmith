@@ -7,7 +7,9 @@ use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 const SITE: u64 = crate::gd::P_40FEA25E;
-const EXPECT: u64 = u64::from_le_bytes(crate::gd::P_F0F9F9F4);
+fn expect() -> u64 {
+    crate::gd::P_F0F9F9F4::HIDDEN.u64()
+}
 
 type Job = Box<dyn FnOnce() + Send>;
 static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
@@ -54,7 +56,7 @@ fn trampoline(back: u64) -> Vec<u8> {
     }
     c.extend([0x48, 0x83, 0xc4, 0x60]);
     c.extend([0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x5a, 0x59, 0x58]);
-    c.extend(EXPECT.to_le_bytes());
+    c.extend(expect().to_le_bytes());
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
     c.extend(back.to_le_bytes());
     c
@@ -62,7 +64,7 @@ fn trampoline(back: u64) -> Vec<u8> {
 
 pub fn install(g: &Game) {
     let site = g.base + SITE;
-    if crate::vmhook::patch(site, EXPECT, trampoline, 3) {
+    if crate::vmhook::patch(site, expect(), trampoline, 3) {
         AT.store(site, Ordering::SeqCst);
         OPEN.store(true, Ordering::SeqCst);
         log!("gamethread: installed");
@@ -73,7 +75,7 @@ pub fn remove() {
     OPEN.store(false, Ordering::SeqCst);
     let site = AT.swap(0, Ordering::SeqCst);
     if site != 0 {
-        unsafe { crate::vmhook::store_code(site, EXPECT) };
+        unsafe { crate::vmhook::store_code(site, expect()) };
     }
     std::thread::sleep(Duration::from_millis(200));
     while IN_FLIGHT.load(Ordering::SeqCst) != 0 {
@@ -83,6 +85,7 @@ pub fn remove() {
 }
 
 #[track_caller]
+#[inline]
 pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
     if !crate::gd::here() {
         return None;

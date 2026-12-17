@@ -239,10 +239,6 @@ pub fn pad_axes() -> (f32, f32, f32, f32) {
 }
 
 pub fn down() -> Option<&'static str> {
-    let key = KEY_FP.load(Ordering::Relaxed);
-    if key != 0 && crate::pressed_or_tapped(key) && !crate::menu::is_open() {
-        return Some("key");
-    }
     (!crate::padmenu::active() && pad_held(PAD_FP.load(Ordering::Relaxed))).then_some("controller")
 }
 

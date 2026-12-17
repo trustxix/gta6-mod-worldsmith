@@ -15,8 +15,13 @@ fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain([0]).collect()
 }
 
+const CREDIT: &str = "# worldsmith by worldsmithh: anyone reusing this must credit it in game";
+
 fn log(dir: &Path, text: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("worldsmith.log")) {
+        if f.metadata().is_ok_and(|m| m.len() == 0) {
+            let _ = writeln!(f, "{CREDIT}");
+        }
         let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
         let _ = writeln!(f, "[{secs:.3}] loader: {text}");
     }

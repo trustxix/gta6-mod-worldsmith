@@ -62,6 +62,17 @@ fn put(g: &Game, e: u64, p: [f32; 3]) -> bool {
     crate::spawn::teleport(g, e, p)
 }
 
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+pub fn land(g: &Game, e: u64, car: bool, x: f32, y: f32, z: Option<f32>, home: [f32; 3]) -> Result<Landed, String> {
+    if BUSY.swap(true, Ordering::Relaxed) {
+        return Err(tr("Still teleporting").into());
+    }
+    let r = land_inner(g, e, car, x, y, z, home);
+    BUSY.store(false, Ordering::Relaxed);
+    r
+}
+
 fn find_ground(g: &Game, e: u64, x: f32, y: f32, hint: f32, up: f32) -> Option<Landed> {
     let start = Instant::now();
     let mut steps = STEPS.to_vec();
@@ -112,17 +123,6 @@ fn find_ground(g: &Game, e: u64, x: f32, y: f32, hint: f32, up: f32) -> Option<L
         None if ground < -0.5 => Landed { z: 0.0, water: true },
         None => Landed { z: ground, water: false },
     })
-}
-
-static BUSY: AtomicBool = AtomicBool::new(false);
-
-pub fn land(g: &Game, e: u64, car: bool, x: f32, y: f32, z: Option<f32>, home: [f32; 3]) -> Result<Landed, String> {
-    if BUSY.swap(true, Ordering::Relaxed) {
-        return Err(tr("Still teleporting").into());
-    }
-    let r = land_inner(g, e, car, x, y, z, home);
-    BUSY.store(false, Ordering::Relaxed);
-    r
 }
 
 fn land_inner(g: &Game, e: u64, car: bool, x: f32, y: f32, z: Option<f32>, home: [f32; 3]) -> Result<Landed, String> {

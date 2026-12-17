@@ -6,6 +6,19 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static LOADED: AtomicBool = AtomicBool::new(false);
+static READY: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::Condvar::new());
+
+pub fn wait_loaded() {
+    let mut r = READY.0.lock().unwrap();
+    while !*r {
+        r = READY.1.wait(r).unwrap();
+    }
+}
+
+pub fn wake() {
+    *READY.0.lock().unwrap() = true;
+    READY.1.notify_all();
+}
 static LAST: Mutex<String> = Mutex::new(String::new());
 
 fn current() -> String {
@@ -32,7 +45,7 @@ fn current() -> String {
         crate::hotkey::PAD_FP.load(Ordering::Relaxed),
         crate::hotkey::PAD_ACT.load(Ordering::Relaxed),
         crate::hotkey::PAD_OPEN.load(Ordering::Relaxed),
-    ) +&format!("weather={}\nfov={}\n", crate::toggles::weather_key(), crate::fov::percent())
+    ) +&format!("weather={}\nfov={}\nfovfp={}\n", crate::toggles::weather_key(), crate::fov::percent(crate::fov::THIRD), crate::fov::percent(crate::fov::FIRST))
         + &reputation()
         + &crate::positions::to_settings()
         + &crate::people::saved_to_settings()
@@ -45,7 +58,9 @@ fn current() -> String {
         + &crate::custom::to_settings()
         + &crate::vehicle::to_settings()
         + &crate::flycar::to_settings()
-        + &crate::sky::to_settings();
+        + &crate::sky::to_settings()
+        + &crate::update::to_settings()
+        + &crate::auto::to_settings();
     s + &crate::hotkey::switch_lines()
 }
 
@@ -74,7 +89,7 @@ pub fn save() {
     let now = current();
     let mut last = LAST.lock().unwrap();
     if *last != now && let Some(p) = crate::log::beside("settings.txt") {
-        if std::fs::write(&p, &now).is_err() {
+        if crate::log::write(&p, &now).is_err() {
             crate::log!("settings: could not write {}", p.display());
         }
         *last = now;
@@ -88,6 +103,8 @@ pub fn load(g: &Game) {
     }
     let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::trim);
     let on = |k: &str| get(k) == Some("1");
+    crate::update::from_settings(get("update_check"));
+    crate::auto::from_settings(get("auto_off"));
     let bits = get("toggles").and_then(|v| u128::from_str_radix(v, 16).ok()).unwrap_or(0);
     let old_bond = bits >> crate::toggles::BOND & 1 == 1;
     crate::toggles::set_bits(bits & !(1 << crate::toggles::BOND));
@@ -114,7 +131,9 @@ pub fn load(g: &Game) {
         crate::toggles::set_level(k, get(key).and_then(|v| v.parse().ok()).unwrap_or(0));
     }
     crate::toggles::weather_from_key(get("weather").unwrap_or(""));
-    crate::fov::set(g.base, crate::fov::pick_of(get("fov").and_then(|v| v.parse().ok()).unwrap_or(100)));
+    let fov = get("fov").and_then(|v| v.parse().ok()).unwrap_or(100);
+    crate::fov::set(g.base, crate::fov::THIRD, crate::fov::pick_of(fov));
+    crate::fov::set(g.base, crate::fov::FIRST, crate::fov::pick_of(get("fovfp").and_then(|v| v.parse().ok()).unwrap_or(fov)));
     crate::values::from_settings(g, &text);
     if get("value.fly").is_none()
         && let Some(k) = get("fly_speed").and_then(|v| v.parse::<usize>().ok())
@@ -173,6 +192,7 @@ pub fn load(g: &Game) {
     }
     *LAST.lock().unwrap() = if detected { String::new() } else { current() };
     LOADED.store(true, Ordering::Relaxed);
+    wake();
     crate::log!("settings: restored ({} toggles on)", crate::toggles::bits().count_ones());
 }
 

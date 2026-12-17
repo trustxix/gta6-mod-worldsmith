@@ -13,10 +13,14 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 const SITE: u64 = crate::gd::P_5BB2E760;
-const EXPECT: u64 = u64::from_le_bytes(crate::gd::P_B1605F99);
+fn expect() -> u64 {
+    crate::gd::P_B1605F99::HIDDEN.u64()
+}
 
 const ENTRY: u64 = crate::gd::P_4E03F911;
-const ENTRY_EXPECT: u64 = u64::from_le_bytes(crate::gd::P_71D7413D);
+fn entry_expect() -> u64 {
+    crate::gd::P_71D7413D::HIDDEN.u64()
+}
 
 static PATCHED_AT: AtomicU64 = AtomicU64::new(0);
 static ENTRY_AT: AtomicU64 = AtomicU64::new(0);
@@ -39,7 +43,7 @@ fn entry_trampoline(back: u64) -> Vec<u8> {
     c.extend([0xff, 0xd0]);
     c.extend([0x48, 0x83, 0xc4, 0x20]);
     c.extend([0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x5a, 0x59, 0x58]);
-    c.extend(ENTRY_EXPECT.to_le_bytes());
+    c.extend(entry_expect().to_le_bytes());
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
     c.extend(back.to_le_bytes());
     c
@@ -79,12 +83,12 @@ pub(crate) fn patch_with(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> 
         match t {
             Some(t) if t.to.is_some_and(|d| d < lo || d >= hi) => Some(t),
             _ => {
-                log!("vmhook: unexpected bytes at {site:#x}; not hooking");
+                { log!("vmhook: unexpected bytes at a hook site; not hooking"); crate::dlog!("vmhook: that site: {site:#x}"); }
                 return fail("other code at the site, not a jump out");
             }
         }
     };
-    let Some(t) = alloc_near(site) else { log!("vmhook: no memory near {site:#x}"); return fail("no memory near the site") };
+    let Some(t) = alloc_near(site) else { log!("vmhook: no memory near a hook site"); crate::dlog!("vmhook: that site: {site:#x}"); return fail("no memory near the site") };
     let cover = 5 + nops;
     let mut c = code(t, site + cover as u64);
     let tail = replay_tail(&c, &expect.to_le_bytes()[..cover]);
@@ -99,11 +103,11 @@ pub(crate) fn patch_with(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> 
                 c.extend(to.to_le_bytes());
                 b = found.to_le_bytes();
                 follow = true;
-                log!("vmhook: other code at {site:#x} goes to {to:#x}; ours runs first, then it");
+                { log!("vmhook: another mod at a hook site; ours runs first, then it"); crate::dlog!("vmhook: {site:#x} -> {to:#x}"); }
             }
-            _ if o.len <= 8 => log!("vmhook: other code at {site:#x} goes to {to:#x}; ours takes this site until removed"),
+            _ if o.len <= 8 => { log!("vmhook: another mod at a hook site; ours takes it until removed"); crate::dlog!("vmhook: {site:#x} -> {to:#x}"); }
             _ => {
-                log!("vmhook: other code at {site:#x} is longer than our site; not hooking");
+                { log!("vmhook: another mod at a hook site, longer than ours; not hooking"); crate::dlog!("vmhook: that site: {site:#x}"); }
                 return fail("other code at the site, too long to replace");
             }
         }
@@ -274,7 +278,7 @@ pub(crate) unsafe fn store_code(at: u64, value: u64) -> bool {
     };
     if let Some(p) = mine {
         if read::<u64>(at) != Some(p.ours) {
-            log!("vmhook: another mod hooked over ours at {at:#x}; left to it");
+            { log!("vmhook: another mod hooked over ours; left to it"); crate::dlog!("vmhook: that site: {at:#x}"); }
             let Some(k) = p.tail else { return false };
             let mut j = [0xe9, 0, 0, 0, 0];
             j[1..].copy_from_slice(&(k as i32 - 5).to_le_bytes());
@@ -348,17 +352,18 @@ pub(crate) unsafe fn write_code(at: u64, b: &[u8]) -> bool {
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    log!("vmhook: a thread stayed inside {at:#x} for 100 tries; not written");
+    log!("vmhook: a thread stayed inside a hook site for 100 tries; not written");
+    crate::dlog!("vmhook: that site: {at:#x}");
     false
 }
 
 pub fn install(g: &Game) {
     let site = g.base + SITE;
-    if patch(site, EXPECT, trampoline, 1) {
+    if patch(site, expect(), trampoline, 1) {
         PATCHED_AT.store(site, Ordering::SeqCst);
     }
     let entry = g.base + ENTRY;
-    if patch(entry, ENTRY_EXPECT, entry_trampoline, 3) {
+    if patch(entry, entry_expect(), entry_trampoline, 3) {
         ENTRY_AT.store(entry, Ordering::SeqCst);
     }
     log!("vmhook: call site {}, entry {}", PATCHED_AT.load(Ordering::SeqCst) != 0, ENTRY_AT.load(Ordering::SeqCst) != 0);
@@ -370,10 +375,10 @@ pub fn remove() {
         return;
     }
     if site != 0 {
-        unsafe { store_code(site, EXPECT) };
+        unsafe { store_code(site, expect()) };
     }
     if entry != 0 {
-        unsafe { store_code(entry, ENTRY_EXPECT) };
+        unsafe { store_code(entry, entry_expect()) };
     }
     std::thread::sleep(std::time::Duration::from_millis(200));
     while IN_FLIGHT.load(Ordering::SeqCst) != 0 {

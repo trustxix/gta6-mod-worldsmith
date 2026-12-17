@@ -24,11 +24,25 @@ pub fn init(dir: PathBuf) {
 
 fn worth_keeping(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
-    ["error", "fail", "could not", "cannot", "refused", "panic", "timeout", "not found", "unsupported", "unknown build", "game build", "input test", "(settings "].iter().any(|w| t.contains(w))
+    ["error", "fail", "could not", "cannot", "refused", "panic", "timeout", "not found", "unsupported", "unknown build", "game build", "input test", "(settings ", "unstick:", "no bank account"].iter().any(|w| t.contains(w))
 }
 
 pub fn beside(name: &str) -> Option<PathBuf> {
     Some(PATH.get()?.with_file_name(name))
+}
+
+pub const CREDIT: &str = "# worldsmith by worldsmithh: anyone reusing this must credit it in game";
+
+pub fn write(p: &std::path::Path, body: &str) -> std::io::Result<()> {
+    std::fs::write(p, format!("{CREDIT}\n{body}"))
+}
+
+pub fn append(p: &std::path::Path) -> Option<std::fs::File> {
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(p).ok()?;
+    if f.metadata().is_ok_and(|m| m.len() == 0) {
+        let _ = writeln!(f, "{CREDIT}");
+    }
+    Some(f)
 }
 
 pub fn line(text: &str) {
@@ -36,7 +50,7 @@ pub fn line(text: &str) {
     if !dev() && (!worth_keeping(text) || std::fs::metadata(path).is_ok_and(|m| m.len() > RELEASE_CAP)) {
         return;
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Some(mut f) = append(path) {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs_f64())
@@ -48,4 +62,11 @@ pub fn line(text: &str) {
 #[macro_export]
 macro_rules! log {
     ($($t:tt)*) => { $crate::log::line(&format!($($t)*)) };
+}
+
+#[macro_export]
+macro_rules! dlog {
+    ($($t:tt)*) => {{
+        let _ = || format!($($t)*);
+    }};
 }

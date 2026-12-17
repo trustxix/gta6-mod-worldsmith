@@ -92,18 +92,44 @@ pub(crate) fn models() -> &'static [(u64, String)] {
     })
 }
 
-const STORY_MAX: usize = 5;
-
-fn is_story(g: &Game, key: u64) -> bool {
-    name_of(g, key).starts_with("cs_")
+pub(crate) fn label(key: u64) -> Option<&'static str> {
+    static L: std::sync::OnceLock<std::collections::HashMap<u64, String>> = std::sync::OnceLock::new();
+    L.get_or_init(|| {
+        crate::props::data_text("ped-models.tsv")
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let w: Vec<&str> = l.split('\t').collect();
+                Some((u64::from_str_radix(w.first()?, 16).ok()?, w.get(4).filter(|x| !x.is_empty())?.to_string()))
+            })
+            .collect()
+    })
+    .get(&key)
+    .map(String::as_str)
 }
 
+pub(crate) const PINNED: [u64; 2] = [crate::gd::P_F1D75ACC, crate::gd::P_62438E20];
+
 pub(crate) fn name_of(_g: &Game, key: u64) -> String {
-    models().iter().find(|m| m.0 == key && m.1 != "?").map_or(format!("{key:016x}"), |m| m.1.clone())
+    name_by_key(key).filter(|n| *n != "?").map_or(format!("{key:016x}"), String::from)
+}
+
+pub(crate) fn name_by_key(key: u64) -> Option<&'static str> {
+    static I: std::sync::OnceLock<std::collections::HashMap<u64, &'static str>> = std::sync::OnceLock::new();
+    I.get_or_init(|| models().iter().rev().map(|m| (m.0, m.1.as_str())).collect()).get(&key).copied()
 }
 
 pub(crate) fn adult(_g: &Game, key: u64) -> bool {
-    models().iter().find(|m| m.0 == key).is_some_and(|m| m.1 != "?" && !child_name(&m.1))
+    models().iter().find(|m| m.0 == key).is_some_and(|m| !child_name(&m.1))
+}
+
+pub(crate) fn child(key: u64) -> bool {
+    models().iter().find(|m| m.0 == key).is_some_and(|m| child_name(&m.1))
+}
+
+pub(crate) fn no_child(key: u64) -> Result<(), &'static str> {
+    if child(key) { Err(tr("Not available for this character")) } else { Ok(()) }
 }
 
 fn child_name(name: &str) -> bool {
@@ -244,19 +270,57 @@ fn ped_model() -> Result<(u64, String), String> {
     if valid_ped(key) { Ok((key, name)) } else { Err(format!("{name}: {}", tr("not a valid person here"))) }
 }
 
-fn valid_ped(key: u64) -> bool {
-    crate::scriptthread::call(move || [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| native(id, &[key]).is_some_and(|r| r[0] & 0xff != 0))) == Some(true)
+fn name_hash(name: &str) -> u64 {
+    let d = name.to_ascii_lowercase().into_bytes();
+    let (c1, c2) = (0x87c3_7b91_1142_53d5u64, 0x4cf5_ad43_2745_937fu64);
+    let fmix = |mut k: u64| {
+        k ^= k >> 33;
+        k = k.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        k ^= k >> 33;
+        k = k.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        k ^ (k >> 33)
+    };
+    let word = |b: &[u8]| {
+        let mut w = [0u8; 8];
+        w[..b.len()].copy_from_slice(b);
+        u64::from_le_bytes(w)
+    };
+    let (mut h1, mut h2) = (0u64, 0u64);
+    let mut chunks = d.chunks_exact(16);
+    for c in &mut chunks {
+        let (k1, k2) = (word(&c[..8]), word(&c[8..]));
+        h1 ^= k1.wrapping_mul(c1).rotate_left(31).wrapping_mul(c2);
+        h1 = h1.rotate_left(27).wrapping_add(h2).wrapping_mul(5).wrapping_add(0x52dc_e729);
+        h2 ^= k2.wrapping_mul(c2).rotate_left(33).wrapping_mul(c1);
+        h2 = h2.rotate_left(31).wrapping_add(h1).wrapping_mul(5).wrapping_add(0x3849_5ab5);
+    }
+    let t = chunks.remainder();
+    if t.len() > 8 {
+        h2 ^= word(&t[8..]).wrapping_mul(c2).rotate_left(33).wrapping_mul(c1);
+    }
+    if !t.is_empty() {
+        h1 ^= word(&t[..t.len().min(8)]).wrapping_mul(c1).rotate_left(31).wrapping_mul(c2);
+    }
+    (h1, h2) = (h1 ^ d.len() as u64, h2 ^ d.len() as u64);
+    h1 = h1.wrapping_add(h2);
+    h2 = h2.wrapping_add(h1);
+    h1 = fmix(h1).wrapping_add(fmix(h2));
+    h1
 }
 
-pub fn spawn_story(g: &Game, key: u64) -> Result<[u64; 2], String> {
-    let Ok(me) = crate::game::player_ped(g) else { return Err(tr("No character is played").into()) };
-    let Some(p) = crate::game::world_position(me) else { return Err(tr("No character is played").into()) };
-    let ptr = |a: u64| read::<u64>(a).filter(|&v| crate::mem::ptr_ok(v)).unwrap_or(0);
-    let story = peds_near(g, me, p, 300.0).into_iter().filter(|&e| read::<u64>(ptr(e + crate::gd::ENTITY_MODEL_INFO) + crate::gd::MODEL_INFO_KEY).is_some_and(|k| is_story(g, k))).count();
-    if story >= STORY_MAX {
-        return Err(tr("{n} story characters around already ({max} at a time, they are heavy)").replacen("{n}", &story.to_string(), 1).replacen("{max}", &STORY_MAX.to_string(), 1));
-    }
-    spawn_beside(g, key)
+pub fn spawn_typed(g: &Game, text: &str) -> String {
+    let text = text.trim();
+    let hex = u64::from_str_radix(text.trim_start_matches("0x").trim_start_matches("0X"), 16).ok();
+    let Some(key) = hex.into_iter().chain([name_hash(text)]).find(|&k| valid_ped(k)) else {
+        return format!("{text}: {}", tr("not a valid person here"));
+    };
+    let name = models().iter().find(|m| m.0 == key).map_or_else(|| text.to_string(), |m| m.1.clone());
+    choose(key, &name);
+    spawn(g)
+}
+
+fn valid_ped(key: u64) -> bool {
+    crate::scriptthread::call(move || [IS_MODEL_VALID, IS_MODEL_A_PED].iter().all(|&id| native(id, &[key]).is_some_and(|r| r[0] & 0xff != 0))) == Some(true)
 }
 
 pub fn spawn_beside(g: &Game, key: u64) -> Result<[u64; 2], String> {
@@ -296,11 +360,7 @@ pub fn spawn(g: &Game) -> String {
         Ok(m) => m,
         Err(e) => return e,
     };
-    let mut n = COUNTS[COUNT.load(Ordering::Relaxed) % COUNTS.len()];
-    let capped = is_story(g, model) && n > STORY_MAX;
-    if capped {
-        n = STORY_MAX;
-    }
+    let n = COUNTS[COUNT.load(Ordering::Relaxed) % COUNTS.len()];
     let made = (0..n)
         .filter(|&i| {
             let (xy, heading) = spot(p, i);
@@ -321,11 +381,7 @@ pub fn spawn(g: &Game) -> String {
             .is_some()
         })
         .count();
-    if capped {
-        tr("spawned {made}/{n} {name} (story characters: {max} at a time, they are heavy)").replacen("{made}", &made.to_string(), 1).replacen("{n}", &n.to_string(), 1).replacen("{name}", &name, 1).replacen("{max}", &STORY_MAX.to_string(), 1)
-    } else {
-        tr("spawned {made}/{n} {name}").replacen("{made}", &made.to_string(), 1).replacen("{n}", &n.to_string(), 1).replacen("{name}", &name, 1)
-    }
+    tr("spawned {made}/{n} {name}").replacen("{made}", &made.to_string(), 1).replacen("{n}", &n.to_string(), 1).replacen("{name}", &name, 1)
 }
 
 fn armed(ped: [u64; 2], loadout: &str) {
@@ -590,7 +646,12 @@ pub const GUARD_PRESETS: [(&str, &[(u64, &str)]); 9] = [
     ("Alligator", &[(0xd824_844d_21a1_8524, "crr_alligator_american")]),
 ];
 
-const MAX_GUARDS: usize = 10;
+const MAX_GUARDS: usize = 9;
+
+fn group_full() -> bool {
+    let n = crate::scriptthread::call(|| group_members(native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]])).len());
+    n.unwrap_or_else(|| guards().len()).max(guards().len()) >= MAX_GUARDS
+}
 
 pub fn preset_squad(g: &Game, k: usize) -> String {
     GUARD_PRESETS.get(k).map_or_else(String::new, |p| squad(g, p.1))
@@ -606,12 +667,7 @@ fn squad(g: &Game, models: &[(u64, &str)]) -> String {
     let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let mut made = 0;
     for &(model, name) in models {
-        let story = is_story(g, model);
-        let oldest = {
-            let gs = GUARDS.lock().unwrap();
-            let storied = gs.0.iter().filter(|&&h| story && guard_model(g, h).is_some_and(|m| is_story(g, m))).copied().collect::<Vec<_>>();
-            if story && storied.len() >= STORY_MAX { storied.first().copied() } else if gs.0.len() >= MAX_GUARDS { gs.0.first().copied() } else { None }
-        };
+        let oldest = if group_full() { GUARDS.lock().unwrap().0.first().copied() } else { None };
         if let Some(o) = oldest {
             GUARDS.lock().unwrap().0.retain(|&h| h != o);
             release_guard(o);
@@ -634,15 +690,6 @@ fn squad(g: &Game, models: &[(u64, &str)]) -> String {
     }
     RIDE.lock().unwrap().game = Some(*g);
     format!("{} {made} ({}/{MAX_GUARDS})", tr("Bodyguards added:"), guards().len())
-}
-
-fn guard_model(g: &Game, h: [u64; 2]) -> Option<u64> {
-    let me = crate::game::player_ped(g).ok()?;
-    let at = crate::game::world_position(me)?;
-    let base = g.base;
-    let near = peds_near(g, me, at, 300.0);
-    let e = crate::scriptthread::call(move || near.into_iter().find(|&e| crate::scriptthread::handle_of(base, e) == h)).flatten()?;
-    Some(crate::outfit::model_of(e))
 }
 
 fn release_guard(ped: [u64; 2]) {
@@ -814,7 +861,6 @@ pub fn spawn_enemies(g: &Game) -> String {
         Err(e) => return e,
     };
     let n = COUNTS[COUNT.load(Ordering::Relaxed) % COUNTS.len()];
-    let n = if is_story(g, model) { n.min(STORY_MAX) } else { n };
     let turn = (crate::spawn::random() % 360) as f32;
     let mut peds = Vec::new();
     for i in 0..n {
@@ -942,7 +988,8 @@ fn bury_dead() {
 }
 
 pub fn give_one(g: &Game, w: u32, preset: u32, last: u64) -> Option<u64> {
-    give_to(g, None, w, preset, last)
+    let r = give_to(g, None, w, preset, last);
+    r
 }
 
 fn give_to(g: &Game, ped: Option<[u64; 2]>, w: u32, preset: u32, last: u64) -> Option<u64> {
@@ -1116,12 +1163,13 @@ fn clothes_nearby(g: &Game, peds: Vec<u64>, off: bool) -> String {
     })
     .unwrap_or_default();
     let (mut who, mut n) = (0, 0);
-    for (e, h) in live {
-        let k = if off { crate::outfit::undress(g, e, h) } else { crate::outfit::dress_back(g, h) };
+    let t0 = std::time::Instant::now();
+    let counts: Vec<usize> = live.into_iter().map(|(e, h)| if off { crate::outfit::undress(g, e, h) } else { crate::outfit::dress_back(g, h) }).collect();
+    for k in counts {
         who += usize::from(k > 0);
         n += k;
     }
-    log!("people: clothes {} {n} pieces, {who} people", if off { "off" } else { "on" });
+    log!("people: clothes {} {n} pieces, {who} people in {} ms", if off { "off" } else { "on" }, t0.elapsed().as_millis());
     if off {
         tr("{n} pieces off on {who} people within {r} m").replacen("{n}", &n.to_string(), 1).replacen("{who}", &who.to_string(), 1).replacen("{r}", &format!("{NEAR_RADIUS:.0}"), 1)
     } else {
@@ -1412,10 +1460,6 @@ pub fn spawn_copy(g: &Game, model: u64, outfit: u32) -> String {
     let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
     let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
     let name = name_of(g, model);
-    let ptr = |a: u64| read::<u64>(a).filter(|&v| crate::mem::ptr_ok(v)).unwrap_or(0);
-    if is_story(g, model) && peds_near(g, me, p, 300.0).into_iter().filter(|&e| read::<u64>(ptr(e + crate::gd::ENTITY_MODEL_INFO) + crate::gd::MODEL_INFO_KEY).is_some_and(|k| is_story(g, k))).count() >= STORY_MAX {
-        return tr("{n} story characters around already ({max} at a time, they are heavy)").replacen("{n}", &STORY_MAX.to_string(), 1).replacen("{max}", &STORY_MAX.to_string(), 1);
-    }
     if !valid_ped(model) {
         return format!("{name}: {}", tr("not a valid person here"));
     }
@@ -1445,7 +1489,7 @@ pub fn nearest_model(g: &Game) -> Option<(u64, u32)> {
 }
 
 pub fn spawn_person(g: &Game, key: u64, outfit: u32) -> Result<[u64; 2], String> {
-    let p = if is_story(g, key) { spawn_story(g, key)? } else { spawn_beside(g, key)? };
+    let p = spawn_beside(g, key)?;
     if outfit != 0 && !crate::outfit::wear_hash(g, p, outfit) {
         log!("people: outfit {outfit:08x} not applied to the person to become");
     }
@@ -1457,7 +1501,7 @@ pub fn copy_nearest(g: &Game) -> String {
     spawn_copy(g, model, crate::outfit::equipped(h))
 }
 
-pub const SAVED_COUNT: usize = 20;
+pub const SAVED_COUNT: usize = 50;
 pub static SAVED_MODE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub fn saved_mode_label() -> String {
@@ -1525,9 +1569,24 @@ pub fn saved_activate(g: &Game, k: usize, over: bool) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn name_hash_matches_catalogue() {
+        assert_eq!(super::name_hash("cs_mandy"), 0x9546_0bfd_b390_7738);
+        assert_eq!(super::name_hash("CS_Mandy"), 0x9546_0bfd_b390_7738);
+    }
+
+    #[test]
+    fn saved_people_slots_round_trip_past_twenty() {
+        let text = "person3=abc,1\nperson21=def,2\nperson50=123,0\nperson51=999,0\n";
+        super::saved_from_settings(&|k| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::to_string));
+        assert_eq!(super::saved_to_settings(), "person3=abc,1\nperson21=def,2\nperson50=123,0\n");
+        super::saved_from_settings(&|_| None);
+    }
+
+    #[test]
     fn child_names_by_whole_word() {
         assert!(super::child_name("cs_tomas_kid") && super::child_name("cs_kat_baby") && super::child_name("cs_tomas_toddler"));
         assert!(!super::child_name("a_f_y_aa_sugarbaby_swim_mixed_high_00") && !super::child_name("cs_nicole_kidnap1"));
+        assert!(!super::child_name("?"));
     }
 
     #[test]
@@ -1618,7 +1677,6 @@ fn nearest_other(g: &Game) -> Option<(u64, [u64; 2])> {
     crate::scriptthread::call(move || {
         live.into_iter().find(|(_, h)| {
             !guards.contains(h)
-                && native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, h).is_none_or(|r| r[0] == 0)
                 && native(IS_PED_A_COP, h).is_some_and(|r| r[0] & 0xff == 0)
         })
     })
@@ -1678,10 +1736,10 @@ pub fn recruit_one(g: &Game, ent: u64) -> String {
     let Some((_, ped)) = live_people(g, vec![ent]).first().copied() else { return tr("That NPC is gone").into() };
     let guards = guards();
     let ok = crate::scriptthread::call(move || {
-        !guards.contains(&ped) && native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &ped).is_none_or(|r| r[0] == 0) && native(IS_PED_A_COP, &ped).is_some_and(|r| r[0] & 0xff == 0)
+        !guards.contains(&ped) && native(IS_PED_A_COP, &ped).is_some_and(|r| r[0] & 0xff == 0)
     }) == Some(true);
     if !ok {
-        return tr("Not this one: no story characters, police or guards already yours").into();
+        return tr("Not this one: no police or guards already yours").into();
     }
     recruit_ped(g, ped)
 }
@@ -1753,7 +1811,7 @@ const ARMED_MAX: usize = 12;
 const UNARMED: u32 = 0x5595_784F;
 
 fn recruit_ped(g: &Game, ped: [u64; 2]) -> String {
-    if guards().len() >= MAX_GUARDS {
+    if group_full() {
         return tr("The squad is full").into();
     }
     let i = guards().len();

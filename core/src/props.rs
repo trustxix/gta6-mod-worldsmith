@@ -21,24 +21,45 @@ pub fn data_file(name: &str) -> Option<PathBuf> {
         return Some(beside);
     }
     let dev = std::fs::read_to_string(crate::log::beside("worldsmith.dev")?).ok()?;
-    let ws = PathBuf::from(dev.trim()).ancestors().nth(4)?.to_path_buf();
-    Some(ws.join("research").join(name)).filter(|p| p.exists())
+    let repo = PathBuf::from(dev.trim()).ancestors().nth(3)?.to_path_buf();
+    Some(repo.join("lists").join(name)).filter(|p| p.exists())
 }
 
 pub fn data_text(name: &str) -> Option<String> {
-    data_file(name).and_then(|p| std::fs::read_to_string(p).ok()).filter(|t| !t.trim().is_empty()).or_else(|| embedded(name).and_then(|v| String::from_utf8(v).ok()))
+    data_file(name).and_then(|p| std::fs::read_to_string(p).ok()).filter(|t| !t.trim().is_empty()).or_else(|| embedded(name).map(str::to_string))
 }
 
 #[cfg(feature = "embed")]
-fn embedded(name: &str) -> Option<Vec<u8>> {
-    macro_rules! files {
-        ($($f:literal),*) => { match name { $($f => Some(include_bytes!(concat!(env!("WORLDSMITH_DATA"), "/", $f)).to_vec()),)* _ => None } };
-    }
-    files!("names.txt", "names2.txt", "vehicles.txt", "props.txt", "vehicle-names.txt", "property-names.tsv", "liveries.tsv", "unique-variants.tsv", "vehicle-presets.tsv", "ped-models.tsv", "weapon-models.txt", "wardrobe.txt", "appearance.txt", "emotes.tsv", "weapon-presets.txt", "vehicle-slots.tsv", "prop-catalogue.tsv", "ipl-names.tsv", "animals.tsv", "unique-vehicles.tsv", "places.tsv")
+mod blob {
+    include!(concat!(env!("OUT_DIR"), "/embedded.rs"));
+}
+
+#[cfg(feature = "embed")]
+fn embedded(name: &str) -> Option<&'static str> {
+    use std::sync::OnceLock;
+    static LISTS: [OnceLock<Option<String>>; blob::N] = [const { OnceLock::new() }; blob::N];
+    let i = blob::FILES.iter().position(|f| f.0 == name)?;
+    LISTS[i]
+        .get_or_init(|| {
+            let z = compressed(i)?;
+            let plain = miniz_oxide::inflate::decompress_to_vec(&z).map_err(|e| log!("lists: {name}: unpack failed ({:?})", e.status)).ok()?;
+            String::from_utf8(unheader(plain)?).ok()
+        })
+        .as_deref()
+}
+
+#[cfg(feature = "embed")]
+fn compressed(i: usize) -> Option<Vec<u8>> {
+    Some(blob::FILES.get(i)?.1.to_vec())
+}
+
+#[cfg(feature = "embed")]
+fn unheader(w: Vec<u8>) -> Option<Vec<u8>> {
+    Some(w)
 }
 
 #[cfg(not(feature = "embed"))]
-fn embedded(_: &str) -> Option<Vec<u8>> {
+fn embedded(_: &str) -> Option<&'static str> {
     None
 }
 
@@ -146,5 +167,19 @@ pub fn remove_last() {
     if let Some(o) = STATE.lock().unwrap().spawned.pop() {
         crate::spawn::release(o);
         log!("props: removed {o:#x}");
+    }
+}
+
+#[cfg(all(test, feature = "embed"))]
+mod pack_tests {
+    #[test]
+    fn roundtrip() {
+        assert!(super::blob::N > 0);
+        for &(name, ..) in super::blob::FILES {
+            let plain = std::fs::read_to_string(std::path::Path::new(env!("WORLDSMITH_DATA")).join(name)).unwrap();
+            assert_eq!(super::embedded(name), Some(plain.as_str()), "{name} did not round-trip");
+            assert!(std::ptr::eq(super::embedded(name).unwrap(), super::embedded(name).unwrap()));
+        }
+        assert!(super::embedded("nope.txt").is_none());
     }
 }

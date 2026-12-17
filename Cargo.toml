@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Display",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
     "Win32_Globalization",
@@ -20,6 +21,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
@@ -35,3 +37,13 @@ windows-sys = { version = "0.61", features = [
 
 [profile.release]
 panic = "unwind"
+incremental = true
+codegen-units = 256
+debug = 0
+lto = "off"
+
+[profile.dist]
+inherits = "release"
+incremental = false
+codegen-units = 16
+lto = false

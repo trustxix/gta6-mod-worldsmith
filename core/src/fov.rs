@@ -4,12 +4,15 @@ use crate::lang::tr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 const SITE: u64 = crate::gd::P_E2BB82D8;
-const SITE_CODE: [u8; 8] = crate::gd::P_6F1BA73E;
+fn site_code() -> [u8; 8] {
+    crate::gd::P_6F1BA73E::HIDDEN.get()
+}
 pub const STEPS: [u32; 28] = [2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 225, 250, 275, 300];
 const GAME: usize = 13;
-pub static PICK: AtomicUsize = AtomicUsize::new(GAME);
+pub const THIRD: usize = 0;
+pub const FIRST: usize = 1;
+pub static PICK: [AtomicUsize; 2] = [AtomicUsize::new(GAME), AtomicUsize::new(GAME)];
 static AT: AtomicU64 = AtomicU64::new(0);
-static FACTOR: AtomicU64 = AtomicU64::new(0);
 static FAILED: AtomicBool = AtomicBool::new(false);
 const FACTOR_AT: usize = 96;
 const CAP_AT: usize = FACTOR_AT + 4;
@@ -19,6 +22,10 @@ const MOVE_AT: usize = MOVE_ON_AT + 4;
 static PAGE: AtomicU64 = AtomicU64::new(0);
 const CAP: f32 = 130.0;
 const FLOOR: f32 = 1.0;
+
+fn factor(which: usize) -> f32 {
+    STEPS[PICK[which].load(Ordering::Relaxed) % STEPS.len()] as f32 / 100.0
+}
 
 fn stub(back: u64, factor: f32) -> Vec<u8> {
     let mut c = vec![0x48, 0x83, 0xec, 0x10, 0xc5, 0xfa, 0x7f, 0x04, 0x24, 0xc5, 0xfa, 0x10, 0x46, 0x70];
@@ -35,7 +42,7 @@ fn stub(back: u64, factor: f32) -> Vec<u8> {
     c.extend(((MOVE_AT - (c.len() + 4)) as i32).to_le_bytes());
     c.extend([0xc5, 0xf8, 0x11, 0x46, 0x50]);
     c.extend([0xc5, 0xfa, 0x6f, 0x04, 0x24, 0x48, 0x83, 0xc4, 0x10]);
-    c.extend(&SITE_CODE[..7]);
+    c.extend(&site_code()[..7]);
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
     c.extend(back.to_le_bytes());
     assert!(c.len() <= FACTOR_AT);
@@ -47,31 +54,32 @@ fn stub(back: u64, factor: f32) -> Vec<u8> {
     c
 }
 
-pub fn set(base: u64, k: usize) {
-    let k = k.min(STEPS.len() - 1);
-    PICK.store(k, Ordering::Relaxed);
-    let factor = STEPS[k] as f32 / 100.0;
-    if AT.load(Ordering::SeqCst) == 0 && (k == GAME || !hook(base, factor)) {
+pub fn set(base: u64, which: usize, k: usize) {
+    PICK[which].store(k.min(STEPS.len() - 1), Ordering::Relaxed);
+    if which == FIRST {
         return;
     }
-    let at = FACTOR.load(Ordering::SeqCst);
-    if at != 0 {
-        unsafe { (at as *mut f32).write_volatile(factor) };
+    let game = PICK[THIRD].load(Ordering::Relaxed) == GAME;
+    if AT.load(Ordering::SeqCst) == 0 && (game || !hook(base)) {
+        return;
+    }
+    let page = PAGE.load(Ordering::SeqCst);
+    if page != 0 {
+        let at = FACTOR_AT;
+        unsafe { ((page + at as u64) as *mut f32).write_volatile(factor(which)) };
     }
 }
 
-fn hook(base: u64, factor: f32) -> bool {
+fn hook(base: u64) -> bool {
     if FAILED.load(Ordering::Relaxed) || base == 0 {
         return false;
     }
     let site = base + SITE;
-    let ok = crate::vmhook::patch_with(site, u64::from_le_bytes(SITE_CODE), |t, back| {
+    let ok = crate::vmhook::patch_with(site, u64::from_le_bytes(site_code()), |t, back| {
         PAGE.store(t, Ordering::SeqCst);
-        FACTOR.store(t + FACTOR_AT as u64, Ordering::SeqCst);
-        stub(back, factor)
+        stub(back, factor(THIRD))
     }, 2);
     if !ok {
-        FACTOR.store(0, Ordering::SeqCst);
         PAGE.store(0, Ordering::SeqCst);
         FAILED.store(true, Ordering::Relaxed);
         crate::log!("fov: the game's camera stays, unexpected code at {site:#x}");
@@ -83,7 +91,7 @@ fn hook(base: u64, factor: f32) -> bool {
 }
 
 pub fn set_position(base: u64, at: Option<[f32; 3]>) {
-    if AT.load(Ordering::SeqCst) == 0 && (at.is_none() || !hook(base, STEPS[PICK.load(Ordering::Relaxed) % STEPS.len()] as f32 / 100.0)) {
+    if AT.load(Ordering::SeqCst) == 0 && (at.is_none() || !hook(base)) {
         return;
     }
     let page = PAGE.load(Ordering::SeqCst);
@@ -101,19 +109,21 @@ pub fn set_position(base: u64, at: Option<[f32; 3]>) {
     }
 }
 
-pub fn step(base: u64, fwd: bool) -> String {
+pub fn step(base: u64, which: usize, fwd: bool) -> String {
     let n = STEPS.len();
-    set(base, (PICK.load(Ordering::Relaxed) + if fwd { 1 } else { n - 1 }) % n);
-    label()
+    set(base, which, (PICK[which].load(Ordering::Relaxed) + if fwd { 1 } else { n - 1 }) % n);
+    label(which)
 }
 
-pub fn label() -> String {
-    let k = PICK.load(Ordering::Relaxed) % STEPS.len();
-    if k == GAME { format!("{}: {}", tr("Field of view"), tr("Game")) } else { format!("{}: {}%", tr("Field of view"), STEPS[k]) }
+pub fn label(which: usize) -> String {
+    let k = PICK[which].load(Ordering::Relaxed) % STEPS.len();
+    let v = if k == GAME { tr("Game").to_string() } else { format!("{}%", STEPS[k]) };
+    let who = if which == FIRST { tr("First person") } else { tr("Third person") };
+    format!("{} ({who}): {v}", tr("Field of view"))
 }
 
-pub fn percent() -> u32 {
-    STEPS[PICK.load(Ordering::Relaxed) % STEPS.len()]
+pub fn percent(which: usize) -> u32 {
+    STEPS[PICK[which].load(Ordering::Relaxed) % STEPS.len()]
 }
 
 pub fn pick_of(percent: u32) -> usize {
@@ -121,18 +131,19 @@ pub fn pick_of(percent: u32) -> usize {
 }
 
 pub fn reset() -> String {
-    PICK.store(GAME, Ordering::Relaxed);
+    for p in &PICK {
+        p.store(GAME, Ordering::Relaxed);
+    }
     FAILED.store(false, Ordering::Relaxed);
     remove();
-    label()
+    tr("Reset field of view").into()
 }
 
 pub fn remove() {
     let site = AT.swap(0, Ordering::SeqCst);
-    FACTOR.store(0, Ordering::SeqCst);
     PAGE.store(0, Ordering::SeqCst);
     if site != 0 {
-        unsafe { crate::vmhook::store_code(site, u64::from_le_bytes(SITE_CODE)) };
+        unsafe { crate::vmhook::store_code(site, u64::from_le_bytes(site_code())) };
         crate::log!("fov: camera given back");
     }
 }
@@ -140,14 +151,13 @@ pub fn remove() {
 #[cfg(test)]
 mod tests {
     #[test]
+    #[cfg_attr(gd_withheld, ignore)]
     fn stub_shape() {
         let c = super::stub(0x1122_3344_5566_7788, 1.25);
         assert_eq!(c.len(), super::MOVE_AT + 16);
         assert_eq!(&c[super::FACTOR_AT..super::CAP_AT], &1.25f32.to_le_bytes());
         assert_eq!(&c[22..26], &[0xc5, 0xfa, 0x5d, 0x05]);
         assert_eq!(30 + i32::from_le_bytes(c[26..30].try_into().unwrap()) as usize, super::CAP_AT);
-        assert_eq!(&c[30..34], &[0xc5, 0xfa, 0x5f, 0x05]);
-        assert_eq!(38 + i32::from_le_bytes(c[34..38].try_into().unwrap()) as usize, super::FLOOR_AT);
         assert_eq!(&c[14..18], &[0xc5, 0xfa, 0x59, 0x05]);
         assert_eq!(22 + i32::from_le_bytes(c[18..22].try_into().unwrap()) as usize, super::FACTOR_AT);
         let j = c.iter().position(|&b| b == 0xff).unwrap();

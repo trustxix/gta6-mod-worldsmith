@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-const EXPECT: u64 = u64::from_le_bytes(crate::gd::P_2BF03E78);
+fn expect() -> u64 {
+    crate::gd::P_2BF03E78::HIDDEN.u64()
+}
 const CHEST_BONE: u32 = 0xB9F6_05FE;
 const BUTT: [u32; 2] = [0x3082_960E, 0xB2A7_CDA2];
 const MAX_RECS: usize = 8;
@@ -127,7 +129,7 @@ fn apply(g: &Game) {
 fn install(g: &Game) {
     let site = g.base + g.build.offsets.p_6397ed71;
     *KIND.lock().unwrap() = None;
-    let ok = crate::vmhook::patch_with(site, EXPECT, |t, back| {
+    let ok = crate::vmhook::patch_with(site, expect(), |t, back| {
         GATEWAY.store(t + 16, Ordering::SeqCst);
         stub(detour as extern "system" fn(u64, u64, u64, u64, u64) -> u64 as usize as u64, back)
     }, 2);
@@ -143,7 +145,7 @@ fn stub(detour: u64, back: u64) -> Vec<u8> {
     let mut c = vec![0x48, 0xb8];
     c.extend(detour.to_le_bytes());
     c.extend([0xff, 0xe0, 0xcc, 0xcc, 0xcc, 0xcc]);
-    c.extend(&EXPECT.to_le_bytes()[..7]);
+    c.extend(&expect().to_le_bytes()[..7]);
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
     c.extend(back.to_le_bytes());
     c
@@ -152,7 +154,7 @@ fn stub(detour: u64, back: u64) -> Vec<u8> {
 fn unhook() {
     let site = AT.swap(0, Ordering::SeqCst);
     if site != 0 {
-        unsafe { crate::vmhook::store_code(site, EXPECT) };
+        unsafe { crate::vmhook::store_code(site, expect()) };
         log!("body physics: unhooked");
     }
 }
@@ -354,6 +356,6 @@ mod tests {
         let b = &crate::build::BUILDS[0];
         let got = read::<u64>(base + b.offsets.p_6397ed71);
         unsafe { windows_sys::Win32::Foundation::FreeLibrary(h) };
-        assert_eq!(got, Some(EXPECT));
+        assert_eq!(got, Some(expect()));
     }
 }

@@ -122,10 +122,12 @@ off	P_5FDF15A3	-
 off	P_60EADDAA	-
 off	P_611EAED4	-
 off	P_61D4365E	-
+num	P_62438E20	-
 off	P_62462B92	-
 off	P_636AEDE7	-
 addr	P_6397ED71	-
 off	P_646398D3	-
+addr	P_65A68257	-
 off	P_66AFD5C9	-
 off	P_686FDB6E	-
 off	P_6A8CA42C	-
@@ -297,6 +299,7 @@ addr	P_EF44E58E	-
 off	P_F0C5D4CD	-
 off	P_F0ED730A	-
 bytes	P_F0F9F9F4	-8
+num	P_F1D75ACC	-
 off	P_F1FCFCEC	-
 off	P_F2738F57	-
 off	P_F297D9BD	-
@@ -309,7 +312,6 @@ addr	P_F8515961	-
 off	P_F8CC3BED	-
 off	P_F98737DA	-
 off	P_FAE811A0	-
-off	P_FB0D2129	-
 off	P_FB9C8213	-
 off	P_FBE13FF3	-
 off	P_FC751342	-

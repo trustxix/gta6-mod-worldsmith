@@ -13,6 +13,7 @@ const DISTRICTS: usize = 510;
 const IN_DISTRICT: usize = 511;
 const OF_KIND: usize = 512;
 const FOUND: usize = 513;
+const PROPERTIES: usize = 504;
 pub const LAST: usize = 519;
 
 const SEARCH: u64 = 2 << 32;
@@ -24,6 +25,8 @@ const DISTRICT: u64 = 7 << 32;
 const KIND: u64 = 8 << 32;
 const PLACE: u64 = 9 << 32;
 const NONE: u64 = 10 << 32;
+const PROPERTIES_ROW: u64 = 11 << 32;
+const PROPERTY: u64 = 12 << 32;
 
 const KIND_NAMES: [&str; 12] = [
     "Businesses & Other",
@@ -61,8 +64,9 @@ struct State {
     kind: usize,
     found: Vec<usize>,
     near: Vec<(usize, f32)>,
+    props: Vec<(String, bool, Option<[f32; 3]>)>,
 }
-static S: Mutex<State> = Mutex::new(State { list: Vec::new(), loaded: false, region: String::new(), district: String::new(), kind: 0, found: Vec::new(), near: Vec::new() });
+static S: Mutex<State> = Mutex::new(State { list: Vec::new(), loaded: false, region: String::new(), district: String::new(), kind: 0, found: Vec::new(), near: Vec::new(), props: Vec::new() });
 
 pub fn parse_line(l: &str) -> Option<Place> {
     if l.starts_with('#') {
@@ -169,7 +173,7 @@ pub fn rows(g: &Game, tag: usize) -> Vec<(u64, String)> {
 
 pub fn back(tag: usize) -> Option<usize> {
     match tag {
-        NEAREST | REGIONS | KINDS | FOUND => Some(PAGE),
+        NEAREST | REGIONS | KINDS | FOUND | PROPERTIES => Some(PAGE),
         DISTRICTS => Some(REGIONS),
         IN_DISTRICT => Some(DISTRICTS),
         OF_KIND => Some(KINDS),
@@ -187,6 +191,7 @@ pub fn title(tag: usize) -> String {
         IN_DISTRICT => s.district.clone(),
         OF_KIND => tr(KIND_NAMES[s.kind]).into(),
         FOUND => tr("Found places").into(),
+        PROPERTIES => tr("Properties").into(),
         _ => tr("Places").into(),
     }
 }
@@ -207,6 +212,8 @@ pub fn label(id: u64, text: &str) -> String {
         NEAREST_ROW => format!("{}  \u{25b8}", tr("Nearest places")),
         REGIONS_ROW => format!("{}  \u{25b8}", tr("By region")),
         KINDS_ROW => format!("{}  \u{25b8}", tr("By kind")),
+        PROPERTIES_ROW => format!("{}  \u{25b8}", tr("Properties")),
+        PROPERTY => s.props.get(k).map_or(String::new(), |p| if p.1 { format!("{} ({})", p.0, tr("owned")) } else { p.0.clone() }),
         REGION => regions(&s).get(k).map_or(String::new(), |r| format!("{r}  \u{25b8}")),
         DISTRICT => districts(&s).get(k).map_or(String::new(), |d| format!("{d}  \u{25b8}")),
         KIND => format!("{}  \u{25b8}", tr(KIND_NAMES[k])),
@@ -224,6 +231,7 @@ pub fn hint(id: u64) -> &'static str {
         NEAREST_ROW => "The 40 places closest to you",
         REGIONS_ROW => "Places by region, then district",
         KINDS_ROW => "Places by what they are: shops, food, hotels, landmarks...",
+        PROPERTIES_ROW | PROPERTY => "The game's properties, yours first; Enter takes you to one with a spot",
         PLACE => "Takes you there: onto the ground, a roof or the water (positions are approximate, from the community map)",
         NONE => "Places: community map data (CC BY 4.0)",
         _ => "",
@@ -238,6 +246,7 @@ pub fn act(id: u64) -> Act {
         NEAREST_ROW => Act::Page(NEAREST),
         REGIONS_ROW => Act::Page(REGIONS),
         KINDS_ROW => Act::Page(KINDS),
+        PROPERTIES_ROW => Act::Page(PROPERTIES),
         REGION => {
             s.region = regions(&s).get(k).cloned().unwrap_or_default();
             Act::Page(DISTRICTS)
@@ -256,6 +265,13 @@ pub fn act(id: u64) -> Act {
 }
 
 pub fn run(g: &Game, id: u64) -> String {
+    if kind(id) == PROPERTY {
+        let Some((name, _, at)) = S.lock().unwrap().props.get(low(id)).cloned() else { return String::new() };
+        return match at {
+            Some(p) => crate::travel::go(g, p[0], p[1], None, &name),
+            None => format!("{name}: {}", tr("no position")),
+        };
+    }
     if kind(id) != PLACE {
         return String::new();
     }
@@ -267,7 +283,8 @@ pub fn run(g: &Game, id: u64) -> String {
 #[cfg(test)]
 pub fn english() -> Vec<&'static str> {
     let mut v = KIND_NAMES.to_vec();
-    v.extend([SEARCH, NEAREST_ROW, REGIONS_ROW, KINDS_ROW, PLACE, NONE].map(hint));
+    v.extend([SEARCH, NEAREST_ROW, REGIONS_ROW, KINDS_ROW, PROPERTIES_ROW, PLACE, NONE].map(hint));
+    v.extend(["Properties", "owned"]);
     v
 }
 

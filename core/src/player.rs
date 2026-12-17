@@ -50,7 +50,9 @@ pub fn install(g: &Game) {
     crate::events::on(g, crate::events::Event::PlayerShot, refill_clip);
 }
 
-pub fn refill_clip(g: &Game) {
+pub fn no_reload(_on: bool) {}
+
+fn refill_clip(g: &Game) {
     if crate::toggles::is_on(crate::toggles::AMMO) {
         top_up(g);
     }

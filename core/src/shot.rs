@@ -108,6 +108,7 @@ fn png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     ihdr.extend((h as u32).to_be_bytes());
     ihdr.extend([8, 2, 0, 0, 0]);
     chunk(b"IHDR", &ihdr);
+    chunk(b"tEXt", format!("Comment\0{}", crate::log::CREDIT.trim_start_matches("# ")).as_bytes());
     chunk(b"IDAT", &z);
     chunk(b"IEND", &[]);
     out

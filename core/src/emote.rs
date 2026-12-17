@@ -10,7 +10,8 @@ const SET_PED_SHOULD_PLAY_NORMAL_SCENARIO_EXIT: u64 = crate::gd::SET_PED_SHOULD_
 const CLEAR_PED_TASKS: u64 = crate::gd::CLEAR_PED_TASKS;
 const IS_PED_USING_SCENARIO_HASH: u64 = crate::gd::IS_PED_USING_SCENARIO_HASH;
 
-pub static NEARBY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static WHO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub const WHO_COUNT: u8 = 2;
 
 pub const GROUPS: [&str; 9] = ["Dances", "Party", "Phone & camera", "Standing", "Workout", "Work", "Leaning", "Sitting", "Lying down"];
 

@@ -112,6 +112,26 @@ const FIT_BONES: &[(&str, u8)] = &[
 pub const NF: usize = FACE.len();
 pub const N: usize = NF + FIT.len();
 
+fn at_source(i: usize) -> bool {
+    at_record(i) || at_expr(i)
+}
+
+fn at_record(_: usize) -> bool {
+    false
+}
+
+fn at_expr(_: usize) -> bool {
+    false
+}
+
+fn on_hook(i: usize) -> bool {
+    !at_source(i)
+}
+
+fn hooked(w: &[f32; N]) -> bool {
+    (0..N).any(|i| w[i] != 0.0 && on_hook(i))
+}
+
 fn limits(i: usize) -> (f32, f32) {
     if i < NF { (-100.0, 100.0) } else { (FIT[i - NF].3, FIT_HI) }
 }
@@ -128,11 +148,23 @@ fn want_of(model: u64) -> Option<[f32; N]> {
     WANT.lock().unwrap().iter().find(|w| w.0 == model).map(|w| w.1)
 }
 
+pub fn forget(g: &Game, e: u64) {
+    WANT.lock().unwrap().retain(|w| w.0 != e);
+    let _ = g;
+}
+
+pub fn show(o: u64) {
+    MODEL.store(o, Ordering::Relaxed);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Op {
     Face([f32; 3], [f32; 3]),
     Out(f32),
     Long(f32),
+    Fix([f32; 3]),
+    Rot([f32; 4]),
+    Spring([f32; 4]),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -144,6 +176,8 @@ struct Ent {
     bs: [f32; 3],
     ls: [f32; 3],
     seen: bool,
+    bq: [f32; 4],
+    lq: [f32; 4],
 }
 
 struct Set {
@@ -151,6 +185,8 @@ struct Set {
     slots: i32,
     e: Vec<Ent>,
 }
+
+static BASE: AtomicU64 = AtomicU64::new(0);
 
 static SET: Mutex<Option<Set>> = Mutex::new(None);
 static SKEL: AtomicU64 = AtomicU64::new(0);
@@ -167,6 +203,25 @@ static UPDATE: AtomicU64 = AtomicU64::new(0);
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 fn apply(e: &mut Ent, d: &mut [f32]) {
+    if let Op::Rot(r) | Op::Spring(r) = e.op {
+        let q = [d[0], d[1], d[2], d[3]];
+        if !e.seen || q != e.lq {
+            e.bq = q;
+        }
+        let b = e.bq;
+        let n = [
+            b[3] * r[0] + b[0] * r[3] + b[1] * r[2] - b[2] * r[1],
+            b[3] * r[1] - b[0] * r[2] + b[1] * r[3] + b[2] * r[0],
+            b[3] * r[2] + b[0] * r[1] - b[1] * r[0] + b[2] * r[3],
+            b[3] * r[3] - b[0] * r[0] - b[1] * r[1] - b[2] * r[2],
+        ];
+        if n.iter().all(|v| v.is_finite()) {
+            d[0..4].copy_from_slice(&n);
+            e.lq = n;
+            e.seen = true;
+        }
+        return;
+    }
     let t = [d[4], d[5], d[6]];
     let s = [d[8], d[9], d[10]];
     if !e.seen || t != e.lt {
@@ -183,6 +238,8 @@ fn apply(e: &mut Ent, d: &mut [f32]) {
             let (o, ul) = if len < 0.01 { (0.0, 1.0) } else { (o.max(-len * 0.8), len) };
             ([bt[0], bt[1] + bt[1] / ul * o, bt[2] + bt[2] / ul * o], e.bs)
         }
+        Op::Fix(s) => (bt, s),
+        Op::Rot(_) | Op::Spring(_) => return,
         Op::Long(o) => {
             let al = (bt[0] * bt[0] + bt[1] * bt[1] + bt[2] * bt[2]).sqrt();
             if !(al >= 0.01) {
@@ -208,19 +265,31 @@ extern "system" fn detour(skel: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     let r = original(skel, a2, a3, a4);
     if skel != 0 && SKEL.load(Ordering::Relaxed) == skel {
         crate::guard("pose", || after(skel));
+    } else if false && skel != 0 && ped_bound(skel) {
     }
     IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
     r
 }
 
+fn ped_bound(_: u64) -> bool {
+    false
+}
+
 fn after(skel: u64) {
     let mut g = SET.lock().unwrap_or_else(|p| p.into_inner());
     let Some(s) = g.as_mut().filter(|s| s.skel == skel) else { return };
+    if pose_set(skel, s) {
+        PASSES.fetch_add(1, Ordering::Relaxed);
+    } else {
+        STALE.store(true, Ordering::Relaxed);
+    }
+}
+
+fn pose_set(skel: u64, s: &mut Set) -> bool {
     let buf = unsafe { *(skel as *const u64) };
     let n = unsafe { *((skel + crate::gd::SKEL_SLOTS) as *const i32) };
     if !ptr_ok(buf) || n != s.slots {
-        STALE.store(true, Ordering::Relaxed);
-        return;
+        return false;
     }
     for e in &mut s.e {
         if e.slot < n as usize {
@@ -230,7 +299,7 @@ fn after(skel: u64) {
     }
     let update: extern "system" fn(u64) = unsafe { std::mem::transmute(UPDATE.load(Ordering::Relaxed) as usize) };
     update(skel);
-    PASSES.fetch_add(1, Ordering::Relaxed);
+    true
 }
 
 fn hook(g: &Game) -> bool {
@@ -238,6 +307,7 @@ fn hook(g: &Game) -> bool {
         return true;
     }
     let site = g.base + crate::gd::SKEL_POSE;
+    BASE.store(g.base, Ordering::SeqCst);
     UPDATE.store(g.base + crate::gd::SKEL_UPDATE, Ordering::SeqCst);
     let ok = crate::vmhook::patch_with(site, EXPECT, |t, back| {
         GATEWAY.store(t + 16, Ordering::SeqCst);
@@ -352,11 +422,37 @@ impl Skel {
         v.0.iter().all(|x| x.is_finite()).then_some(v.0)
     }
     fn pos(&self, bone: i32) -> Option<[f32; 3]> {
-        self.world(crate::gd::BONE_WORLD_POS, bone).map(|v| [v[0], v[1], v[2]])
+        let f: extern "system" fn(u64, *mut V4, i32) = unsafe { std::mem::transmute((self.base + crate::gd::BONE_WORLD_POS) as usize) };
+        let mut v = V4::default();
+        f(self.obj, &mut v, bone);
+        v.0[..3].iter().all(|x| x.is_finite()).then_some([v.0[0], v.0[1], v.0[2]])
     }
     fn rot(&self, bone: i32) -> Option<[f32; 4]> {
         self.world(crate::gd::BONE_WORLD_ROT, bone)
     }
+}
+
+pub(crate) fn skeleton(g: &Game, ped: u64) -> Option<u64> {
+    let base = g.base;
+    crate::gamethread::call(move || Skel::of(base, ped).map(|s| s.obj)).flatten()
+}
+
+pub fn bones_world(g: &Game, ped: u64, names: Vec<String>) -> Option<Vec<Option<[f32; 3]>>> {
+    let base = g.base;
+    crate::gamethread::call(move || {
+        let s = Skel::of(base, ped)?;
+        Some(names.iter().map(|n| s.bone(n).and_then(|b| {
+            let f: extern "system" fn(u64, *mut V4, i32) = unsafe { std::mem::transmute((s.base + crate::gd::BONE_WORLD_POS) as usize) };
+            let mut v = V4::default();
+            f(s.obj, &mut v, b);
+            v.0[..3].iter().all(|x| x.is_finite()).then_some([v.0[0], v.0[1], v.0[2]])
+        })).collect())
+    })
+    .flatten()
+}
+
+pub fn face_key(id: usize) -> Option<&'static str> {
+    FACE.get(id).map(|f| f.0)
 }
 
 fn head_dirs(s: &Skel) -> Option<[[f32; 3]; 3]> {
@@ -374,70 +470,80 @@ fn head_dirs(s: &Skel) -> Option<[[f32; 3]; 3]> {
     Some([side, up, fwd])
 }
 
-fn build(base: u64, ped: u64, want: [f32; N]) -> Option<Set> {
-    let s = Skel::of(base, ped)?;
-    let mut e: Vec<Ent> = Vec::new();
-    let entry = |e: &mut Vec<Ent>, slot: usize, op: Op| {
-        e.push(Ent { slot, op, bt: [0.0; 3], lt: [0.0; 3], bs: [1.0; 3], ls: [1.0; 3], seen: false });
-    };
-    if want[..NF].iter().any(|&v| v != 0.0) {
-        let id = |n: &str| s.bone(n);
-        let Some(dirs) = head_dirs(&s) else {
-            log!("pose: the head's directions are not readable now");
-            return None;
-        };
-        let dir = dirs;
-        let mut face: Vec<(usize, i32, [f32; 3], [f32; 3])> = Vec::new();
-        for (c, &(_, _, bones, kind, lo, hi)) in FACE.iter().enumerate() {
-            let v = face_value(c, want[c]).clamp(lo, hi);
-            if v == 0.0 {
+fn face_edits(s: &Skel, want: &[f32; N], rows: fn(usize) -> bool, posed: bool) -> Option<Vec<(&'static str, i32, usize, [f32; 3], [f32; 3])>> {
+    let mut face: Vec<(&'static str, i32, usize, [f32; 3], [f32; 3])> = Vec::new();
+    if !(0..NF).any(|c| want[c] != 0.0 && rows(c)) {
+        return Some(face);
+    }
+    let id = |n: &str| s.bone(n);
+    let dir = head_dirs(s)?;
+    for (c, &(_, _, bones, kind, lo, hi)) in FACE.iter().enumerate() {
+        let v = face_value(c, want[c]).clamp(lo, hi);
+        if v == 0.0 || !rows(c) {
+            continue;
+        }
+        for (k, &name) in bones.iter().enumerate().filter(|b| !b.1.is_empty()) {
+            let Some(b) = id(name) else { continue };
+            let Some(slot) = s.slot(b) else {
+                if posed {
+                    return None;
+                }
                 continue;
-            }
-            for (k, name) in bones.iter().enumerate().filter(|b| !b.1.is_empty()) {
-                let Some(b) = id(name) else { continue };
-                let Some(slot) = s.slot(b) else { continue };
-                let i = match face.iter().position(|f| f.0 == slot) {
-                    Some(i) => i,
-                    None => {
-                        face.push((slot, b, [0.0; 3], [1.0; 3]));
-                        face.len() - 1
+            };
+            let i = match face.iter().position(|f| f.2 == slot) {
+                Some(i) => i,
+                None => {
+                    face.push((name, b, slot, [0.0; 3], [1.0; 3]));
+                    face.len() - 1
+                }
+            };
+            let f = &mut face[i];
+            match kind {
+                K::All => f.4 = f.4.map(|x| x * (1.0 + v)),
+                K::Side | K::Up | K::Fwd => {
+                    let Some(q) = s.rot(b) else { continue };
+                    let d = dir[kind as usize];
+                    let best = (0..3).max_by(|&a, &b2| {
+                        let ax = |a: usize| qrot(&q, [f32::from(a == 0), f32::from(a == 1), f32::from(a == 2)]);
+                        dot(ax(a), d).abs().total_cmp(&dot(ax(b2), d).abs())
+                    });
+                    if let Some(a) = best {
+                        f.4[a] *= 1.0 + v;
                     }
-                };
-                let f = &mut face[i];
-                match kind {
-                    K::All => f.3 = f.3.map(|x| x * (1.0 + v)),
-                    K::Side | K::Up | K::Fwd => {
-                        let Some(q) = s.rot(b) else { continue };
-                        let d = dir[kind as usize];
-                        let best = (0..3).max_by(|&a, &b2| {
-                            let ax = |a: usize| qrot(&q, [f32::from(a == 0), f32::from(a == 1), f32::from(a == 2)]);
-                            dot(ax(a), d).abs().total_cmp(&dot(ax(b2), d).abs())
-                        });
-                        if let Some(a) = best {
-                            f.3[a] *= 1.0 + v;
-                        }
-                    }
-                    _ => {
-                        let Some(q) = s.parent(b).and_then(|p| s.rot(p)) else { continue };
-                        let want_dir = dir[match kind { K::MBack | K::MFwd => 2, K::MSide => 0, _ => 1 }];
-                        let sg = if (kind == K::MSide && k == 1) || kind == K::MBack { -v } else { v };
-                        let l = qrot(&[-q[0], -q[1], -q[2], q[3]], want_dir.map(|x| x * sg));
-                        if l.iter().all(|x| x.is_finite()) {
-                            for a in 0..3 {
-                                f.2[a] += l[a];
-                            }
+                }
+                _ => {
+                    let Some(q) = s.parent(b).and_then(|p| s.rot(p)) else { continue };
+                    let want_dir = dir[match kind { K::MBack | K::MFwd => 2, K::MSide => 0, _ => 1 }];
+                    let sg = if (kind == K::MSide && k == 1) || kind == K::MBack { -v } else { v };
+                    let l = qrot(&[-q[0], -q[1], -q[2], q[3]], want_dir.map(|x| x * sg));
+                    if l.iter().all(|x| x.is_finite()) {
+                        for a in 0..3 {
+                            f.3[a] += l[a];
                         }
                     }
                 }
             }
         }
-        for (slot, _, t, sc) in face {
-            entry(&mut e, slot, Op::Face(t, sc));
-        }
+    }
+    Some(face)
+}
+
+fn build(base: u64, ped: u64, want: [f32; N]) -> Option<Set> {
+    let s = Skel::of(base, ped)?;
+    let mut e: Vec<Ent> = Vec::new();
+    let entry = |e: &mut Vec<Ent>, slot: usize, op: Op| {
+        e.push(Ent { slot, op, bt: [0.0; 3], lt: [0.0; 3], bs: [1.0; 3], ls: [1.0; 3], seen: false, bq: [0.0; 4], lq: [0.0; 4] });
+    };
+    let Some(face) = face_edits(&s, &want, on_hook, false) else {
+        log!("pose: the head's directions are not readable now");
+        return None;
+    };
+    for (_, _, slot, t, sc) in face {
+        entry(&mut e, slot, Op::Face(t, sc));
     }
     for &(name, grp) in FIT_BONES {
         let cm = want[NF + grp as usize].clamp(FIT[grp as usize].3, FIT_HI);
-        if cm == 0.0 || e.len() >= 256 {
+        if cm == 0.0 || e.len() >= 256 || !on_hook(NF + grp as usize) {
             continue;
         }
         let Some(slot) = s.bone(name).and_then(|b| s.slot(b)) else { continue };
@@ -448,23 +554,24 @@ fn build(base: u64, ped: u64, want: [f32; N]) -> Option<Set> {
         let op = if grp >= AXIAL { Op::Long(m.max(0.0) * if grp == 7 { 0.5 } else { 1.0 }) } else { Op::Out(m) };
         entry(&mut e, slot, op);
     }
-    Some(Set { skel: s.obj, slots: s.n, e })
+    Some(Set { skel: s.obj, slots: s.n, e,})
 }
 
 fn bind(g: &Game) -> Result<(), String> {
     STALE.store(false, Ordering::Relaxed);
     *LAST_CHECK.lock().unwrap() = Some(Instant::now());
-    let ped = crate::game::player_ped(g)?;
-    let model = crate::outfit::model_of(ped);
-    MODEL.store(model, Ordering::Relaxed);
-    PED.store(ped, Ordering::Relaxed);
+    let (model, ped, _) = crate::shape::who(g, false)?;
+    let left = PED.swap(ped, Ordering::Relaxed);
+    let _ = left;
+    let src = source(g, model, ped);
     let clear = || {
         SKEL.store(0, Ordering::SeqCst);
         *SET.lock().unwrap_or_else(|p| p.into_inner()) = None;
     };
-    let Some(want) = want_of(model).filter(|w| w.iter().any(|&v| v != 0.0)) else {
+    let extra = false;
+    let Some(want) = want_of(model).filter(hooked).or_else(|| extra.then_some([0.0; N])) else {
         clear();
-        return Ok(());
+        return src;
     };
     if !crate::outfit::grown(g, ped) {
         clear();
@@ -494,7 +601,15 @@ fn bind(g: &Game) -> Result<(), String> {
         log!("pose: bound {} edits to skeleton {:#x} ({} slots) of model {model:#x}", set.e.len(), set.skel, set.slots);
         *cur = Some(set);
     }
+    src
+}
+
+fn source(_: &Game, _: u64, _: u64) -> Result<(), String> {
     Ok(())
+}
+
+pub fn resume(g: &Game) {
+    let _ = g;
 }
 
 fn listen(g: &Game) {
@@ -504,7 +619,7 @@ fn listen(g: &Game) {
 }
 
 fn on_param(g: &Game) {
-    if WANT.lock().unwrap().is_empty() {
+    if !WANT.lock().unwrap().iter().any(|w| hooked(&w.1) && (!crate::shape::is_ped(w.0) || w.0 == PED.load(Ordering::Relaxed))) {
         return;
     }
     if LAST_CHECK.lock().unwrap().is_some_and(|t| t.elapsed().as_millis() < 1000) {
@@ -529,8 +644,7 @@ fn get(i: usize) -> Option<f32> {
 }
 
 fn set(g: &Game, i: usize, v: Option<f32>) -> Result<(), String> {
-    let ped = crate::game::player_ped(g)?;
-    let model = crate::outfit::model_of(ped);
+    let (model, ped, _) = crate::shape::who(g, true)?;
     MODEL.store(model, Ordering::Relaxed);
     let (lo, hi) = limits(i);
     let v = v.unwrap_or(0.0).clamp(lo, hi);
@@ -548,7 +662,16 @@ fn set(g: &Game, i: usize, v: Option<f32>) -> Result<(), String> {
             w.remove(at);
         }
     }
-    let r = bind(g);
+    rebind(g, ped)
+}
+
+fn rebind(g: &Game, ped: u64) -> Result<(), String> {
+    let r = if crate::game::player_ped(g).ok() == Some(ped) {
+        bind(g)
+    } else {
+        let r = Err(tr("Not available for this character").to_string());
+        r
+    };
     crate::settings::save();
     r
 }
@@ -558,8 +681,8 @@ fn note(i: usize) -> String {
 }
 
 pub fn nums(g: &Game, fit: bool) -> Vec<usize> {
-    if let Ok(p) = crate::game::player_ped(g) {
-        MODEL.store(crate::outfit::model_of(p), Ordering::Relaxed);
+    if let Ok((o, _, _)) = crate::shape::who(g, true) {
+        MODEL.store(o, Ordering::Relaxed);
     }
     let mut v = NUMS.lock().unwrap();
     if v.is_empty() {
@@ -579,9 +702,35 @@ pub fn nums(g: &Game, fit: bool) -> Vec<usize> {
     if fit { v[NF..].to_vec() } else { v[..NF].to_vec() }
 }
 
+pub fn values_text(g: &Game) -> String {
+    let Ok((o, _, _)) = crate::shape::who(g, true) else { return String::new() };
+    let key = |i: usize| if i < NF { FACE[i].0 } else { FIT[i - NF].0 };
+    want_of(o).map_or(String::new(), |w| (0..N).filter(|&i| w[i] != 0.0).map(|i| format!("{}:{}", key(i), w[i])).collect::<Vec<_>>().join(","))
+}
+
+pub fn set_all(g: &Game, text: &str) -> Result<(), String> {
+    let (model, ped, _) = crate::shape::who(g, true)?;
+    MODEL.store(model, Ordering::Relaxed);
+    let mut v = [0.0f32; N];
+    for p in text.split(',') {
+        let Some((k, x)) = p.split_once(':') else { continue };
+        let Some(i) = (0..N).find(|&i| (if i < NF { FACE[i].0 } else { FIT[i - NF].0 }) == k.trim()) else { continue };
+        if let Ok(x) = x.trim().parse::<f32>() {
+            v[i] = x.clamp(limits(i).0, limits(i).1);
+        }
+    }
+    {
+        let mut w = WANT.lock().unwrap();
+        w.retain(|x| x.0 != model);
+        if v.iter().any(|&x| x != 0.0) {
+            w.push((model, v));
+        }
+    }
+    rebind(g, ped)
+}
+
 pub fn reset(g: &Game) {
-    if let Ok(p) = crate::game::player_ped(g) {
-        let m = crate::outfit::model_of(p);
+    if let Ok((m, _, _)) = crate::shape::who(g, false) {
         WANT.lock().unwrap().retain(|w| w.0 != m);
         let _ = bind(g);
     }
@@ -596,6 +745,7 @@ pub fn to_settings() -> String {
     WANT.lock()
         .unwrap()
         .iter()
+        .filter(|w| !crate::shape::is_ped(w.0))
         .map(|(m, w)| {
             let kv: Vec<String> = (0..N).filter(|&i| w[i] != 0.0).map(|i| format!("{}:{}", key(i), w[i])).collect();
             format!("pose.{m:x}={}\n", kv.join(","))
@@ -621,13 +771,16 @@ pub fn from_settings(g: &Game, text: &str) {
         }
     }
     let any = !w.is_empty();
+    let hook_rows = w.iter().any(|x| hooked(&x.1));
     {
         let mut cur = WANT.lock().unwrap();
         w.retain(|x| !cur.iter().any(|c| c.0 == x.0));
         cur.extend(w);
     }
     if any {
-        listen(g);
+        if hook_rows {
+            listen(g);
+        }
         if let Err(e) = bind(g) {
             log!("pose: {e}");
         }
@@ -646,7 +799,7 @@ mod tests {
     use super::*;
 
     fn ent(op: Op) -> Ent {
-        Ent { slot: 0, op, bt: [0.0; 3], lt: [0.0; 3], bs: [1.0; 3], ls: [1.0; 3], seen: false }
+        Ent { slot: 0, op, bt: [0.0; 3], lt: [0.0; 3], bs: [1.0; 3], ls: [1.0; 3], seen: false, bq: [0.0; 4], lq: [0.0; 4] }
     }
 
     #[test]
