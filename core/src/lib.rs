@@ -37,6 +37,7 @@ mod game;
 mod garage;
 mod gd;
 mod gamethread;
+pub mod guard_presets;
 mod hotkey;
 mod scriptthread;
 mod shape;

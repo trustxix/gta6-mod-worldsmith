@@ -28,6 +28,8 @@ const SHAPE: u64 = 20 << 32;
 const GUARD_ROW: u64 = 21 << 32;
 const NO_GUARDS: u64 = 22 << 32;
 const CREATOR: u64 = 23 << 32;
+const SAVE_GUARD: u64 = 24 << 32;
+const GUARD_INVINCIBLE: u64 = 25 << 32;
 static CLOTHES_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub static RADIUS: F32 = F32::new(40.0);
@@ -41,6 +43,7 @@ const IS_PED_MALE: u64 = crate::gd::IS_PED_MALE;
 #[derive(Clone)]
 struct Near {
     ent: u64,
+    ped: [u64; 2],
     model: u64,
     desc: String,
     dist: f32,
@@ -96,13 +99,13 @@ fn scan(g: &Game) -> Vec<Near> {
             .filter_map(|(d, e, m)| {
                 let h = crate::scriptthread::handle_of(base, e);
                 let yes = |id: u64, rest: &[u64]| native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
-                (h[0] != 0 && h != me && !guards.contains(&h) && yes(DOES_ENTITY_EXIST, &[]) && !yes(IS_PED_DEAD_OR_DYING, &[1]) && yes(IS_PED_HUMAN, &[])).then(|| (d, e, m, yes(IS_PED_MALE, &[])))
+                (h[0] != 0 && h != me && !guards.contains(&h) && yes(DOES_ENTITY_EXIST, &[]) && !yes(IS_PED_DEAD_OR_DYING, &[1]) && yes(IS_PED_HUMAN, &[])).then(|| (d, e, h, m, yes(IS_PED_MALE, &[])))
             })
             .take(max)
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
-    alive.into_iter().map(|(dist, ent, model, male)| Near { ent, model, desc: describe(&crate::people::name_of(g, model), male), dist }).collect()
+    alive.into_iter().map(|(dist, ent, ped, model, male)| Near { ent, ped, model, desc: describe(&crate::people::name_of(g, model), male), dist }).collect()
 }
 
 fn guard_scan(g: &Game) -> Vec<Near> {
@@ -125,13 +128,13 @@ fn guard_scan(g: &Game) -> Vec<Near> {
         peds.into_iter()
             .filter_map(|(d, e, m)| {
                 let h = crate::scriptthread::handle_of(base, e);
-                (h[0] != 0 && guards.contains(&h)).then(|| (d, e, m, native(IS_PED_MALE, &h).is_some_and(|r| r[0] & 0xff != 0)))
+                (h[0] != 0 && guards.contains(&h)).then(|| (d, e, h, m, native(IS_PED_MALE, &h).is_some_and(|r| r[0] & 0xff != 0)))
             })
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    found.into_iter().map(|(dist, ent, model, male)| Near { ent, model, desc: describe(&crate::people::name_of(g, model), male), dist }).collect()
+    found.into_iter().map(|(dist, ent, ped, model, male)| Near { ent, ped, model, desc: describe(&crate::people::name_of(g, model), male), dist }).collect()
 }
 
 pub fn title(tag: usize) -> String {
@@ -156,10 +159,17 @@ pub fn rows(g: &Game, tag: usize) -> Vec<(u64, String)> {
             *PICKED.lock().unwrap() = look(g);
         }
         CLOTHES_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
-        if PICKED.lock().unwrap().is_none() {
+        let Some(ped) = PICKED.lock().unwrap().as_ref().map(|n| n.ped) else {
             return vec![(NOSIGHT, String::new())];
-        }
+        };
         let edit = if false { CREATOR } else { SHAPE };
+        if FROM_GUARDS.load(std::sync::atomic::Ordering::Relaxed) {
+            let inv = if crate::people::capture_guard_invincible(ped) { "1" } else { "0" };
+            return [edit, CLOTHES, PLAY, COPY, GIVE, HANDS, COWER, WANDER, SAVE_GUARD, GUARD_INVINCIBLE]
+                .into_iter()
+                .map(|id| (id, if id == GUARD_INVINCIBLE { inv.to_string() } else { String::new() }))
+                .collect();
+        }
         return [edit, CLOTHES, PLAY, COPY, GIVE, HANDS, COWER, WANDER, RECRUIT].into_iter().map(|id| (id, String::new())).collect();
     }
     if tag == GUARDS {
@@ -183,11 +193,15 @@ fn look(g: &Game) -> Option<Near> {
     let q = crate::game::world_position(e)?;
     let model = crate::outfit::model_of(e);
     let base = g.base;
-    let male = crate::scriptthread::call(move || native(IS_PED_MALE, &crate::scriptthread::handle_of(base, e)).is_some_and(|r| r[0] & 0xff != 0)).unwrap_or(false);
-    Some(Near { ent: e, model, desc: describe(&crate::people::name_of(g, model), male), dist: (q[0] - me[0]).hypot(q[1] - me[1]) })
+    let (ped, male) = crate::scriptthread::call(move || {
+        let h = crate::scriptthread::handle_of(base, e);
+        (h, native(IS_PED_MALE, &h).is_some_and(|r| r[0] & 0xff != 0))
+    })
+    .unwrap_or(([0, 0], false));
+    Some(Near { ent: e, ped, model, desc: describe(&crate::people::name_of(g, model), male), dist: (q[0] - me[0]).hypot(q[1] - me[1]) })
 }
 
-pub fn label(id: u64, _: &str) -> String {
+pub fn label(id: u64, text: &str) -> String {
     match id & !0xffff_ffff {
         ROW => SHOWN.lock().unwrap().get((id & 0xffff_ffff) as usize).map_or(String::new(), |n| format!("{}\t{:.0} m", n.desc, n.dist)),
         GUARD_ROW => GUARD_LIST.lock().unwrap().get((id & 0xffff_ffff) as usize).map_or(String::new(), |n| format!("{}\t{:.0} m", n.desc, n.dist)),
@@ -203,6 +217,8 @@ pub fn label(id: u64, _: &str) -> String {
         SHAPE => format!("{}  \u{25b8}", tr("Body shape")),
         CREATOR => format!("{}  \u{25b8}", tr("Character creator")),
         RECRUIT => tr("Recruit as a bodyguard").into(),
+        SAVE_GUARD => tr("Save as bodyguard preset").into(),
+        GUARD_INVINCIBLE => format!("{}: {}", tr("Invincible"), if text == "1" { tr("on") } else { tr("off") }),
         NOSIGHT => tr("Nobody in your sights").into(),
         _ => tr("Spawn a copy").into(),
     }
@@ -222,6 +238,8 @@ pub fn hint(id: u64) -> &'static str {
         SHAPE => "Every body control this character has, named or not",
         CREATOR => "Make your character: start from anyone, mix head pieces from any person, face, body and height; save it by name and put it on anyone",
         RECRUIT => "They join your bodyguards (not police)",
+        SAVE_GUARD => "Save this bodyguard as a preset (model, outfit, body shape, weapon and invincibility)",
+        GUARD_INVINCIBLE => "Toggle invincibility for this bodyguard",
         NOSIGHT => "Nobody adult in the middle of your view: turn the camera onto a person and open this again",
         _ => "The same person, in the same outfit, 3 m in front of you",
     })
@@ -274,6 +292,15 @@ pub fn is_clothes(id: u64) -> bool {
     id & !0xffff_ffff == CLOTHES
 }
 
+pub fn is_save_guard(id: u64) -> bool {
+    id & !0xffff_ffff == SAVE_GUARD
+}
+
+pub fn save_target(g: &Game) -> Option<u64> {
+    let n = picked(g)?;
+    crate::people::is_live_guard_entity(g, n.ent).map(|_| n.ent)
+}
+
 pub fn open_clothes() {
     CLOTHES_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -297,6 +324,11 @@ pub fn run(g: &Game, id: u64) -> String {
         WANDER => crate::people::order_one(g, n.ent, 10),
         GIVE => crate::people::arm_person(g, n.ent),
         RECRUIT => crate::people::recruit_one(g, n.ent),
+        GUARD_INVINCIBLE => {
+            let cur = crate::people::capture_guard_invincible(n.ped);
+            crate::people::set_guard_invincible(n.ped, !cur);
+            format!("{}: {}", tr("Invincible"), if !cur { tr("on") } else { tr("off") })
+        }
         _ => {
             let base = g.base;
             let outfit = crate::scriptthread::call(move || crate::outfit::equipped(crate::scriptthread::handle_of(base, n.ent))).unwrap_or(0);
@@ -307,8 +339,8 @@ pub fn run(g: &Game, id: u64) -> String {
 
 #[cfg(test)]
 pub fn english() -> Vec<&'static str> {
-    let mut v: Vec<&str> = [ROW, EMPTY, PLAY, COPY, HANDS, COWER, WANDER, LOOK, GIVE, CLOTHES, RECRUIT, NOSIGHT, SHAPE].iter().map(|&id| hint(id)).collect();
-    v.extend(["The person I look at", "Give a gun", "Recruit as a bodyguard", "Nobody in your sights"]);
+    let mut v: Vec<&str> = [ROW, EMPTY, PLAY, COPY, HANDS, COWER, WANDER, LOOK, GIVE, CLOTHES, RECRUIT, SAVE_GUARD, GUARD_INVINCIBLE, NOSIGHT, SHAPE].iter().map(|&id| hint(id)).collect();
+    v.extend(["The person I look at", "Give a gun", "Recruit as a bodyguard", "Save as bodyguard preset", "Nobody in your sights"]);
     v.extend(["NPCs near me", "Nobody listed", "Play as this NPC", "Spawn a copy", "Hands up", "Cower", "Wander", "No NPC found within {r} m", "That NPC is gone"]);
     v.extend(["Woman, young", "Woman, middle-aged", "Woman, older", "Woman", "Man, young", "Man, middle-aged", "Man, older", "Man"]);
     v

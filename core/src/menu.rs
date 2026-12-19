@@ -427,7 +427,7 @@ const SECTIONS: [(&str, &str, &[usize]); 43] = [
     ("Clock & date", "The clock to the minute, how long a game hour lasts, the date", &[NUMBER + crate::values::SKY, NUMBER + crate::values::SKY + 1, TOGGLE + 15, NUMBER + crate::values::SKY + 2, NUMBER + crate::values::SKY + 3, NUMBER + crate::values::SKY + 4, NUMBER + crate::values::SKY + 5, 220, 221]),
     ("People values", "How far NPCs near me looks and how many it lists", &[NUMBER + crate::values::PEOPLE, NUMBER + crate::values::PEOPLE + 1]),
     ("Chaos", "Random weapons for NPCs, random vehicles near you (the oldest go first), one row that removes what Chaos made", &[237, 238, 239, 240, 241, NUMBER + crate::values::CHAOS, NUMBER + crate::values::CHAOS + 1, NUMBER + crate::values::CHAOS + 2, NUMBER + crate::values::CHAOS + 3]),
-    ("Bodyguards", "Presets or any model, one at a time (up to 9), recruit, follow, hold, attack, weapon, invincible, heal, no clothes, dismiss", &[SUB + 39, 269, 302, 316, 331, 299, 300, 301, 234, 270, 233, 61, 48]),
+    ("Bodyguards", "Presets or any model, one at a time (up to 9), recruit, follow, hold, attack, weapon, invincible, heal, no clothes, dismiss", &[SUB + 39, 369, 370, 269, 302, 316, 331, 299, 300, 301, 234, 270, 233, 61, 48]),
     ("Presets", "One bodyguard each: soldier, SWAT, Mandy, Vicki, both, bear, panther, attack dog, alligator", &[260, 261, 262, 263, 264, 265, 266, 267, 268]),
     ("Quick menu", "Menu rows you pick, opened from the game with one key or controller combo", &[271, 272, 273, 274]),
     ("Automatic", "What worldsmith does on its own: prompts, fixes, update checks; switch each on or off", &[AUTO, AUTO + 1, AUTO + 2, AUTO + 3, 161, AUTO + 4, AUTO + 5, AUTO + 6, TOGGLE + 12, TOGGLE + 11, TOGGLE + 21, TOGGLE + 13, 207, 338, TOGGLE + 28, 333, UPDATES]),
@@ -654,6 +654,7 @@ enum Want {
     Coords,
     Plate,
     PersonHash,
+    GuardName(crate::guard_presets::NameAction),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1191,6 +1192,8 @@ fn row_label(m: &Menu, r: &Row) -> String {
             234 => format!("{}  \u{25b8}", crate::people::guard_weapon_label()),
             235 => format!("{}  \u{25b8}", tr("NPCs near me")),
             331 => format!("{}  \u{25b8}", tr("Guards")),
+            369 => format!("{}  \u{25b8}  ({})", tr("Saved bodyguards"), crate::guard_presets::count_guards()),
+            370 => format!("{}  \u{25b8}  ({})", tr("Saved squads"), crate::guard_presets::count_squads()),
             242 => format!("{}  \u{25b8}", tr("Play as an animal")),
             334 => tr("Fix my character").into(),
             283 => crate::people::saved_mode_label(),
@@ -2342,7 +2345,37 @@ fn tick_inner(g: &Game) {
         MENU.lock().unwrap().status = tr("working...").into();
         let s = job();
         log!("menu: {s}");
-        MENU.lock().unwrap().status = s;
+        let mut m = MENU.lock().unwrap();
+        m.status = s;
+        if let Some(parent_tag) = crate::guard_presets::take_post_job_pop() {
+            if m.sel.len() > 1 {
+                m.sel.pop();
+            }
+            m.under.pop();
+            m.cars = Some((parent_tag, crate::guard_presets::rows(g, parent_tag)));
+            rebuild(&mut m);
+            let max_sel = m.rows.len().saturating_sub(1);
+            if let Some(sel) = m.sel.last_mut() {
+                *sel = (*sel).min(max_sel);
+            }
+        } else if let Some((tag, p)) = m.cars.as_ref().and_then(|c| pages(c.0).map(|p| (c.0, p)))
+            && ((p.first == crate::guard_presets::PAGE
+                && matches!(
+                    tag,
+                    crate::guard_presets::PAGE_GUARDS
+                        | crate::guard_presets::PAGE_GUARD_DETAIL
+                        | crate::guard_presets::PAGE_SQUADS
+                        | crate::guard_presets::PAGE_SQUAD_DETAIL
+                ))
+                || (p.first == crate::npcs::PAGE && tag == crate::npcs::PERSON))
+        {
+            m.cars = Some((tag, (p.rows)(g, tag)));
+            rebuild(&mut m);
+            let max_sel = m.rows.len().saturating_sub(1);
+            if let Some(sel) = m.sel.last_mut() {
+                *sel = (*sel).min(max_sel);
+            }
+        }
     }
     if MONEY_DIRTY.swap(false, Ordering::Relaxed) {
         crate::wallet::refresh(g);
@@ -2447,10 +2480,11 @@ const PAGES: &[Pages] = &[
     Pages { first: crate::npcs::PAGE, last: crate::npcs::LAST, rows: crate::npcs::rows, back: crate::npcs::back, title: crate::npcs::title, label: crate::npcs::label, hint: crate::npcs::hint, act: crate::npcs::act, run: crate::npcs::run },
     Pages { first: crate::animal::PAGE, last: crate::animal::LAST, rows: crate::animal::rows, back: crate::animal::back, title: crate::animal::title, label: crate::animal::label, hint: crate::animal::hint, act: crate::animal::act, run: crate::animal::run },
     Pages { first: crate::places::PAGE, last: crate::places::LAST, rows: crate::places::rows, back: crate::places::back, title: crate::places::title, label: crate::places::label, hint: crate::places::hint, act: crate::places::act, run: crate::places::run },
+    Pages { first: crate::guard_presets::PAGE, last: crate::guard_presets::LAST, rows: crate::guard_presets::rows, back: crate::guard_presets::back, title: crate::guard_presets::title, label: crate::guard_presets::label, hint: crate::guard_presets::hint, act: crate::guard_presets::act, run: crate::guard_presets::run },
 ];
 const _: () = assert!(crate::shape::NUM == PAGE_NUM && crate::custom::NUM == PAGE_NUM);
 const _: () = {
-    let r = [(crate::shape::PAGE, crate::shape::LAST), (crate::custom::PAGE, crate::custom::LAST), (crate::npcs::PAGE, crate::npcs::LAST), (crate::animal::PAGE, crate::animal::LAST), (crate::places::PAGE, crate::places::LAST)];
+    let r = [(crate::shape::PAGE, crate::shape::LAST), (crate::custom::PAGE, crate::custom::LAST), (crate::npcs::PAGE, crate::npcs::LAST), (crate::animal::PAGE, crate::animal::LAST), (crate::places::PAGE, crate::places::LAST), (crate::guard_presets::PAGE, crate::guard_presets::LAST)];
     let mut i = 1;
     while i < r.len() {
         assert!(r[i - 1].1 < r[i].0 && r[i].0 <= r[i].1);
@@ -2550,6 +2584,7 @@ fn entry_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOnc
                 Want::Shape(_) | Want::PropSearch | Want::Find(_) | Want::Coords | Want::Plate => return None,
                 Want::PersonHash => Box::new(move || crate::people::spawn_typed(&g, &text)),
                 Want::Num(i) => Box::new(move || crate::values::typed(&g, i, &text)),
+                Want::GuardName(action) => Box::new(move || crate::guard_presets::commit_name(&g, action, &text)),
                 Want::Name(kind, k, save) => Box::new(move || {
                     let s = if save {
                         match kind {
@@ -2622,6 +2657,15 @@ fn ask_name(m: &mut Menu, kind: Named, k: usize, save: bool) {
 }
 
 fn rename(m: &mut Menu, r: &Row) {
+    if let Row::Car(k) = *r
+        && let Some((tag, rows)) = m.cars.as_ref()
+        && open_pages(m).is_some_and(|p| p.first == crate::guard_presets::PAGE)
+        && let Some(&(id, _)) = rows.get(k)
+        && let Some((title, init, action)) = crate::guard_presets::f2_rename(*tag, id)
+    {
+        open_entry(m, title, init, Want::GuardName(action));
+        return;
+    }
     let slot = match *r {
         Row::Slot(k) => Some((Named::Place, k)),
         Row::Saved(k) => Some((Named::Person, k)),
@@ -2695,7 +2739,7 @@ fn search_key(g: &Game, m: &mut Menu, press: Option<Key>) -> Option<Box<dyn FnOn
                 let _ = activate(g, m, Row::Action(2), true);
                 return activate(g, m, Row::Leaf(i), true);
             }
-            let opens = matches!(row, Row::Section(_) | Row::Num(_) | Row::Action(0..=2 | 7 | 45 | 20 | 21 | 34 | 50 | 65 | 79 | 89 | 160 | 170 | 171 | 172 | 173 | 175 | 181 | 183 | 190 | 242 | 269 | 360 | 362));
+            let opens = matches!(row, Row::Section(_) | Row::Num(_) | Row::Action(0..=2 | 7 | 45 | 20 | 21 | 34 | 50 | 65 | 79 | 89 | 160 | 170 | 171 | 172 | 173 | 175 | 181 | 183 | 190 | 242 | 269 | 360 | 362 | 369 | 370));
             if !opens {
                 return activate(g, m, row, k == 4);
             }
@@ -2897,6 +2941,18 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 rebuild(m);
                 return None;
             }
+            if p.first == crate::npcs::PAGE && crate::npcs::is_save_guard(id) {
+                let g = *g;
+                return Some(Box::new(move || {
+                    if let Some(ent) = crate::npcs::save_target(&g) {
+                        let mut m = MENU.lock().unwrap();
+                        open_entry(&mut m, tr("Name this bodyguard").into(), crate::guard_presets::next_guard_default_name(), Want::GuardName(crate::guard_presets::NameAction::SaveEntity(ent)));
+                        String::new()
+                    } else {
+                        tr("That NPC is gone").into()
+                    }
+                }));
+            }
             if p.first == crate::shape::PAGE && let Some(i) = crate::shape::is_delete(id) {
                 m.status = crate::shape::delete(i);
                 m.sel.pop();
@@ -2905,7 +2961,32 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 rebuild(m);
                 return None;
             }
-            match (p.act)(id) {
+            if p.first == crate::guard_presets::PAGE {
+                if let Some(parent_tag) = crate::guard_presets::is_delete(id) {
+                    m.status = crate::guard_presets::delete(id);
+                    if m.sel.len() > 1 {
+                        m.sel.pop();
+                    }
+                    m.under.pop();
+                    m.cars = Some((parent_tag, crate::guard_presets::rows(g, parent_tag)));
+                    rebuild(m);
+                    let max_sel = m.rows.len().saturating_sub(1);
+                    if let Some(sel) = m.sel.last_mut() {
+                        *sel = (*sel).min(max_sel);
+                    }
+                    return None;
+                }
+                if let Some((title, init, action)) = crate::guard_presets::name_prompt(id) {
+                    open_entry(m, title, init, Want::GuardName(action));
+                    return None;
+                }
+            }
+            let act = if p.first == crate::guard_presets::PAGE && right {
+                crate::guard_presets::right_act(id)
+            } else {
+                (p.act)(id)
+            };
+            match act {
                 crate::shape::Act::Page(t) => shape_page(g, m, t),
                 crate::shape::Act::Name(default) => open_entry(m, tr("Name this shape").to_string(), default.clone(), Want::Shape(Box::leak(default.into_boxed_str()))),
                 crate::shape::Act::Say(s) => m.status = s,
@@ -2989,6 +3070,8 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
         }
         Row::Action(235) => shape_page(g, m, crate::npcs::PAGE),
         Row::Action(331) => shape_page(g, m, crate::npcs::GUARDS),
+        Row::Action(369) => shape_page(g, m, crate::guard_presets::PAGE_GUARDS),
+        Row::Action(370) => shape_page(g, m, crate::guard_presets::PAGE_SQUADS),
         Row::Action(242) => shape_page(g, m, crate::animal::PAGE),
         Row::Action(190) => {
             GUARD_PICK.store(false, Ordering::Relaxed);
@@ -3204,6 +3287,8 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             234 => "The weapon every bodyguard carries, from the whole weapon list (now and for new guards; saved); Mixed: each his own",
             235 => "The living adults around you, nearest first, with their distance: play as one or spawn a copy",
             331 => "Each of your bodyguards opens the same page as a person in NPCs near me: body shape, clothes, orders",
+            369 => "Saved individual bodyguards (model, outfit, body shape, weapon, invincibility): Enter spawns one; Right manages it",
+            370 => "Saved bodyguard squads (up to 9): Enter spawns the whole squad in one click; Right manages it",
             236 => "Nearby NPCs get a gun and attack you (your bodyguards fight back); may break missions. Off calms them and takes their rounds; never saved",
             237 => "NPCs around you, police too, get a random weapon (reach in Chaos); off takes the rounds back, police keep theirs. Not seen working yet",
             238 => "Now and then a vehicle of a random kind and colour appears ahead; the oldest goes first, never one someone sits in. Not seen working yet",
@@ -3633,7 +3718,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                 let lines = vec![(false, e.text.clone(), Tail::Field(true), false), (e.sel == 0, tr("OK").to_string(), Tail::None, false), (e.sel == 1, tr("Cancel").to_string(), Tail::None, false)];
                 let hint = match e.what {
                     Want::Num(i) => format!("{} {}", tr("Type a number; empty puts the default back."), crate::values::hint(i)),
-                    Want::Name(..) | Want::Shape(_) => tr("Enter or A keeps this name; type to change it (keyboard).").to_string(),
+                    Want::Name(..) | Want::Shape(_) | Want::GuardName(_) => tr("Enter or A keeps this name; type to change it (keyboard).").to_string(),
                     Want::PropSearch => tr("Keyboard: type words of a prop's name or group (chair, bottle, sign); up to 100 props").to_string(),
                     Want::Find(_) => tr("Type words of its name, then Enter").to_string(),
                     Want::Coords => tr("Type X Y to land on the ground or water there, or X Y Z for that exact spot (your car comes along)").to_string(),
@@ -4893,6 +4978,7 @@ other=1
             v.extend(crate::shape::english());
             v.extend(crate::places::english());
             v.extend(crate::custom::english());
+            v.extend(crate::guard_presets::english());
             v.extend(["Flying car", "Flying car: on (drive fast, hold the throttle, pull back)"]);
             v.extend(crate::emote::GROUPS);
             m.cars = was;
@@ -4912,7 +4998,7 @@ other=1
             v.extend(crate::toggles::LOOKS.iter().map(|l| l.0));
             v.extend(crate::auto::NAMES);
             v.extend(["Genitals", "Mixed", "Mixed (each guard his own)", "Auto", "Glassy calm", "Gentle", "Rough", "Storm", "Hurricane", "Race catch-up", "Off", "Game"]);
-            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, CREDITS, 277, 278, 279, 280, 281, 282, 283, 284, 285, 287, 288, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 333, 335, 337, 338, 339, 340, 342, 363, 364, 365, 366, 367, 368, ROW_KEYS, UPDATES, VERSION_ROW, CHECK_NOW, HUB, 350, 351, 352, 353, 354, 355, 356, 360, 361, 362]).map(Row::Action));
+            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, CREDITS, 277, 278, 279, 280, 281, 282, 283, 284, 285, 287, 288, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 333, 335, 337, 338, 339, 340, 342, 363, 364, 365, 366, 367, 368, 369, 370, ROW_KEYS, UPDATES, VERSION_ROW, CHECK_NOW, HUB, 350, 351, 352, 353, 354, 355, 356, 360, 361, 362]).map(Row::Action));
             for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Pick(0, 0), Row::Pick(0, 1)]) {
                 v.push(help_en(&m, &r));
             }

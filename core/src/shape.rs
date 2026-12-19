@@ -281,6 +281,84 @@ fn sides_of(key: u32, v: f32) -> Vec<(u32, f32)> {
     }
 }
 
+fn expand_shape_writes(shape: &[(u32, f32)], live_dofs: &[(u32, f32)]) -> Vec<(u32, f32)> {
+    let mut out = Vec::new();
+    for &(key, val) in shape {
+        if !val.is_finite() {
+            continue;
+        }
+        let pairs = if CONTROLS.iter().any(|c| c.0 == key || c.1 == key) {
+            sides_of(key, val)
+        } else {
+            vec![(key, val)]
+        };
+        for (id, v) in pairs {
+            if live_dofs.iter().any(|d| d.0 == id) && !out.iter().any(|e: &(u32, f32)| e.0 == id) {
+                out.push((id, v));
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn capture_ped_shape(g: &Game, ent: u64) -> (Vec<(u32, f32)>, Option<f32>) {
+    if ent == 0 || !crate::gd::here() || crate::people::child(crate::outfit::model_of(ent)) {
+        return (Vec::new(), None);
+    }
+    let body_size = size_w(ent).filter(|w| w.is_finite() && w.abs() > 1e-5);
+    let Some(eid) = read::<u32>(ent + crate::gd::PED_ENTITY_ID) else {
+        return (Vec::new(), body_size);
+    };
+    let Some(store) = store_of(g, eid) else {
+        return (Vec::new(), body_size);
+    };
+    let Some((_, d)) = dofs(store) else {
+        return (Vec::new(), body_size);
+    };
+    let has = |id: u32| id != 0 && id != NEVER && d.iter().any(|x| x.0 == id);
+    let mut out = Vec::new();
+    for c in CONTROLS.iter() {
+        let (p, m) = (if has(c.0) { c.0 } else { 0 }, if has(c.1) { c.1 } else { 0 });
+        if (p != 0 || m != 0)
+            && let Some(v) = frame_value(p, m, &d)
+            && v.is_finite()
+        {
+            let key = if p != 0 { p } else { m };
+            out.push((key, (v * 1000.0).round() / 1000.0));
+        }
+    }
+    for &(id, v) in &d {
+        if id != NEVER && !CONTROLS.iter().any(|c| c.0 == id || c.1 == id) && v.is_finite() {
+            out.push((id, (v * 1000.0).round() / 1000.0));
+        }
+    }
+    (out, body_size)
+}
+
+pub(crate) fn apply_ped_shape(g: &Game, ent: u64, model: u64, shape: &[(u32, f32)], body_size: Option<f32>) {
+    if (shape.is_empty() && body_size.is_none()) || ent == 0 || !crate::gd::here() || crate::people::child(model) {
+        return;
+    }
+    if !shape.is_empty() {
+        for attempt in 0..30 {
+            if let Some(eid) = read::<u32>(ent + crate::gd::PED_ENTITY_ID)
+                && let Some(store) = store_of(g, eid)
+                && let Some((_, live_dofs)) = dofs(store)
+            {
+                let w = expand_shape_writes(shape, &live_dofs);
+                write(g, store, w);
+                break;
+            }
+            if attempt == 29 || !crate::nap(std::time::Duration::from_millis(50)) {
+                break;
+            }
+        }
+    }
+    if let Some(w) = body_size.filter(|w| w.is_finite() && w.abs() < 0.3) {
+        size_write(ent, w);
+    }
+}
+
 struct Away {
     held: bool,
     eid: u32,
@@ -1780,5 +1858,30 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), n);
+    }
+
+    #[test]
+    fn expand_shape_writes_preserves_negative_unnamed_dof() {
+        let unnamed_id = 0x1234_5678u32;
+        let breasts_plus = CONTROLS[1].0;
+        let breasts_minus = CONTROLS[1].1;
+        let live_dofs = vec![(unnamed_id, 0.0), (breasts_plus, 0.0), (breasts_minus, 0.0)];
+        let shape = vec![(unnamed_id, -0.45), (breasts_plus, -0.25)];
+        // sides_of clamps unnamed negative DOFs to 0.0, whereas expand_shape_writes preserves them directly.
+        assert_eq!(sides_of(unnamed_id, -0.45), vec![(unnamed_id, 0.0)]);
+        let writes = expand_shape_writes(&shape, &live_dofs);
+        assert_eq!(writes, vec![(unnamed_id, -0.45), (breasts_plus, 0.0), (breasts_minus, 0.25)]);
+    }
+
+    #[test]
+    fn apply_ped_shape_fast_returns_without_polling() {
+        let g = Game { base: 0, build: &crate::build::BUILDS[0] };
+        let t0 = std::time::Instant::now();
+        apply_ped_shape(&g, 0, 0x3fdc_a8bf_d9f8_00ae, &[(0x1234_5678, 0.5)], Some(0.05));
+        apply_ped_shape(&g, 0x1000, 0x3fdc_a8bf_d9f8_00ae, &[], None);
+        if !crate::gd::here() {
+            apply_ped_shape(&g, 0x1000, 0x3fdc_a8bf_d9f8_00ae, &[(0x1234_5678, 0.5)], Some(0.05));
+        }
+        assert!(t0.elapsed() < std::time::Duration::from_millis(200));
     }
 }

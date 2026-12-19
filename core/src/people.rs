@@ -45,6 +45,46 @@ pub static GUARD_COUNT: AtomicUsize = AtomicUsize::new(3);
 
 static GUARDS: Mutex<(Vec<[u64; 2]>, u64)> = Mutex::new((Vec::new(), 0));
 
+#[derive(Clone, Copy)]
+struct GuardMeta {
+    ped: [u64; 2],
+    weapon_hash: u32,
+    weapon_preset: u32,
+    invincible: bool,
+}
+
+static GUARD_META: Mutex<Vec<GuardMeta>> = Mutex::new(Vec::new());
+
+fn ensure_guard_meta(ped: [u64; 2]) {
+    let mut meta = GUARD_META.lock().unwrap();
+    if !meta.iter().any(|m| m.ped == ped) {
+        meta.push(GuardMeta { ped, weapon_hash: 0, weapon_preset: 0, invincible: GUARD_GOD.load(Ordering::Relaxed) });
+    }
+}
+
+fn set_guard_meta_weapon(ped: [u64; 2], hash: u32, preset: u32) {
+    let mut meta = GUARD_META.lock().unwrap();
+    if let Some(m) = meta.iter_mut().find(|m| m.ped == ped) {
+        m.weapon_hash = hash;
+        m.weapon_preset = preset;
+    } else {
+        meta.push(GuardMeta { ped, weapon_hash: hash, weapon_preset: preset, invincible: GUARD_GOD.load(Ordering::Relaxed) });
+    }
+}
+
+fn set_guard_meta_invincible(ped: [u64; 2], on: bool) {
+    let mut meta = GUARD_META.lock().unwrap();
+    if let Some(m) = meta.iter_mut().find(|m| m.ped == ped) {
+        m.invincible = on;
+    } else {
+        meta.push(GuardMeta { ped, weapon_hash: 0, weapon_preset: 0, invincible: on });
+    }
+}
+
+fn remove_guard_meta(ped: [u64; 2]) {
+    GUARD_META.lock().unwrap().retain(|m| m.ped != ped);
+}
+
 const WEAPONS: [u32; 8] = [
     0x6390_0E61,
     0x3B20_9582,
@@ -244,6 +284,10 @@ impl PedPool {
         (0..self.capacity.min(4096)).filter_map(move |index| self.slot(index)).filter(move |slot| {
             self.occupied(*slot) && slot.address != me && crate::game::world_position(slot.address).is_some_and(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < r)
         })
+    }
+
+    pub(crate) fn occupied_addresses(self) -> Vec<u64> {
+        (0..self.capacity.min(4096)).filter_map(|index| self.slot(index)).filter(|slot| self.occupied(*slot)).map(|slot| slot.address).collect()
     }
 }
 
@@ -597,7 +641,19 @@ pub fn guard_god_label() -> String {
 pub fn toggle_guard_god() -> String {
     let on = !GUARD_GOD.fetch_xor(true, Ordering::Relaxed);
     let now = guards();
-    let n = crate::scriptthread::call(move || now.iter().filter(|p| native(SET_ENTITY_INVINCIBLE, &[p[0], p[1], u64::from(on)]).is_some()).count()).unwrap_or(0);
+    let list = now.clone();
+    let n = crate::scriptthread::call(move || list.iter().filter(|p| native(SET_ENTITY_INVINCIBLE, &[p[0], p[1], u64::from(on)]).is_some()).count()).unwrap_or(0);
+    {
+        let mut meta = GUARD_META.lock().unwrap();
+        for m in meta.iter_mut() {
+            m.invincible = on;
+        }
+        for &ped in &now {
+            if !meta.iter().any(|m| m.ped == ped) {
+                meta.push(GuardMeta { ped, weapon_hash: 0, weapon_preset: 0, invincible: on });
+            }
+        }
+    }
     format!("{}: {} ({n})", tr("Bodyguards invincible"), if on { tr("on") } else { tr("off") })
 }
 
@@ -630,6 +686,16 @@ pub fn adopt(g: &Game) {
         return;
     }
     log!("people: {} guards adopted after a load", found.len());
+    {
+        let mut meta = GUARD_META.lock().unwrap();
+        meta.retain(|m| found.contains(&m.ped));
+        let god = GUARD_GOD.load(Ordering::Relaxed);
+        for &ped in &found {
+            if !meta.iter().any(|m| m.ped == ped) {
+                meta.push(GuardMeta { ped, weapon_hash: 0, weapon_preset: 0, invincible: god });
+            }
+        }
+    }
     GUARDS.lock().unwrap().0 = found;
     RIDE.lock().unwrap().game = Some(*g);
 }
@@ -677,6 +743,7 @@ fn squad(g: &Game, models: &[(u64, &str)]) -> String {
         let z = crate::spawn::ground_z(g, xy[0], xy[1], p[2] + 3.0).map_or(p[2], |z| z + 1.0);
         let Some((ped, thread)) = create(g, model, [xy[0], xy[1], z], heading, guard) else { continue };
         log!("people: bodyguard {name} {ped:x?} (thread {thread})");
+        ensure_guard_meta(ped);
         if !name.starts_with("cr") {
             passenger_index(ped, thread, i);
             crate::outfit::wear_outfit(g, ped, model, 0);
@@ -693,6 +760,7 @@ fn squad(g: &Game, models: &[(u64, &str)]) -> String {
 }
 
 fn release_guard(ped: [u64; 2]) {
+    remove_guard_meta(ped);
     crate::scriptthread::call_in(0, has_ped_task, std::time::Duration::from_secs(5), move || {
         let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
         if native(DOES_ENTITY_EXIST, &ped).is_some_and(|r| r[0] & 0xff != 0) {
@@ -716,6 +784,7 @@ pub fn animal_guard(g: &Game, model: u64, name: &str) -> String {
     let z = crate::spawn::ground_z(g, xy[0], xy[1], p[2] + 3.0).map_or(p[2], |z| z + 1.0);
     let Some((ped, thread)) = create(g, model, [xy[0], xy[1], z], heading, guard) else { return format!("{name}: spawn failed") };
     log!("people: animal guard {name} {ped:x?} (thread {thread})");
+    ensure_guard_meta(ped);
     let mut gs = GUARDS.lock().unwrap();
     gs.0.push(ped);
     gs.1 = thread;
@@ -737,12 +806,14 @@ fn arm_guard(g: &Game, ped: [u64; 2], i: usize) {
                 native(SET_PED_AMMO_BY_TYPE, &[ped[0], ped[1], t, u64::from(rounds), 0x4EB1_D11A]);
             }
         });
+        set_guard_meta_weapon(ped, w, preset);
         log!("people: guard {i} weapon {w:08x} preset {preset:08x}");
         return;
     }
     let l = GUARD_LOADOUTS[i % GUARD_LOADOUTS.len()];
     loadout(g, ped, l);
     crate::scriptthread::call(move || draw(ped));
+    set_guard_meta_weapon(ped, 0, 0);
     log!("people: guard {i} {l}");
 }
 
@@ -929,8 +1000,9 @@ pub fn delete(ped: [u64; 2]) -> String {
     format!("{:?}", r.map(|(still, t)| if still { format!("still there (thread {t})") } else { "deleted".into() }))
 }
 
-pub fn dismiss(_g: &Game) -> String {
+pub(crate) fn dismiss_all_guards() -> Result<usize, String> {
     let (list, _) = std::mem::take(&mut *GUARDS.lock().unwrap());
+    GUARD_META.lock().unwrap().clear();
     RIDE.lock().unwrap().cars.clear();
     crate::scriptthread::call(combat_end);
     let r = crate::scriptthread::call_in(0, has_ped_task, std::time::Duration::from_secs(5), move || {
@@ -955,9 +1027,13 @@ pub fn dismiss(_g: &Game) -> String {
         }
         n
     });
-    match r {
-        Some((n, _)) => tr("{n} bodyguards dismissed").replacen("{n}", &n.to_string(), 1),
-        None => tr("the game did not answer").into(),
+    r.map(|(n, _)| n).ok_or_else(|| tr("the game did not answer").into())
+}
+
+pub fn dismiss(_g: &Game) -> String {
+    match dismiss_all_guards() {
+        Ok(n) => tr("{n} bodyguards dismissed").replacen("{n}", &n.to_string(), 1),
+        Err(e) => e,
     }
 }
 
@@ -979,6 +1055,7 @@ fn bury_dead() {
         return;
     }
     GUARDS.lock().unwrap().0.retain(|p| !dead.contains(p));
+    GUARD_META.lock().unwrap().retain(|m| !dead.contains(&m.ped));
     let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
     for mut p in dead {
         native(crate::gd::_REMOVE_FOLLOWER_FROM_PED, &[me[0], me[1], p[0], p[1], 1, 1]);
@@ -1796,6 +1873,11 @@ pub fn arm_person(g: &Game, ent: u64) -> String {
     .filter(|&w| w != 0 && w != UNARMED)
     .unwrap_or(WEAPONS[0]);
     let (r, held) = give_ped(g, ped, w, 0, true);
+    if held && r.is_some_and(|r| r != 0) {
+        if guards().contains(&ped) {
+            set_guard_meta_weapon(ped, w, 0);
+        }
+    }
     let mut armed = ARMED.lock().unwrap();
     armed.retain(|&p| p != ped);
     armed.push(ped);
@@ -1823,9 +1905,199 @@ fn recruit_ped(g: &Game, ped: [u64; 2]) -> String {
     if thread.is_none() {
         return tr("the game is not ready").into();
     }
+    ensure_guard_meta(ped);
     arm_guard(g, ped, i);
     GUARDS.lock().unwrap().0.push(ped);
     RIDE.lock().unwrap().game = Some(*g);
     log!("people: recruited {ped:x?} as guard {i}");
     format!("{} {} ({}/{MAX_GUARDS})", tr("Bodyguards added:"), 1, guards().len())
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ActiveGuardInfo {
+    pub ped: [u64; 2],
+    pub entity_addr: u64,
+    pub model: u64,
+    pub label: String,
+    pub weapon: crate::guard_presets::GuardWeapon,
+    pub invincible: bool,
+}
+
+pub(crate) fn is_animal_model(_g: &Game, model: u64) -> bool {
+    name_by_key(model).is_some_and(|n| n.starts_with("cr")) || crate::animal::all().iter().any(|a| a.0 == model)
+}
+
+pub(crate) fn active_guard_count() -> usize {
+    guards().len()
+}
+
+pub(crate) fn release_oldest_guard() -> bool {
+    let oldest = {
+        let mut gs = GUARDS.lock().unwrap();
+        if gs.0.is_empty() {
+            None
+        } else {
+            Some(gs.0.remove(0))
+        }
+    };
+    if let Some(o) = oldest {
+        release_guard(o);
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn active_guard_infos(g: &Game) -> Vec<ActiveGuardInfo> {
+    let list = guards();
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let live: Vec<[u64; 2]> = crate::scriptthread::call(move || {
+        list.into_iter()
+            .filter(|&p| {
+                p[0] != 0
+                    && native(DOES_ENTITY_EXIST, &p).is_some_and(|r| r[0] & 0xff != 0)
+                    && native(IS_PED_DEAD_OR_DYING, &[p[0], p[1], 1]).is_some_and(|r| r[0] & 0xff == 0)
+            })
+            .collect()
+    })
+    .unwrap_or_default();
+    live.into_iter()
+        .map(|ped| {
+            let entity_addr = crate::outfit::entity_of_any(g, ped).unwrap_or(0);
+            let model = if entity_addr != 0 { crate::outfit::model_of(entity_addr) } else { 0 };
+            let animal = is_animal_model(g, model);
+            let label = if model != 0 {
+                crate::menu::person_name(name_by_key(model).unwrap_or("?"), model)
+            } else {
+                tr("Guards").into()
+            };
+            let weapon = capture_guard_weapon(ped, animal);
+            let invincible = capture_guard_invincible(ped);
+            ActiveGuardInfo { ped, entity_addr, model, label, weapon, invincible }
+        })
+        .collect()
+}
+
+pub(crate) fn is_live_guard_entity(g: &Game, ent: u64) -> Option<([u64; 2], u64)> {
+    if ent == 0 {
+        return None;
+    }
+    let base = g.base;
+    let list = guards();
+    let h = crate::scriptthread::call(move || {
+        let h = crate::scriptthread::handle_of(base, ent);
+        (h[0] != 0
+            && list.contains(&h)
+            && native(DOES_ENTITY_EXIST, &h).is_some_and(|r| r[0] & 0xff != 0)
+            && native(IS_PED_DEAD_OR_DYING, &[h[0], h[1], 1]).is_some_and(|r| r[0] & 0xff == 0))
+        .then_some(h)
+    })
+    .flatten()?;
+    Some((h, crate::outfit::model_of(ent)))
+}
+
+pub(crate) fn capture_guard_weapon(ped: [u64; 2], is_animal: bool) -> crate::guard_presets::GuardWeapon {
+    if is_animal {
+        return crate::guard_presets::GuardWeapon::Unarmed;
+    }
+    let queried = crate::scriptthread::call(move || {
+        let mut buf = [0u64; 4];
+        let cur = native(crate::gd::GET_CURRENT_PED_WEAPON, &[ped[0], ped[1], buf.as_mut_ptr() as u64, 0, 0])
+            .filter(|r| r[0] & 0xff != 0)
+            .map_or(0, |_| buf[0] as u32);
+        if cur != 0 && cur != UNARMED {
+            cur
+        } else {
+            native(GET_BEST_PED_WEAPON, &[ped[0], ped[1], 0, 1]).map_or(0, |r| r[0] as u32)
+        }
+    });
+    match queried {
+        Some(w) if w != 0 && w != UNARMED => {
+            let preset = GUARD_META.lock().unwrap().iter().find(|m| m.ped == ped && m.weapon_hash == w).map_or(0, |m| m.weapon_preset);
+            crate::guard_presets::GuardWeapon::Specific { hash: w, preset }
+        }
+        Some(_) => crate::guard_presets::GuardWeapon::Unarmed,
+        None => match GUARD_META.lock().unwrap().iter().find(|m| m.ped == ped).filter(|m| m.weapon_hash != 0) {
+            Some(m) => crate::guard_presets::GuardWeapon::Specific { hash: m.weapon_hash, preset: m.weapon_preset },
+            None => crate::guard_presets::GuardWeapon::Mixed,
+        },
+    }
+}
+
+pub(crate) fn capture_guard_invincible(ped: [u64; 2]) -> bool {
+    GUARD_META.lock().unwrap().iter().find(|m| m.ped == ped).map_or_else(|| GUARD_GOD.load(Ordering::Relaxed), |m| m.invincible)
+}
+
+pub(crate) fn set_guard_invincible(ped: [u64; 2], on: bool) {
+    crate::scriptthread::call(move || {
+        native(SET_ENTITY_INVINCIBLE, &[ped[0], ped[1], u64::from(on)]);
+    });
+    set_guard_meta_invincible(ped, on);
+}
+
+pub(crate) fn spawn_guard_base(g: &Game, model: u64) -> Result<([u64; 2], u64, usize), String> {
+    let Ok(me) = crate::game::player_ped(g) else { return Err(tr("No character is played").into()) };
+    let Some(p) = crate::game::world_position(me) else { return Err(tr("No character is played").into()) };
+    if !valid_ped(model) {
+        return Err(tr("not a valid person here").into());
+    }
+    let oldest = if group_full() { GUARDS.lock().unwrap().0.first().copied() } else { None };
+    if let Some(o) = oldest {
+        GUARDS.lock().unwrap().0.retain(|&h| h != o);
+        release_guard(o);
+    }
+    let slot_index = guards().len();
+    let (xy, heading) = spot(p, slot_index);
+    let z = crate::spawn::ground_z(g, xy[0], xy[1], p[2] + 3.0).map_or(p[2], |z| z + 1.0);
+    let Some((ped, thread)) = create(g, model, [xy[0], xy[1], z], heading, guard) else {
+        return Err(tr("Not done").into());
+    };
+    if !is_animal_model(g, model) {
+        passenger_index(ped, thread, slot_index);
+    }
+    let entity_addr = crate::outfit::entity_of_any(g, ped).unwrap_or(0);
+    {
+        let mut gs = GUARDS.lock().unwrap();
+        gs.0.push(ped);
+        gs.1 = thread;
+    }
+    ensure_guard_meta(ped);
+    RIDE.lock().unwrap().game = Some(*g);
+    Ok((ped, entity_addr, slot_index))
+}
+
+pub(crate) fn arm_guard_spec(g: &Game, ped: [u64; 2], index: usize, weapon: &crate::guard_presets::GuardWeapon) {
+    match *weapon {
+        crate::guard_presets::GuardWeapon::Unarmed => {
+            crate::scriptthread::call(move || {
+                native(SET_CURRENT_PED_WEAPON, &[ped[0], ped[1], u64::from(UNARMED), 1, 0, 0, 0, 4]);
+            });
+            set_guard_meta_weapon(ped, 0, 0);
+        }
+        crate::guard_presets::GuardWeapon::Mixed => {
+            let l = GUARD_LOADOUTS[index % GUARD_LOADOUTS.len()];
+            loadout(g, ped, l);
+            crate::scriptthread::call(move || draw(ped));
+            set_guard_meta_weapon(ped, 0, 0);
+        }
+        crate::guard_presets::GuardWeapon::Specific { hash, preset } => {
+            let ok = give_to(g, Some(ped), hash, preset, 0).is_some_and(|r| r != 0)
+                || give_to(g, Some(ped), hash, preset, 2 << 32).is_some_and(|r| r != 0);
+            if ok {
+                let rounds = crate::weapons::ROUNDS.get().max(250.0) as u32;
+                crate::scriptthread::call(move || {
+                    native(SET_CURRENT_PED_WEAPON, &[ped[0], ped[1], u64::from(hash), 1, 0, 0, 0, 4]);
+                    if let Some(t) = native(GET_PED_AMMO_TYPE_FROM_WEAPON, &[ped[0], ped[1], u64::from(hash)]).map(|r| r[0] & 0xffff_ffff).filter(|&t| t != 0) {
+                        native(SET_PED_AMMO_BY_TYPE, &[ped[0], ped[1], t, u64::from(rounds), 0x4EB1_D11A]);
+                    }
+                });
+                set_guard_meta_weapon(ped, hash, preset);
+            } else {
+                log!("people: guard weapon {hash:08x} preset {preset:08x} not given");
+                set_guard_meta_weapon(ped, 0, 0);
+            }
+        }
+    }
 }

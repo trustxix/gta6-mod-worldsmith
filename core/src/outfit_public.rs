@@ -819,6 +819,63 @@ pub(crate) fn entity_of(g: &Game, h: [u64; 2]) -> Option<u64> {
     crate::scriptthread::call(move || near.into_iter().find(|&e| crate::scriptthread::handle_of(base, e) == h)).flatten()
 }
 
+pub(crate) fn entity_of_any(g: &Game, h: [u64; 2]) -> Option<u64> {
+    if h[0] == 0 {
+        return None;
+    }
+    if let Some(e) = entity_of(g, h) {
+        return Some(e);
+    }
+    let addrs = crate::people::PedPool::read(g).occupied_addresses();
+    if addrs.is_empty() {
+        return None;
+    }
+    let base = g.base;
+    crate::scriptthread::call(move || addrs.into_iter().find(|&e| crate::scriptthread::handle_of(base, e) == h)).flatten()
+}
+
+pub(crate) fn capture_ped_outfit(g: &Game, e: u64, ped: [u64; 2]) -> (u32, Vec<(u32, u32, bool)>) {
+    let outfit_hash = equipped(ped);
+    if e == 0 {
+        crate::log!("outfit: capture_ped_outfit skipped kits (entity 0)");
+        return (outfit_hash, Vec::new());
+    }
+    let kits = worn(g, e, true).into_iter().map(|(k, v, item)| (k, v, item != 0)).collect();
+    (outfit_hash, kits)
+}
+
+pub(crate) fn apply_ped_outfit(g: &Game, e: u64, ped: [u64; 2], model: u64, outfit_hash: u32, kits: &[(u32, u32, bool)]) {
+    if outfit_hash != 0 {
+        wear_hash(g, ped, outfit_hash);
+        if !kits.is_empty() && !crate::nap(std::time::Duration::from_millis(250)) {
+            return;
+        }
+    }
+    if kits.is_empty() {
+        return;
+    }
+    if e == 0 {
+        crate::log!("outfit: apply_ped_outfit skipped kits (entity 0)");
+        return;
+    }
+    let mut owners: Vec<u64> = kits.iter().map(|x| owner_of(x.0)).filter(|&o| o != 0 && o != model).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    for o in owners.into_iter().take(WARDROBES_MAX) {
+        let _ = hold_wardrobe(g, o);
+    }
+    let want: Vec<(u32, u32)> = kits.iter().map(|x| (x.0, x.1)).collect();
+    let now = worn(g, e, true);
+    let off: Vec<u32> = now.iter().filter(|x| !want.iter().any(|w| w.0 == x.0)).map(|x| x.0).collect();
+    if change(g, ped, &off, &want).is_err() {
+        for k in off {
+            take_off(ped, k);
+        }
+        dress(g, ped, &want);
+    }
+    crate::nap(std::time::Duration::from_millis(300));
+}
+
 pub fn toggle(g: &Game) -> String {
     let Some((e, ped, _)) = target(g, true) else { return tr("No character is played").into() };
     note_player(g);
