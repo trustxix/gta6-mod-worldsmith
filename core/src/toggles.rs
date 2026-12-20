@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-pub const NAMES: [&str; 69] = [
+pub const NAMES: [&str; 70] = [
     "No reload",
     "No ragdoll",
     "No fall damage",
@@ -76,6 +76,7 @@ pub const NAMES: [&str; 69] = [
     "Night vision",
     "Keep area clear",
     "Blackout",
+    "Keep weapon out in vehicles",
 ];
 pub(crate) const AMMO: usize = 0;
 const RAGDOLL: usize = 1;
@@ -148,6 +149,8 @@ pub const NIGHT_VISION: usize = 66;
 const EQUIPMENT_NIGHT_VISION: u64 = 0x8655_eac1;
 pub const KEEP_CLEAR: usize = 67;
 pub const BLACKOUT: usize = 68;
+pub const KEEP_WEAPON: usize = 69;
+static HELD_WEAPON: AtomicU32 = AtomicU32::new(0);
 const BLACKOUT_VARS: [(u32, f32); 6] = [(0x11e, 0.0), (0x126, 0.0), (0x11c, 0.0), (0x149, 0.0), (0x279, 100_000.0), (0x27a, 0.0)];
 pub const LOOKS: [(&str, u32); 15] = [
     ("Game", 0),
@@ -446,6 +449,28 @@ fn nv_off() {
     let ours = NV_INDEX.swap(u64::MAX, Ordering::Relaxed);
     if native(crate::gd::GET_TIMECYCLE_MODIFIER_INDEX, &[]).is_some_and(|r| u64::from(r[0] as u32) == ours) {
         native(crate::gd::CLEAR_TIMECYCLE_MODIFIER, &[]);
+    }
+}
+
+// Remembers the gun every tick (cheap reads); puts it back only on the slow tick. Nothing is forgotten
+// on foot: the game holsters before the car counts as entered.
+fn keep_weapon(c: &Ctx, sticky: bool) {
+    if native(crate::gd::IS_PED_ARMED, &[c.ped[0], c.ped[1], 4]).is_some_and(|r| r[0] & 0xff != 0) {
+        let mut w = [0u64; 4];
+        let held = native(crate::gd::GET_CURRENT_PED_WEAPON, &[c.ped[0], c.ped[1], w.as_mut_ptr() as u64, 0, 0]).filter(|r| r[0] & 0xff != 0).map_or(0, |_| w[0] as u32);
+        if held != 0 {
+            HELD_WEAPON.store(held, Ordering::Relaxed);
+        }
+    } else if !native(IS_CUTSCENE_PLAYING, &[]).is_some_and(|r| r[0] & 0xff != 0) {
+        // Only with empty hands: a grenade or knife picked in the car stays.
+        let empty = !native(crate::gd::IS_PED_ARMED, &[c.ped[0], c.ped[1], 7]).is_some_and(|r| r[0] & 0xff != 0);
+        if empty && native(crate::gd::IS_PED_IN_ANY_VEHICLE, &[c.ped[0], c.ped[1], 0]).is_some_and(|r| r[0] & 0xff != 0) {
+            let held = HELD_WEAPON.load(Ordering::Relaxed);
+            // Skip a weapon the ped no longer carries (taken away, or another character now).
+            if sticky && held != 0 && native(crate::gd::HAS_PED_GOT_WEAPON, &[c.ped[0], c.ped[1], u64::from(held), 0xffff_ffff, 0]).is_some_and(|r| r[0] & 0xff != 0) {
+                native(crate::gd::SET_CURRENT_PED_WEAPON, &[c.ped[0], c.ped[1], u64::from(held), 1, 0, 0, 0, 4]);
+            }
+        }
     }
 }
 
@@ -789,6 +814,7 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
         KEEP_CLEAR => PED_DENSITY.iter().chain(&TRAFFIC_DENSITY).for_each(|&id| {
             native(id, &[f(0.0)]);
         }),
+        KEEP_WEAPON => keep_weapon(c, sticky),
         BLACKOUT if sticky => {
             native(crate::gd::DISABLE_LODLIGHTS, &[1]);
             native(crate::gd::DISABLE_VEHICLE_DISTANTLIGHTS, &[1]);
@@ -1088,6 +1114,7 @@ fn restore(i: usize, c: &Ctx) {
             ent(SET_PED_INFINITE_AMMO_CLIP, c.ped, &[0]);
         }
         RAGDOLL => ent(SET_PED_CAN_RAGDOLL, c.ped, &[1]),
+        KEEP_WEAPON => HELD_WEAPON.store(0, Ordering::Relaxed),
         FALL => {
             ent(SET_PED_FALL_DAMAGE_SCALE, c.ped, &[f(FALL_SCALE_DEFAULT)]);
             native(SET_PLAYER_DEFENSE_TYPE_MODIFIER, &[c.player, FALL_DAMAGE_TYPE, f(1.0)]);
