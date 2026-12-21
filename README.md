@@ -166,15 +166,13 @@ uses that `winmm.dll`.
 
 ## New in this update
 
-- **Keep my look, kind by kind**: Clothes, Hair and make-up, Accessories, Tattoos, Status effects (blood, dirt, damage) and Extra layers, each with its own switch. Missions, cutscenes and sleep leave what you keep; the wardrobe and shops still dress you.
-- **Protagonist swap** (was Look as): play the story as anyone, kept through reloads and saves; **Back to yourself** gives your own hair and clothes back. The **Character creator** lives under it, with skin tone and hair colour saved.
-- **Face from** another person, **face parts** with style and shape sliders, **skin tone** and **hair colour** on anyone.
-- **People**: about 60 more story and mission people named, story people never skipped, **Q** / **X** spawns the highlighted person, spawn by model hash or name; **dances & emotes for everyone near**.
-- **Keys for menu rows** (K in the quick menu), a 30-row quick menu you can reorder, 50 saved people and looks; first and third person **field of view** apart.
-- **Weapons**: No reload keeps the clip, menu guns owned as if bought, Own my weapons, Unown clothes and weapons one by one.
-- **World**: **Properties** in Places, Snow, Wind direction, Wetness and Rain held, Speed vignette, more graphics sliders; **Menu > Automatic** with a switch per item; update check in the menu.
-- **Deutsch** by JUHA2399.
-- **Fixes**: Auto repair car no longer resets the car every second (tow hooks and ATMs work, no phone / arm glitch), undress keeps heads, Fix my character keeps hair and beard, Kill everyone near crash (#15), face parts crash, garage helipad spot, faster start. The VODKA hotfix (ViceHook side by side, `worldsmith.asi`, F11 / F12) is in too.
+- **Works beside other mods**: if another mod takes worldsmith's keys, writes over code it uses or loads a second copy of the game, worldsmith takes its place back by itself and names the file on screen; **Menu > Mod conflicts** lists them. F8 works next to ViceHook and Kerosene again.
+- **Lie down** anywhere, with weapons while lying; double-press crouch to lie down.
+- **Keep weapon out in vehicles** (by asdhjk12378wej) and **search finds people and animals** (by sweet).
+- **Trunk size** of your car; **Lock money**, **Ride fares**, Focus refill speed, faster health regen; a small **speedometer** readout; story tools early.
+- **Vehicles**: every look the game has for each car, straight from the game.
+- **Tiếng Việt** by nhutaudio68.
+- **Fixes**: white window with HDR (#38), Keep vehicle repaired on every hit, controller menu delay, Weapons anywhere in clubs and The Vault (#42, #1) and throwing (#20), wetness that stays, Take clothes off per character and for every piece of clothing, removed tattoos (#31), stuck scratches, Fix my character resets everything.
 
 ---
 
