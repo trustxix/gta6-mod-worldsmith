@@ -714,7 +714,7 @@ fn loot_scan(g: &Game) {
     }
     let Some(fl) = read_bytes(flags, cap as usize * crate::gd::P_1443E48D as usize) else { return };
     let fl: Vec<u32> = fl.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
-    let weapon_vt = g.base + g.build.offsets.weapon_model_vt;
+    let weapon_vt = g.base + (g.build.offsets.weapon_model_vt)();
     let mut found: Vec<(f32, usize, u32, u64, [f32; 3], String, u32)> = Vec::new();
     const BLOCK: usize = 64;
     for b0 in (0..fl.len()).step_by(BLOCK) {

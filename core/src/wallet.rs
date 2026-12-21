@@ -5,14 +5,13 @@ use crate::locate::Game;
 use crate::mem::{ptr_ok, read, read_bytes};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const CASH: u32 = 0x7C40_7083;
+pub(crate) const CASH: u32 = 0x7C40_7083;
 const SLOT: u32 = 0xF824_8DC6;
 const STOCK: i64 = 20_000;
 const RAISED: i64 = 0x7FFF_FFFF;
 const FILL_FREE: u32 = 1_000_000;
 
 static RAISED_AT: AtomicU64 = AtomicU64::new(0);
-static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn find_entry(table: &[u8], slot: u32) -> Option<usize> {
     table.chunks_exact(16).position(|e| u32::from_le_bytes(e[8..12].try_into().unwrap()) == slot)
@@ -43,33 +42,36 @@ fn put(at: u64, from: &[i64], to: i64) -> bool {
     ok
 }
 
-pub fn tick(g: &Game) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    if now < NEXT.load(Ordering::Relaxed) {
-        return;
-    }
-    NEXT.store(now + 1000, Ordering::Relaxed);
-    let want = crate::toggles::is_on(crate::toggles::WALLET);
-    let had = RAISED_AT.load(Ordering::Relaxed);
-    if !want && had == 0 {
-        return;
-    }
-    if !want {
+pub fn set(g: &Game, on: bool) {
+    if !on {
         restore();
         return;
     }
+    lift(g);
+}
+
+pub fn resume(g: &Game) {
+    if crate::toggles::is_on(crate::toggles::WALLET) {
+        set(g, true);
+    }
+}
+
+fn lift(g: &Game) {
+    if !crate::toggles::is_on(crate::toggles::WALLET) {
+        return;
+    }
+    let had = RAISED_AT.load(Ordering::Relaxed);
     let Some(at) = entry_at(g) else {
-        if had == 0 {
-            crate::log!("wallet: cash entry not found, cap left alone");
-        }
+        crate::log!("wallet: cash entry not found, cap left alone");
         return;
     };
+    if read::<i64>(at) == Some(RAISED) && had == at {
+        return;
+    }
     if put(at, &[STOCK, RAISED], RAISED) {
-        if had != at {
-            crate::log!("wallet: cap lifted at {at:#x}");
-        }
+        crate::log!("wallet: cap lifted at {at:#x}");
         RAISED_AT.store(at, Ordering::Relaxed);
-    } else if had == 0 {
+    } else {
         crate::log!("wallet: unexpected entry at {at:#x}, cap left alone");
     }
 }
@@ -83,7 +85,7 @@ pub fn restore() {
 }
 
 const CHARACTER_SLOTS: [u32; 2] = [0xDEA7_1BFA, 0xD07C_7F8D];
-const BANKS: u32 = 0x33D9_3B8C;
+pub(crate) const BANKS: u32 = 0x33D9_3B8C;
 #[cfg(test)]
 const ACCOUNT: u32 = 0x00FC_0216;
 #[cfg(test)]
@@ -228,45 +230,53 @@ mod tests {
     }
 }
 
-static LOCK_CASH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
-
 fn balance(g: &Game, k: usize) -> Option<i64> {
     let f = g.base + [crate::gd::MONEY_CASH_NOW, crate::gd::MONEY_BANK_NOW][k];
     crate::gamethread::call(move || unsafe { std::mem::transmute::<u64, unsafe extern "system" fn() -> i64>(f)() })
 }
 
-pub fn lock(g: &Game) -> String {
-    if LOCK_CASH.swap(-1, Ordering::Relaxed) >= 0 {
-        return format!("{}: {}", tr("Lock cash"), tr("off"));
-    }
-    match balance(g, 0) {
-        Some(v) if v > 0 => {
-            LOCK_CASH.store(v, Ordering::Relaxed);
-            format!("{}: ${v}", tr("Lock cash"))
-        }
-        _ => tr("No cash to hold: get some first").into(),
-    }
+fn remove_cash_stack(g: &Game, ped: u64, now: i64) -> Result<(), String> {
+    let all = crate::garage::items(g, ped);
+    let Some(st) = all.iter().find(|i| i.hash == CASH && i.slot == SLOT && read::<i64>(i.ptr + crate::gd::P_A198D018) == Some(now)) else { return Err(format!("no wallet stack holding {now}")) };
+    crate::garage::remove_item(g, ped, st.ptr)
 }
 
-pub fn lock_label() -> String {
-    match LOCK_CASH.load(Ordering::Relaxed) {
-        v if v >= 0 => format!("{}: ${v}", tr("Lock cash")),
-        _ => format!("{}: {}", tr("Lock cash"), tr("off")),
+pub fn pay(g: &Game, n: i64) -> Result<i64, String> {
+    let ped = crate::game::player_ped(g)?;
+    let now = balance(g, 0).ok_or("the game did not answer")?;
+    if n <= 0 || now < n {
+        return Err(format!("wallet holds {now}, needs {n}"));
     }
+    remove_cash_stack(g, ped, now)?;
+    let rest = now - n;
+    if rest > 0 && !crate::spawn::give_cash(g, ped, rest as u32) {
+        crate::log!("wallet: paid {n} but giving back {rest} failed");
+        return Err(format!("giving back {rest} failed"));
+    }
+    Ok(balance(g, 0).unwrap_or(rest))
 }
 
-pub fn install(g: &Game) {
-    crate::events::on(g, crate::events::Event::InventoryChanged, on_inventory);
+pub fn cash(g: &Game) -> Option<i64> {
+    balance(g, 0)
 }
 
-fn on_inventory(g: &Game) {
-    let c = LOCK_CASH.load(Ordering::Relaxed);
-    if c < 0 {
-        return;
+pub static AMOUNT: crate::values::F32 = crate::values::F32::new(STOCK as f32);
+
+pub fn set_to(g: &Game, ped: u64) -> String {
+    let target = AMOUNT.get().round().clamp(0.0, STOCK as f32) as i64;
+    let Some(now) = balance(g, 0) else { return tr("the game did not answer").into() };
+    let msg = |n: i64| tr("wallet: ${n}").replacen("{n}", &n.to_string(), 1);
+    if target == now {
+        return msg(now);
     }
-    let Ok(ped) = crate::game::player_ped(g) else { return };
-    if let Some(now) = balance(g, 0).filter(|&now| now < c) {
-        let back = u32::try_from(c - now).unwrap_or(u32::MAX);
-        crate::log!("wallet: cash {now} under the lock {c}: {back} back: {}", crate::spawn::give_cash(g, ped, back));
+    if target > now {
+        return if crate::spawn::give_cash(g, ped, (target - now) as u32) { msg(target) } else { tr("Not done").into() };
     }
+    if now > 0 && remove_cash_stack(g, ped, now).is_err() {
+        return tr("Not done").into();
+    }
+    if target > 0 && !crate::spawn::give_cash(g, ped, target as u32) {
+        return tr("Not done").into();
+    }
+    msg(target)
 }

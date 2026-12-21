@@ -24,7 +24,7 @@ unsafe extern "system" fn pick(h: HWND, out: LPARAM) -> BOOL {
     1
 }
 
-pub(crate) fn game_window() -> Option<HWND> {
+pub fn game_window() -> Option<HWND> {
     let mut h: HWND = std::ptr::null_mut();
     unsafe { EnumWindows(Some(pick), &mut h as *mut HWND as LPARAM) };
     (!h.is_null()).then_some(h)

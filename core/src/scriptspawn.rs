@@ -24,7 +24,7 @@ fn slot() -> Option<u64> {
         return None;
     }
     *SLOT.get_or_init(|| {
-        let site = base + crate::gd::P_65A68257;
+        let site = base + crate::gd::P_65A68257::HIDDEN.u64();
         let b: [u8; 9] = read(site)?;
         let at = if b == READ {
             return Some(0);
@@ -137,6 +137,20 @@ fn has_vehicle_task() -> bool {
     token_for(VEHICLE_TASK) != 0
 }
 
+pub fn vehicle_from_record(g: &Game, key: u32, pos: [f32; 3], heading: f32) -> Option<[u64; 2]> {
+    let baked = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let b2 = baked.clone();
+    let (h, thread) = create(g, move || {
+        let v = native(crate::gd::_BAKE_VEHICLE_SETUP_FROM_DATA, &[u64::from(key), 0, 0]).map_or(0, |r| r[0] & 0xffff_ffff);
+        b2.store(v, std::sync::atomic::Ordering::SeqCst);
+        v
+    }, pos, heading)?;
+    let b = baked.load(std::sync::atomic::Ordering::SeqCst);
+    st::call_in(thread, has_vehicle_task, Duration::from_secs(5), move || native(crate::gd::_EQUIP_VEHICLE_SETUP_FORCED, &[h[0], h[1], u64::from(key), b, 1]));
+    crate::dlog!("scriptspawn: record {key:08x} baked {b:#x} -> car {h:x?}");
+    Some(h)
+}
+
 fn create(g: &Game, cell0: impl FnOnce() -> u64 + Send + 'static, pos: [f32; 3], heading: f32) -> Option<([u64; 2], u64)> {
     run_task(g, has_vehicle_task, VEHICLE_TASK, CREATE_VEHICLE, move |token| {
         let mut c = vec![0u64; 14];
@@ -160,11 +174,13 @@ thread_local! {
 
 static STALE: std::sync::Mutex<Vec<(u64, [u64; 4])>> = std::sync::Mutex::new(Vec::new());
 
+const FINAL: [u8; 1] = [5];
+
 fn sweep(base: u64, thread: u64) {
     let mut v = STALE.lock().unwrap();
     let before = v.len();
     v.retain(|(t, holder)| {
-        if *t != thread || crate::mem::read_bytes(resolve(holder[0] as u32), 0x40).is_some_and(|q| q[0x12] != 5) {
+        if *t != thread || crate::mem::read_bytes(resolve(holder[0] as u32), 0x40).is_some_and(|q| !FINAL.contains(&q[0x12])) {
             return true;
         }
         let mut h = *holder;
@@ -175,6 +191,13 @@ fn sweep(base: u64, thread: u64) {
     if v.len() != before {
         log!("scriptspawn: {} late task(s) let go, {} still running", before - v.len(), v.len());
     }
+}
+
+pub fn through_stop<R>(f: impl FnOnce() -> R) -> R {
+    THROUGH_STOP.set(true);
+    let r = f();
+    THROUGH_STOP.set(false);
+    r
 }
 
 pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOnce(u32) -> Vec<u64> + Send + 'static) -> Option<([u64; 2], u64)> {
@@ -214,7 +237,7 @@ pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOn
             let at = resolve(holder[0] as u32);
             let q = crate::mem::read_bytes(at, 0x40)?;
             LAST.store(u64::from(q[0x12]) | (at << 8), std::sync::atomic::Ordering::Relaxed);
-            if q[0x12] != 5 {
+            if !FINAL.contains(&q[0x12]) {
                 return None;
             }
             let mut h = holder;
@@ -222,7 +245,7 @@ pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOn
             unsafe { unpin(h.as_mut_ptr()) };
             let err = u64::from_le_bytes(q[0x20..0x28].try_into().unwrap());
             let e = [u64::from_le_bytes(q[0x28..0x30].try_into().unwrap()), u64::from_le_bytes(q[0x30..0x38].try_into().unwrap())];
-            Some(if err != 0 { None } else { Some(e) })
+            Some(if err != 0 || q[0x12] != 5 { None } else { Some(e) })
         })
         .and_then(|(r, _)| r);
         if let Some(r) = done {
@@ -284,7 +307,7 @@ pub fn run_tasks(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: Vec<Box<
             open.into_iter()
                 .filter_map(|(i, holder)| {
                     let q = crate::mem::read_bytes(resolve(holder[0] as u32), 0x40)?;
-                    if q[0x12] != 5 {
+                    if !FINAL.contains(&q[0x12]) {
                         return None;
                     }
                     let mut h = holder;
@@ -292,7 +315,7 @@ pub fn run_tasks(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: Vec<Box<
                     unsafe { unpin(h.as_mut_ptr()) };
                     let err = u64::from_le_bytes(q[0x20..0x28].try_into().unwrap());
                     let e = [u64::from_le_bytes(q[0x28..0x30].try_into().unwrap()), u64::from_le_bytes(q[0x30..0x38].try_into().unwrap())];
-                    Some((i, (err == 0).then_some(e)))
+                    Some((i, (err == 0 && q[0x12] == 5).then_some(e)))
                 })
                 .collect::<Vec<_>>()
         });

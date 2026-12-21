@@ -5,14 +5,14 @@ use crate::game::{player_ped, world_position};
 use crate::locate::Game;
 use crate::log;
 use crate::mem::{ptr_ok, read};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
-const OBJECT_POOL: u64 = 4;
-const P_BC14783F: u64 = crate::gd::P_BC14783F;
-const P_8C979398: u64 = crate::gd::P_8C979398;
-const CREATE: u64 = crate::gd::P_17216F68;
-const PLACE: u64 = crate::gd::P_9B96A42D;
+pub const OBJECT_POOL: u64 = 4;
+fn rva_desc_init() -> u64 { crate::gd::P_BC14783F::HIDDEN.u64() }
+fn rva_desc_prep() -> u64 { crate::gd::P_8C979398::HIDDEN.u64() }
+fn rva_create() -> u64 { crate::gd::P_17216F68::HIDDEN.u64() }
+fn rva_place() -> u64 { crate::gd::P_9B96A42D::HIDDEN.u64() }
 
 const SOURCE: u32 = 0x1b;
 const AHEAD_M: [f32; 5] = [3.0, 5.0, 7.0, 9.0, 11.0];
@@ -130,16 +130,16 @@ unsafe fn build(p: &Plan, matrix: &[[f32; 4]; 4]) -> u64 {
     let mut d = Desc([0; 0x100]);
     let desc = d.0.as_mut_ptr();
     unsafe {
-        let init: Init = std::mem::transmute(p.base + P_BC14783F);
-        let prep: Prep = std::mem::transmute(p.base + P_8C979398);
-        let create: Create = std::mem::transmute(p.base + CREATE);
+        let init: Init = std::mem::transmute(p.base + rva_desc_init());
+        let prep: Prep = std::mem::transmute(p.base + rva_desc_prep());
+        let create: Create = std::mem::transmute(p.base + rva_create());
         init(desc, p.model, SOURCE);
         std::ptr::copy_nonoverlapping(matrix.as_ptr().cast::<u8>(), desc, 64);
         desc.add(crate::gd::P_351BC87B as usize).cast::<u16>().write_unaligned(p.kind);
         prep(desc.add(crate::gd::P_3CDD8455 as usize));
         let obj = create(desc, 0);
         if obj != 0 {
-            let place: Place = std::mem::transmute(p.base + PLACE);
+            let place: Place = std::mem::transmute(p.base + rva_place());
             let mut m = Desc([0; 0x100]);
             std::ptr::copy_nonoverlapping((obj + crate::gd::ENTITY_MATRIX) as *const u8, m.0.as_mut_ptr(), 64);
             place(obj, m.0.as_ptr(), 1, 1, 0);
@@ -192,11 +192,19 @@ pub fn copy_in_place(g: &Game, donor: u64) -> Option<u64> {
 }
 
 pub fn ours() -> Vec<u64> {
-    records().into_iter().filter(|r| !r.released).map(|r| r.obj).collect()
+    with_records(|v| v.iter().filter(|r| !r.released).map(|r| r.obj).collect())
+}
+
+static RECORDS: std::sync::Mutex<Option<Vec<Record>>> = std::sync::Mutex::new(None);
+fn with_records<R>(f: impl FnOnce(&mut Vec<Record>) -> R) -> R {
+    let mut g = RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+    f(g.get_or_insert_with(records))
 }
 
 pub fn remember(obj: u64) {
-    note(&format!("{obj:#x} {:#x} {:#x}", read::<u32>(obj + crate::gd::P_1E7F1CC1).unwrap_or(0), model_of(obj).unwrap_or(0)));
+    let (fresh, model) = (read::<u32>(obj + crate::gd::P_1E7F1CC1).unwrap_or(0), model_of(obj).unwrap_or(0));
+    with_records(|v| v.push(Record { obj, fresh, model, released: false }));
+    note(&format!("{obj:#x} {fresh:#x} {model:#x}"));
 }
 
 pub fn copy_offset(g: &Game, donor: u64, d: [f32; 3]) -> Option<u64> {
@@ -241,7 +249,7 @@ pub fn bring_ahead(g: &Game, ahead: f32, skip: &[u64]) -> Option<u64> {
     m.0[3] = pack([me[0] + fwd[0] * ahead, me[1] + fwd[1] * ahead, me[2] - GROUND_BELOW_PLAYER_M]);
     type PlaceFn = unsafe extern "system" fn(u64, *const u8, u32, u32, u32);
     unsafe {
-        let place: PlaceFn = std::mem::transmute(g.base + PLACE);
+        let place: PlaceFn = std::mem::transmute(g.base + rva_place());
         place(obj, m.0.as_ptr().cast(), 1, 1, 0);
     }
     let p = world_position(obj)?;
@@ -256,16 +264,19 @@ pub fn pack(world: [f32; 3]) -> [f32; 4] {
 }
 
 const WORLD_ADD: u64 = crate::gd::WORLD_ADD;
-const P_E66A99A5: u64 = crate::gd::P_E66A99A5;
+fn rva_physics_add() -> u64 {
+    crate::gd::P_E66A99A5::HIDDEN.u64()
+}
 pub static PHYS_MODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 const OUTDOORS: u32 = 0xfffc_ffff;
 
 pub fn release(obj: u64) {
-    let Some(r) = records().into_iter().rev().find(|r| r.obj == obj) else { return };
-    if r.released || model_of(obj) != Some(r.model) {
+    let Some((fresh, model)) = with_records(|v| v.iter().rev().find(|r| r.obj == obj).filter(|r| !r.released).map(|r| (r.fresh, r.model))) else { return };
+    if model_of(obj) != Some(model) {
         return;
     }
-    unsafe { *((obj + crate::gd::P_1E7F1CC1) as *mut u32) = r.fresh };
+    unsafe { *((obj + crate::gd::P_1E7F1CC1) as *mut u32) = fresh };
+    with_records(|v| if let Some(r) = v.iter_mut().rev().find(|r| r.obj == obj) { r.released = true });
     note(&format!("{obj:#x} released"));
 }
 
@@ -309,7 +320,17 @@ fn note(line: &str) {
     }
 }
 
+static KEEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 fn keep_alive(g: &Game) -> Option<u32> {
+    let k = KEEP.load(std::sync::atomic::Ordering::Relaxed);
+    if k != 0 { return Some(k); }
+    let k = keep_alive_scan(g)?;
+    KEEP.store(k, std::sync::atomic::Ordering::Relaxed);
+    Some(k)
+}
+
+fn keep_alive_scan(g: &Game) -> Option<u32> {
     let pool: u64 = read(g.base + g.build.offsets.entity_pools + OBJECT_POOL * 8).filter(|&p| ptr_ok(p))?;
     let (s, cap, flags, occ) = (read::<u64>(pool)?, read::<u32>(pool + crate::gd::POOL_CAPACITY)?, read::<u64>(pool + crate::gd::POOL_FLAGS)?, read::<u32>(pool + crate::gd::POOL_OCCUPIED)?);
     let ours = ours();
@@ -342,31 +363,165 @@ pub fn special_model(g: &Game, model: u32) -> bool {
 }
 
 pub fn spawn_model(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Option<u64> {
+    if load_models(g, &[model]).is_empty() {
+        return None;
+    }
     let g = *g;
-    let hash = model_info(&g, model).and_then(|mi| read::<u64>(mi + crate::gd::MODEL_INFO_MODEL_HASH)).unwrap_or(0);
+    let rx = crate::scriptthread::call(move || create_async(&g, model, world, dir_axes(dir), false)).flatten()?;
+    rx.recv_timeout(std::time::Duration::from_secs(5)).ok().flatten()
+}
+
+pub fn dir_axes(dir: [f32; 2]) -> [[f32; 3]; 3] {
+    let fl = dir[0].hypot(dir[1]).max(1e-3);
+    let d = [-dir[0] / fl, -dir[1] / fl];
+    [[d[1], -d[0], 0.0], [d[0], d[1], 0.0], [0.0, 0.0, 1.0]]
+}
+
+fn refused(g: &Game, model: u32) -> bool {
+    let hash = model_info(g, model).and_then(|mi| read::<u64>(mi + crate::gd::MODEL_INFO_MODEL_HASH)).unwrap_or(0);
     if crashed_before(hash) {
         log!("spawn: model {model:#x} ({hash:#018x}) crashed the game before; not spawned");
-        return None;
+        return true;
     }
-    if special_model(&g, model) {
+    if special_model(g, model) {
         log!("spawn: model {model:#x} has special-class bits (+0x18 = {:#x}, & 0x4000); not spawned",
-            model_info(&g, model).and_then(|mi| read::<u32>(mi + crate::gd::P_98F8E15E)).unwrap_or(0));
-        return None;
+            model_info(g, model).and_then(|mi| read::<u32>(mi + crate::gd::P_98F8E15E)).unwrap_or(0));
+        return true;
     }
-    if !model_loaded(&g, model) {
-        crate::gamethread::call(move || request_model_full(&g, model, 5, 1))?;
+    false
+}
+
+pub fn load_models(g: &Game, models: &[u32]) -> Vec<u32> {
+    let mut ok: Vec<u32> = models.to_vec();
+    ok.sort_unstable();
+    ok.dedup();
+    ok.retain(|&m| !refused(g, m));
+    let want: Vec<u32> = ok.iter().copied().filter(|&m| !model_loaded(g, m)).collect();
+    if !want.is_empty() {
+        let (gg, w) = (*g, want.clone());
+        if crate::scriptthread::call(move || for m in w { request_model_full(&gg, m, 5, 1); }).is_none() {
+            return vec![];
+        }
         let t = std::time::Instant::now();
-        while !model_loaded(&g, model) {
+        while want.iter().any(|&m| !model_loaded(g, m)) {
             if t.elapsed() > std::time::Duration::from_secs(5) || !crate::nap(std::time::Duration::from_millis(50)) {
-                log!("spawn: model {model:#x} did not load in 5 s");
-                return None;
+                break;
             }
         }
+        for &m in want.iter().filter(|&&m| !model_loaded(g, m)) {
+            log!("spawn: model {m:#x} did not load in 5 s");
+        }
     }
-    journal(&format!("try {hash:016x}"));
-    let o = crate::gamethread::call(move || spawn_model_now(&g, model, world, dir)).flatten();
-    journal(&format!("ok {hash:016x}"));
-    o
+    ok.retain(|&m| model_loaded(g, m));
+    ok
+}
+
+static WAITING: std::sync::Mutex<Option<std::collections::HashMap<u64, (std::sync::mpsc::Sender<Option<u64>>, bool)>>> = std::sync::Mutex::new(None);
+static TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static KEEP_FOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn answer(token: u64, obj: Option<u64>) {
+    if let Some((tx, _)) = WAITING.lock().ok().and_then(|mut w| w.as_mut()?.remove(&token)) {
+        if let (Err(_), Some(o)) = (tx.send(obj), obj) { release(o) }
+    }
+}
+
+pub fn freeze_object(base: u64, obj: u64, on: bool) {
+    if read::<u8>(obj + crate::gd::ENTITY_TYPE_BYTE) != Some(4) { return }
+    let Some(id) = read::<u32>(obj + crate::gd::ENTITY_ID) else { return };
+    let of: unsafe extern "system" fn(u32) -> u64 = unsafe { std::mem::transmute(base + crate::gd::P_2B7653B9::HIDDEN.u64()) };
+    let inst = unsafe { of(id) };
+    let Some(f) = read::<u64>(inst).filter(|_| inst != 0).and_then(|vt| read::<u64>(vt + crate::gd::P_BEC257E9)) else { return };
+    let f: unsafe extern "system" fn(u64, u32, u32, u32) = unsafe { std::mem::transmute(f) };
+    unsafe { f(inst, u32::from(on), 0, 0) };
+}
+
+extern "system" fn on_created(storage: *const u64, _id: u64, obj: u64) {
+    crate::guard("spawn created", || {
+        let token = unsafe { *storage };
+        if obj == 0 { return answer(token, None) }
+        remember(obj);
+        let g = crate::scriptthread::game_base();
+        let frozen = WAITING.lock().ok().and_then(|w| Some(w.as_ref()?.get(&token)?.1)).unwrap_or(false);
+        if read::<u32>(obj + crate::gd::ENTITY_WORLD_LOCATION).is_some_and(|w| w & 0xfffe == 0x7ffe) {
+            #[repr(C, align(16))]
+            struct M([u8; 64]);
+            let mut m = M([0; 64]);
+            unsafe {
+                std::ptr::copy_nonoverlapping((obj + crate::gd::ENTITY_MATRIX) as *const u8, m.0.as_mut_ptr(), 64);
+                let place: unsafe extern "system" fn(u64, *const u8, u32, u32, u32) = std::mem::transmute(g + rva_place());
+                let add: unsafe extern "system" fn(u64, u32, u32, u32) = std::mem::transmute(g + WORLD_ADD);
+                let phys: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g + rva_physics_add());
+                add(obj, OUTDOORS, 1, 1);
+                if PHYS_MODE.load(std::sync::atomic::Ordering::Relaxed) != 1 { phys(obj, 4); }
+                place(obj, m.0.as_ptr(), 1, 1, 1);
+            }
+        }
+        if frozen { freeze_object(g, obj, true); }
+        let keep = KEEP_FOR.load(std::sync::atomic::Ordering::Relaxed);
+        if keep != 0 { unsafe { *((obj + crate::gd::P_1E7F1CC1) as *mut u32) = keep } }
+        answer(token, Some(obj));
+    })
+}
+extern "system" fn on_failed(storage: *const u64, _id: u64) {
+    let token = unsafe { *storage };
+    crate::guard("spawn failed", || answer(token, None))
+}
+extern "system" fn copy_token(dst: *mut u64, src: *const u64) {
+    if !dst.is_null() && !src.is_null() { unsafe { *dst = *src } }
+}
+extern "system" fn nothing() {}
+
+pub fn create_async(g: &Game, model: u32, world: [f32; 3], axes: [[f32; 3]; 3], frozen: bool) -> Option<std::sync::mpsc::Receiver<Option<u64>>> {
+    if !model_loaded(g, model) {
+        return None;
+    }
+    KEEP_FOR.store(keep_alive(g)?, std::sync::atomic::Ordering::Relaxed);
+    static TRIED: std::sync::Mutex<Option<std::collections::HashSet<u32>>> = std::sync::Mutex::new(None);
+    if TRIED.lock().is_ok_and(|mut s| s.get_or_insert_with(Default::default).insert(model)) {
+        let hash = model_info(g, model).and_then(|mi| read::<u64>(mi + crate::gd::MODEL_INFO_MODEL_HASH)).unwrap_or(0);
+        journal(&format!("try {hash:016x}"));
+        journal(&format!("ok {hash:016x}"));
+    }
+    let r = |a: [f32; 3]| [a[0], a[1], a[2], 0.0];
+    let rows = [r(axes[0]), r(axes[1]), r(axes[2]), [world[0], world[1], world[2], 0.0]];
+    let mut desc = Desc([0; 0x100]);
+    let token = TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (tx, rx) = std::sync::mpsc::channel();
+    WAITING.lock().ok()?.get_or_insert_with(Default::default).insert(token, (tx, frozen));
+    #[repr(C)]
+    struct Functor { ctx: *const u64, invoke: usize, copy: usize, destroy: usize }
+    type Created = extern "system" fn(*const u64, u64, u64);
+    type Failed = extern "system" fn(*const u64, u64);
+    type Copy = extern "system" fn(*mut u64, *const u64);
+    type Nothing = extern "system" fn();
+    let (copy, none) = (copy_token as Copy as usize, nothing as Nothing as usize);
+    let created = Functor { ctx: &token, invoke: on_created as Created as usize, copy, destroy: none };
+    let failed = Functor { ctx: &token, invoke: on_failed as Failed as usize, copy, destroy: none };
+    let zero = [0u64; 4];
+    let zero2 = [0u64; 4];
+    type Init = unsafe extern "system" fn(*mut u8, u32, u32) -> *mut u8;
+    type Request = unsafe extern "system" fn(*mut u8, *const Functor, *const Functor, *const [u64; 4], *const [u64; 4]) -> i32;
+    let id = unsafe {
+        let init: Init = std::mem::transmute(g.base + rva_desc_init());
+        let p = desc.0.as_mut_ptr();
+        init(p, model, SOURCE);
+        std::ptr::copy_nonoverlapping(rows.as_ptr().cast::<u8>(), p, 64);
+        p.add(crate::gd::P_351BC87B as usize).cast::<u16>().write_unaligned(0xd);
+        let lock = g.base + crate::gd::P_B23D4BD2::HIDDEN.u64();
+        let (enter, leave): (unsafe extern "system" fn(u64), unsafe extern "system" fn(u64)) =
+            (std::mem::transmute(g.base + crate::gd::P_375E228D::HIDDEN.u64()), std::mem::transmute(g.base + crate::gd::P_B7500436::HIDDEN.u64()));
+        let request: Request = std::mem::transmute(g.base + crate::gd::P_5F893FA4::HIDDEN.u64());
+        enter(lock);
+        let id = request(p, &created, &failed, &zero, &zero2);
+        leave(lock);
+        id
+    };
+    if id == -1 {
+        WAITING.lock().ok()?.as_mut()?.remove(&token);
+        return None;
+    }
+    Some(rx)
 }
 
 fn journal(line: &str) {
@@ -453,7 +608,7 @@ pub fn request_model_full(g: &Game, model: u32, flags: u16, requester: u32) -> b
     let Some(mi) = model_info(g, model) else { return false };
     let (Some(kind), Some(asset)) = (read::<u8>(mi + crate::gd::P_80367035), read::<u32>(mi + crate::gd::P_AA43AF9D)) else { return false };
     let store = match kind & 7 { 1 => crate::gd::STORE_KIND_1, 2 => crate::gd::STORE_KIND_2, 3 => crate::gd::DWD_STORE, _ => return false };
-    let (Some(base), Some(mgr)) = (read::<u32>(g.base + store + 8), read::<u64>(g.base + crate::gd::P_B973A1A6)) else { return false };
+    let (Some(base), Some(mgr)) = (read::<u32>(g.base + store + 8), read::<u64>(g.base + crate::gd::P_B973A1A6::HIDDEN.u64())) else { return false };
     if asset & 0x3f_ffff == 0x3f_ffff || !ptr_ok(mgr) {
         return false;
     }
@@ -461,7 +616,7 @@ pub fn request_model_full(g: &Game, model: u32, flags: u16, requester: u32) -> b
     struct List { items: *const u32, count: u32 }
     let idx = [base + (asset & 0x3f_ffff)];
     let list = List { items: idx.as_ptr(), count: 1 };
-    let request: unsafe extern "system" fn(u64, *const List, u16, u32) = unsafe { std::mem::transmute(g.base + crate::gd::P_2A7CEF91) };
+    let request: unsafe extern "system" fn(u64, *const List, u16, u32) = unsafe { std::mem::transmute(g.base + crate::gd::P_2A7CEF91::HIDDEN.u64()) };
     unsafe { request(mgr, &list, flags, requester) };
     static LOGGED: std::sync::Mutex<Option<std::collections::HashSet<u32>>> = std::sync::Mutex::new(None);
     if LOGGED.lock().is_ok_and(|mut s| s.get_or_insert_with(Default::default).insert(model)) {
@@ -478,48 +633,6 @@ pub fn component_count(g: &Game, ent: u64) -> (usize, u32) {
     let cnt = read::<u32>(rec + crate::gd::P_0A161FFA).unwrap_or(0);
     let map = read::<u64>(rec + crate::gd::P_19CE0D06).unwrap_or(0);
     ((0..cnt).filter(|&c| read::<u16>(map + u64::from((h & 0x1ffff) * cnt + c) * 2).is_some_and(|w| w != 0xffff)).count(), cnt)
-}
-
-fn spawn_model_now(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) -> Option<u64> {
-    if !model_loaded(g, model) {
-        log!("spawn: model {model:#x} is not loaded; not spawned");
-        return None;
-    }
-    let keep = keep_alive(g)?;
-    let fl = dir[0].hypot(dir[1]).max(1e-3);
-    let d = [-dir[0] / fl, -dir[1] / fl];
-    let rows = [[d[1], -d[0], 0.0, 0.0], [d[0], d[1], 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [world[0], world[1], world[2], 0.0]];
-    let p = Plan { base: g.base, donor: 0, model, kind: 0xd, matrices: vec![rows] };
-    let obj = unsafe { build(&p, &rows) };
-    if obj == 0 {
-        log!("spawn: create of model {model:#x} returned null");
-        return None;
-    }
-    remember(obj);
-    let trace = |step: &str| if TRACE_COMPONENTS.load(std::sync::atomic::Ordering::Relaxed) { log!("spawn: components after {step}: {:?}", component_count(g, obj)) };
-    trace("create");
-    #[repr(C, align(16))]
-    struct M([[f32; 4]; 4]);
-    let m = M([rows[0], rows[1], rows[2], pack(world)]);
-    type PlaceFn = unsafe extern "system" fn(u64, *const u8, u32, u32, u32);
-    unsafe {
-        let place: PlaceFn = std::mem::transmute(g.base + PLACE);
-        let add: unsafe extern "system" fn(u64, u32, u32, u32) = std::mem::transmute(g.base + WORLD_ADD);
-        let phys: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g.base + P_E66A99A5);
-        place(obj, m.0.as_ptr().cast(), 1, 0, 0);
-        if read::<u32>(obj + crate::gd::ENTITY_WORLD_LOCATION)? & 0xfffe != 0x7ffe {
-            log!("spawn: {obj:#x} was already in the world; left alone");
-            return None;
-        }
-        trace("place");
-        add(obj, OUTDOORS, 1, 1);
-        trace("world add");
-        phys(obj, 4);
-        trace("physics");
-        place(obj, m.0.as_ptr().cast(), 1, 1, 1);
-        *((obj + crate::gd::P_1E7F1CC1) as *mut u32) = keep;
-    }
-    Some(obj)
 }
 
 pub fn spawn_ahead(g: &Game, ahead: f32) -> Option<u64> {
@@ -555,7 +668,7 @@ pub fn teleport(g: &Game, ent: u64, world: [f32; 3]) -> bool {
         struct M([[f32; 4]; 4]);
         let m = M([rot[0], rot[1], rot[2], pack(world)]);
         type PlaceFn = unsafe extern "system" fn(u64, *const u8, u32, u32, u32);
-        let place: PlaceFn = unsafe { std::mem::transmute(g.base + PLACE) };
+        let place: PlaceFn = unsafe { std::mem::transmute(g.base + rva_place()) };
         unsafe { place(ent, m.0.as_ptr().cast(), 1, 1, 1) };
     })
     .is_some()
@@ -598,7 +711,7 @@ pub fn spawn_vehicle(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2], owner
     }
     journal(&format!("try {hash:016x}"));
     let v = crate::gamethread::call(move || unsafe {
-        let factory: unsafe extern "system" fn(u32, u32) -> u64 = std::mem::transmute(g.base + crate::gd::P_B1EE47B3);
+        let factory: unsafe extern "system" fn(u32, u32) -> u64 = std::mem::transmute(g.base + crate::gd::P_B1EE47B3::HIDDEN.u64());
         let veh = factory(model, owner);
         if veh == 0 {
             return 0;
@@ -607,7 +720,7 @@ pub fn spawn_vehicle(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2], owner
         set_model(veh, model);
         let mgr = read::<u64>(g.base + crate::gd::WORLD_ENTITY_MANAGER).unwrap_or(0);
         if ptr_ok(mgr) {
-            let register: unsafe extern "system" fn(u64, u64) = std::mem::transmute(g.base + crate::gd::P_ACE272CF);
+            let register: unsafe extern "system" fn(u64, u64) = std::mem::transmute(g.base + crate::gd::P_ACE272CF::HIDDEN.u64());
             register(mgr, veh);
         }
         let n = dir[0].hypot(dir[1]).max(1e-3);
@@ -616,9 +729,9 @@ pub fn spawn_vehicle(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2], owner
         struct M([[f32; 4]; 4]);
         let m = M([[d[1], -d[0], 0.0, 0.0], [d[0], d[1], 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], pack(world)]);
         type PlaceFn = unsafe extern "system" fn(u64, *const u8, u32, u32, u32);
-        let place: PlaceFn = std::mem::transmute(g.base + PLACE);
+        let place: PlaceFn = std::mem::transmute(g.base + rva_place());
         let add: unsafe extern "system" fn(u64, u32, u32, u32) = std::mem::transmute(g.base + WORLD_ADD);
-        let phys: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g.base + P_E66A99A5);
+        let phys: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g.base + rva_physics_add());
         place(veh, m.0.as_ptr().cast(), 1, 0, 0);
         if read::<u32>(veh + crate::gd::ENTITY_WORLD_LOCATION).unwrap_or(0) & 0xfffe == 0x7ffe {
             add(veh, OUTDOORS, 1, 1);
@@ -646,7 +759,7 @@ pub fn spawn_vehicle_desc(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2], 
         *(p.add(crate::gd::VEHICLE_DESC_MODEL as usize) as *mut u32) = model;
         *(p.add(crate::gd::VEHICLE_DESC_OWNER as usize) as *mut u32) = owner;
         *(p.add(crate::gd::VEHICLE_DESC_KIND as usize) as *mut u16) = kind;
-        let create: unsafe extern "system" fn(*mut u8) -> u64 = std::mem::transmute(g.base + crate::gd::P_3985F1E4);
+        let create: unsafe extern "system" fn(*mut u8) -> u64 = std::mem::transmute(g.base + crate::gd::P_3985F1E4::HIDDEN.u64());
         let veh = create(p);
         log!("spawn: vehicle desc create -> {veh:#x}");
         if veh == 0 {
@@ -658,9 +771,9 @@ pub fn spawn_vehicle_desc(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2], 
         struct M([[f32; 4]; 4]);
         let m = M([[d[1], -d[0], 0.0, 0.0], [d[0], d[1], 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], pack(world)]);
         type PlaceFn = unsafe extern "system" fn(u64, *const u8, u32, u32, u32);
-        let place: PlaceFn = std::mem::transmute(g.base + PLACE);
+        let place: PlaceFn = std::mem::transmute(g.base + rva_place());
         let add: unsafe extern "system" fn(u64, u32, u32, u32) = std::mem::transmute(g.base + WORLD_ADD);
-        let phys: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g.base + P_E66A99A5);
+        let phys: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g.base + rva_physics_add());
         place(veh, m.0.as_ptr().cast(), 1, 0, 0);
         if read::<u32>(veh + crate::gd::ENTITY_WORLD_LOCATION).unwrap_or(0) & 0xfffe == 0x7ffe {
             add(veh, OUTDOORS, 1, 1);
@@ -679,12 +792,12 @@ const ARCHETYPE_STREAM_BASE: u32 = 0x0012_ad14;
 pub fn request_archetype(g: &Game, model: u32) -> bool {
     let Some(mi) = model_info(g, model) else { return false };
     let Some(id) = read::<u32>(mi + crate::gd::P_B559D28F) else { return false };
-    let Some(mgr) = read::<u64>(g.base + crate::gd::P_B973A1A6).filter(|&m| ptr_ok(m)) else { return false };
+    let Some(mgr) = read::<u64>(g.base + crate::gd::P_B973A1A6::HIDDEN.u64()).filter(|&m| ptr_ok(m)) else { return false };
     #[repr(C)]
     struct List { items: *const u32, count: u32 }
     let idx = [ARCHETYPE_STREAM_BASE + (id & 0xffff)];
     let list = List { items: idx.as_ptr(), count: 1 };
-    let request: unsafe extern "system" fn(u64, *const List, u16, u32) = unsafe { std::mem::transmute(g.base + crate::gd::P_2A7CEF91) };
+    let request: unsafe extern "system" fn(u64, *const List, u16, u32) = unsafe { std::mem::transmute(g.base + crate::gd::P_2A7CEF91::HIDDEN.u64()) };
     unsafe { request(mgr, &list, 0x23, 1) };
     log!("spawn: requested archetype of model {model:#x} (stream index {:#x})", idx[0]);
     true
@@ -795,7 +908,7 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
                 *(pp.add(crate::gd::P_5C1BF630 as usize) as *mut [f32; 4]) = [world[0], world[1], world[2], 4.0];
                 *(pp.add(crate::gd::P_0D24E61C as usize) as *mut u32) = 0x5756;
                 *pp.add(crate::gd::P_0AE7FEDA as usize) = 1;
-                let generate: unsafe extern "system" fn(*mut u8) = std::mem::transmute(g.base + crate::gd::P_F38B08BE);
+                let generate: unsafe extern "system" fn(*mut u8) = std::mem::transmute(g.base + crate::gd::P_F38B08BE::HIDDEN.u64());
                 generate(pp);
                 let preset = PRESET.swap(0, std::sync::atomic::Ordering::Relaxed);
                 if preset != 0 {
@@ -807,7 +920,7 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
                 }
                 let pairs: Vec<String> = (0..9).map(|k| format!("{:x}", *(pp.add(crate::gd::P_A6CF7E2A as usize + 8 * k) as *const u64))).collect();
                 log!("spawn: holder {}", pairs.join(" "));
-                let build: unsafe extern "system" fn(*mut u8, u32, f32, f32) -> u8 = std::mem::transmute(g.base + crate::gd::P_CB0562EC);
+                let build: unsafe extern "system" fn(*mut u8, u32, f32, f32) -> u8 = std::mem::transmute(g.base + crate::gd::P_CB0562EC::HIDDEN.u64());
                 let ok = build(pp.add(crate::gd::P_A6CF7E2A as usize), 0x21, 0.0, 0.0);
                 log!("spawn: variation resource {ok} at +0x130 = {:#x}", *(pp.add(crate::gd::VEHICLE_DESC_RESOURCE as usize) as *const u64));
                 let res = *(pp.add(crate::gd::VEHICLE_DESC_RESOURCE as usize) as *const u64);
@@ -836,7 +949,7 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
         }
         let p = pp;
         log!("spawn: params at {:#x}", p as u64);
-        let create: unsafe extern "system" fn(*mut u8) -> u64 = std::mem::transmute(g.base + crate::gd::P_3985F1E4);
+        let create: unsafe extern "system" fn(*mut u8) -> u64 = std::mem::transmute(g.base + crate::gd::P_3985F1E4::HIDDEN.u64());
         let veh = create(p);
         log!("spawn: real-path vehicle create -> {veh:#x}");
         if veh == 0 {
@@ -895,9 +1008,9 @@ fn to_world(g: &Game, veh: u64, _world: [f32; 3], _dir: [f32; 2]) -> bool {
             #[repr(C, align(16))]
             struct M([[f32; 4]; 4]);
             let m = M([[d[1], -d[0], 0.0, 0.0], [d[0], d[1], 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], pack(_world)]);
-            let place: unsafe extern "system" fn(u64, *const u8, u32, u32, u32) = std::mem::transmute(g.base + PLACE);
+            let place: unsafe extern "system" fn(u64, *const u8, u32, u32, u32) = std::mem::transmute(g.base + rva_place());
             let add: unsafe extern "system" fn(u64, u32, u32, u32) = std::mem::transmute(g.base + WORLD_ADD);
-            let phys: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g.base + P_E66A99A5);
+            let phys: unsafe extern "system" fn(u64, u32) = std::mem::transmute(g.base + rva_physics_add());
             place(veh, m.0.as_ptr().cast(), 1, 0, 0);
             if read::<u32>(veh + crate::gd::ENTITY_WORLD_LOCATION).unwrap_or(0) & 0xfffe == 0x7ffe {
                 add(veh, OUTDOORS, 1, 1);
@@ -1045,9 +1158,9 @@ fn preset_hashes(g: &Game) -> &'static std::collections::HashSet<u32> {
     })
 }
 
-pub(crate) fn item_defs(g: &Game) -> &'static std::collections::HashMap<u32, u64> {
-    static MAP: std::sync::OnceLock<std::collections::HashMap<u32, u64>> = std::sync::OnceLock::new();
-    MAP.get_or_init(|| {
+pub(crate) fn item_defs(g: &Game) -> Arc<std::collections::HashMap<u32, u64>> {
+    static MAP: std::sync::OnceLock<Arc<std::collections::HashMap<u32, u64>>> = std::sync::OnceLock::new();
+    MAP.get_or_init(|| Arc::new({
         let reg = read::<u64>(g.base + crate::gd::ITEM_REGISTRY).unwrap_or(0);
         let (n, offs, pool) = (read::<u32>(reg + crate::gd::P_9BBE3052).unwrap_or(0), read::<u64>(reg + crate::gd::P_914580C8).unwrap_or(0), read::<u64>(g.base + crate::gd::ITEM_DEF_POOL).unwrap_or(0));
         let map: std::collections::HashMap<u32, u64> = (0..u64::from(n.min(200_000)))
@@ -1056,16 +1169,26 @@ pub(crate) fn item_defs(g: &Game) -> &'static std::collections::HashMap<u32, u64
             .collect();
         log!("item registry: {} items", map.len());
         map
-    })
+    })).clone()
 }
 
-pub fn has_unique_variants(model_hash: u64) -> bool {
-    static SET: std::sync::OnceLock<std::collections::HashSet<u64>> = std::sync::OnceLock::new();
-    SET.get_or_init(|| {
-        research_text("unique-variants.tsv").lines().chain(research_text("vehicle-presets.tsv").lines()).filter(|l| !l.starts_with('#')).filter_map(|l| u64::from_str_radix(l.split('\t').next()?, 16).ok()).collect()
-    })
-    .contains(&model_hash)
-        || APPEARANCE.get().and_then(|m| m.get(&model_hash)).is_some_and(|l| l.iter().any(|&(_, s)| s == LIVERY_SLOT))
+pub fn model_name_of(hash: u64) -> Option<&'static str> {
+    static M: std::sync::OnceLock<std::collections::HashMap<u64, String>> = std::sync::OnceLock::new();
+    M.get_or_init(|| {
+        crate::props::data_text("vehicles.txt").unwrap_or_default().lines().filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((u64::from_str_radix(w.next()?, 16).ok()?, w.next()?.to_string()))
+        }).collect()
+    }).get(&hash).map(String::as_str)
+}
+
+fn tsv(name: &str) -> Vec<Vec<String>> {
+    research_text(name).lines().filter(|l| !l.starts_with('#')).map(|l| l.split('\t').map(str::to_string).collect()).collect()
+}
+
+fn look_rows() -> &'static [Vec<String>] {
+    static R: std::sync::OnceLock<Vec<Vec<String>>> = std::sync::OnceLock::new();
+    R.get_or_init(|| tsv("vehicle-presets.tsv").into_iter().filter(|c| c.len() >= 4).collect())
 }
 
 pub const LIVERY_SLOT: u32 = 0x805d_8f10;
@@ -1074,7 +1197,8 @@ pub const TRACKER_SLOT: u32 = 0x8c57_0222;
 
 pub fn liveries(g: &Game, model_hash: u64) -> Vec<(u32, bool)> {
     let defs = item_defs(g);
-    let Some(list) = appearance(g).get(&model_hash) else { return vec![] };
+    let app = appearance(g);
+    let Some(list) = app.get(&model_hash) else { return vec![] };
     let mut out: Vec<(u32, bool)> = Vec::new();
     for &(it, sl) in list {
         if sl != LIVERY_SLOT || out.iter().any(|x| x.0 == it) {
@@ -1082,7 +1206,7 @@ pub fn liveries(g: &Game, model_hash: u64) -> Vec<(u32, bool)> {
         }
         let decal = defs.get(&it).is_some_and(|&d| {
             let (n, l) = (read::<u32>(d + crate::gd::P_9BCDA0C0).unwrap_or(0), read::<u64>(d + crate::gd::P_F98737DA).unwrap_or(0));
-            (0..u64::from(n.min(64))).any(|j| read::<u64>(l + 8 * j).and_then(|e| read::<u64>(e + crate::gd::P_6C093634)).and_then(read::<u64>) == Some(g.base + crate::gd::P_9CFD9509))
+            (0..u64::from(n.min(64))).any(|j| read::<u64>(l + 8 * j).and_then(|e| read::<u64>(e + crate::gd::P_6C093634)).and_then(read::<u64>) == Some(g.base + crate::gd::P_9CFD9509::HIDDEN.u64()))
         });
         out.push((it, decal));
     }
@@ -1095,48 +1219,44 @@ fn research_text(name: &str) -> String {
 
 pub fn unique_variants(g: &Game, model_hash: u64) -> Vec<(String, u32, bool)> {
     let want = format!("{model_hash:016x}");
-    let rows = |file: &str, preset: bool| -> Vec<(String, u32, bool)> {
-        research_text(file)
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .filter_map(|l| {
-                let c: Vec<&str> = l.split('\t').collect();
-                (c.len() >= 4 && c[0] == want).then(|| (c[2].to_string(), u32::from_str_radix(c[3], 16).unwrap_or(0), preset))
-            })
-            .collect()
-    };
-    let mut out = rows("vehicle-presets.tsv", true);
-    preset_objects(g);
-    let vs = VERSIONS.get().map_or(&[][..], |v| v.as_slice());
-    out = out.into_iter().flat_map(|e| {
-        let more: Vec<(String, u32, bool)> = vs.iter().filter(|v| v.0 == e.1).enumerate().map(|(k, v)| (format!("{} v{}", e.0, k + 2), v.1, true)).collect();
-        std::iter::once(e).chain(more)
-    }).collect();
-    out.extend(street_looks(g, model_hash).into_iter().enumerate().map(|(k, id)| (format!("street: look {}", k + 1), id, true)));
-    let names: std::collections::HashMap<u32, String> = research_text("liveries.tsv")
-        .lines()
-        .filter_map(|l| {
-            let c: Vec<&str> = l.split('\t').collect();
-            (c.len() >= 6 && c[0] == want && !c[5].starts_with("decal ") && !c[5].starts_with("paint ")).then(|| (u32::from_str_radix(c[2], 16).ok(), c[5].to_string())).and_then(|(i, n)| Some((i?, n)))
-        })
-        .collect();
+    let mut out: Vec<(String, u32, bool)> = model_looks(g, model_hash).into_iter().map(|(l, k)| (l, k, true)).collect();
+    static NAMES: std::sync::OnceLock<std::collections::HashMap<(String, u32), String>> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(|| tsv("liveries.tsv").into_iter().filter(|c| c.len() >= 6).filter_map(|c| Some(((c[0].clone(), u32::from_str_radix(&c[2], 16).ok()?), c[5].clone()))).collect());
     let lv = liveries(g, model_hash);
     for decal in [true, false] {
         let mut k = 0;
         for &(it, d) in lv.iter().filter(|x| x.1 == decal) {
             k += 1;
             let kind = if d { "decal" } else { "paint" };
-            out.push((format!("{kind}: {}", names.get(&it).cloned().unwrap_or_else(|| format!("{kind} {k}"))), it, false));
+            out.push((format!("{kind}: {}", names.get(&(want.clone(), it)).cloned().unwrap_or_else(|| format!("{kind} {k}"))), it, false));
         }
     }
-    out.extend(rows("unique-variants.tsv", false));
+    static SETS: std::sync::OnceLock<Vec<Vec<String>>> = std::sync::OnceLock::new();
+    out.extend(SETS.get_or_init(|| tsv("unique-variants.tsv")).iter().filter(|c| c.len() >= 4 && c[0] == want).map(|c| (c[2].clone(), u32::from_str_radix(&c[3], 16).unwrap_or(0), false)));
     out
+}
+
+fn model_looks(g: &Game, model_hash: u64) -> Vec<(String, u32)> {
+    let want = format!("{model_hash:016x}");
+    let mut out: Vec<(String, u32)> = look_rows().iter().filter(|c| c[0] == want).map(|c| (c[2].clone(), u32::from_str_radix(&c[3], 16).unwrap_or(0))).collect();
+    preset_objects(g);
+    let vs = VERSIONS.get().map_or(&[][..], |v| v.as_slice());
+    out = out.into_iter().flat_map(|e| {
+        let more: Vec<(String, u32)> = vs.iter().filter(|v| v.0 == e.1).enumerate().map(|(k, v)| (format!("{} v{}", e.0, k + 2), v.1)).collect();
+        std::iter::once(e).chain(more)
+    }).collect();
+    out.extend(street_looks(g, model_hash).into_iter().enumerate().map(|(k, id)| (format!("street: look {}", k + 1), id)));
+    out
+}
+
+pub(crate) fn look_obj(g: &Game, key: u32) -> Option<u64> {
+    preset_objects(g).get(&key).copied()
 }
 
 pub(crate) fn preset_objects(g: &Game) -> &'static std::collections::HashMap<u32, u64> {
     static MAP: std::sync::OnceLock<std::collections::HashMap<u32, u64>> = std::sync::OnceLock::new();
     MAP.get_or_init(|| {
-        let vt = g.base + crate::gd::P_271013C8;
+        let vt = g.base + crate::gd::P_271013C8::HIDDEN.u64();
         let mut map = std::collections::HashMap::new();
         let (mut street, mut versions) = (Vec::new(), Vec::new());
         scan_model_data(g, |o, q| {
@@ -1264,18 +1384,18 @@ fn scan_model_data(g: &Game, mut f: impl FnMut(u64, u64)) {
 
 pub(crate) const NO_RANDOM_SLOTS: [u32; 13] = [TRACKER_SLOT, 0xd418_625e, 0x57f3_c1f7, 0x5f82_6643, 0xa622_a940, 0x6e24_e5b7, 0x6bb9_5519, 0x080c_1e2a, 0x0000_0000, 0x93f5_716c, 0xd450_d996, 0x975a_c445, 0x6387_aedf];
 
-static APPEARANCE: std::sync::OnceLock<std::collections::HashMap<u64, Vec<(u32, u32)>>> = std::sync::OnceLock::new();
+static APPEARANCE: std::sync::OnceLock<Arc<std::collections::HashMap<u64, Vec<(u32, u32)>>>> = std::sync::OnceLock::new();
 
-static P_F638361B: std::sync::OnceLock<std::collections::HashMap<u32, u32>> = std::sync::OnceLock::new();
+static P_F638361B: std::sync::OnceLock<Arc<std::collections::HashMap<u32, u32>>> = std::sync::OnceLock::new();
 
-pub fn item_slots(g: &Game) -> &'static std::collections::HashMap<u32, u32> {
+pub fn item_slots(g: &Game) -> Arc<std::collections::HashMap<u32, u32>> {
     appearance(g);
-    P_F638361B.get_or_init(Default::default)
+    P_F638361B.get_or_init(Default::default).clone()
 }
 
-pub fn appearance(g: &Game) -> &'static std::collections::HashMap<u64, Vec<(u32, u32)>> {
-    APPEARANCE.get_or_init(|| {
-        let (vt_obj, vt_e1, vt_e2) = (g.base + crate::gd::P_C3A94B6F, g.base + crate::gd::P_29EDE2D0, g.base + crate::gd::P_29EDE0C9);
+pub fn appearance(g: &Game) -> Arc<std::collections::HashMap<u64, Vec<(u32, u32)>>> {
+    APPEARANCE.get_or_init(|| Arc::new({
+        let (vt_obj, vt_e1, vt_e2) = (g.base + crate::gd::P_C3A94B6F::HIDDEN.u64(), g.base + crate::gd::P_29EDE2D0::HIDDEN.u64(), g.base + crate::gd::P_29EDE0C9::HIDDEN.u64());
         let mut objs = Vec::new();
         let mut slot_of = std::collections::HashMap::new();
         scan_model_data(g, |o, q| {
@@ -1297,9 +1417,9 @@ pub fn appearance(g: &Game) -> &'static std::collections::HashMap<u64, Vec<(u32,
             map.entry(mh).or_insert(list);
         }
         log!("appearance: {} models, {} catalog entries", map.len(), slot_of.len());
-        let _ = P_F638361B.set(slot_of);
+        let _ = P_F638361B.set(Arc::new(slot_of));
         map
-    })
+    })).clone()
 }
 
 pub fn vehicle_model_hash(veh: u64) -> Option<u64> {
@@ -1325,7 +1445,8 @@ pub fn randomize(g: &Game, veh: u64, full: bool) -> String {
         return format!("{veh:#x}: not a live vehicle");
     }
     let Some(mh) = vehicle_model_hash(veh) else { return tr("unknown model").into() };
-    let Some(list) = appearance(g).get(&mh) else { return format!("model {mh:016x}: {}", tr("no appearance data")) };
+    let app = appearance(g);
+    let Some(list) = app.get(&mh) else { return format!("model {mh:016x}: {}", tr("no appearance data")) };
     let mut by_slot: std::collections::BTreeMap<u32, Vec<u32>> = std::collections::BTreeMap::new();
     for &(it, sl) in list {
         if !NO_RANDOM_SLOTS.contains(&sl) {
@@ -1337,7 +1458,7 @@ pub fn randomize(g: &Game, veh: u64, full: bool) -> String {
         let r = (random() % (its.len() as u64 + if full { 0 } else { 2 })) as usize;
         if let Some(&it) = its.get(r) {
             pick.push(it);
-        } else if its.first().and_then(|i| item_slots(g).get(i)) == Some(&LIVERY_SLOT) {
+        } else if its.first().and_then(|i| item_slots(g).get(i).copied()) == Some(LIVERY_SLOT) {
             clear_slot(g, veh, LIVERY_SLOT);
         }
     }
@@ -1396,7 +1517,7 @@ pub fn palette(g: &Game, veh: u64, vs: u64) -> Vec<u32> {
 }
 
 pub fn apply_vehicle_preset(g: &Game, veh: u64, name: u32) -> usize {
-    let Some(&o) = preset_objects(g).get(&name) else {
+    let Some(o) = look_obj(g, name) else {
         log!("vehicle preset {name:#x}: no object");
         return 0;
     };
@@ -1491,7 +1612,7 @@ fn registry_value(g: &Game, preset: u32) -> Option<u64> {
 }
 
 pub fn look_spec(g: &Game, look: u32) -> Option<u32> {
-    preset_objects(g).get(&look).and_then(|&o| read::<u32>(o + crate::gd::P_BD320D5A))
+    look_obj(g, look).and_then(|o| read::<u32>(o + crate::gd::P_BD320D5A))
 }
 
 pub fn base_presets(g: &Game, model_hash: u64, spec: u32) -> Vec<u32> {
@@ -1521,8 +1642,7 @@ pub fn bodies(g: &Game, model_hash: u64) -> Vec<(String, Vec<u32>)> {
             None => by.push((spec, vec![p])),
         }
     }
-    let key = format!("{model_hash:016x}");
-    let model = crate::props::data_text("vehicles.txt").unwrap_or_default().lines().find_map(|l| l.strip_prefix(key.as_str()).and_then(|r| r.split_whitespace().next()).map(str::to_string)).unwrap_or_default();
+    let model = model_name_of(model_hash).unwrap_or_default();
     let name = |spec: u32| {
         [("base", "Standard"), ("police", "Police"), ("taxi", "Taxi"), ("lifeguard", "Lifeguard")].iter().find(|k| crate::garage::joaat(&format!("{model}_{}_spec", k.0)) == spec).map_or("Other", |k| k.1).to_string()
     };
@@ -1541,6 +1661,25 @@ pub fn bodies(g: &Game, model_hash: u64) -> Vec<(String, Vec<u32>)> {
     let out: Vec<(String, Vec<u32>)> = by.into_iter().zip(keep).filter(|(_, k)| *k).map(|((s, p), _)| (name(s), p)).collect();
     CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(model_hash, out.clone());
     out
+}
+
+pub fn vehicle_models(g: &Game) -> Vec<u64> {
+    static LISTED: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    let mut v = LISTED.get_or_init(|| crate::props::data_text("vehicles.txt").unwrap_or_default().lines().filter_map(|l| u64::from_str_radix(l.split_whitespace().next()?, 16).ok()).collect()).clone();
+    let _ = g;
+    v
+}
+
+pub fn display_names(g: &Game, models: Vec<u64>) -> Vec<String> {
+    let (base, n) = (g.base, models.len());
+    crate::scriptthread::call(move || {
+        let text: unsafe extern "system" fn(u32, u8) -> *const std::ffi::c_char = unsafe { std::mem::transmute(base + crate::gd::TEXT_GET_STRING) };
+        models.iter().map(|&m| {
+            let Some(l) = crate::scriptthread::native(crate::gd::GET_DISPLAY_NAME_FROM_VEHICLE_MODEL, &[m]).map(|r| r[0] as u32).filter(|&l| l != 0) else { return String::new() };
+            let s = unsafe { text(l, 1) };
+            if s.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(s) }.to_string_lossy().into_owned() }
+        }).collect()
+    }).unwrap_or_else(|| vec![String::new(); n])
 }
 
 #[derive(Clone, Default)]
@@ -1571,11 +1710,7 @@ pub fn car_facts(g: &Game) -> &'static std::collections::HashMap<u64, CarFacts> 
     static FACTS: std::sync::OnceLock<std::collections::HashMap<u64, CarFacts>> = std::sync::OnceLock::new();
     FACTS.get_or_init(|| {
         let t = std::time::Instant::now();
-        preset_objects(g);
-        let models: Vec<(u64, String)> = crate::props::data_text("vehicles.txt").unwrap_or_default().lines().filter_map(|l| {
-            let mut w = l.split_whitespace();
-            Some((u64::from_str_radix(w.next()?, 16).ok()?, w.next()?.to_string()))
-        }).collect();
+        let models: Vec<(u64, String)> = vehicle_models(g).into_iter().map(|h| (h, model_name_of(h).unwrap_or_default().to_string())).collect();
         let mut out: std::collections::HashMap<u64, CarFacts> = std::collections::HashMap::new();
         for (h, name) in &models {
             let bodies = bodies(g, *h);
@@ -1771,13 +1906,13 @@ unsafe fn remove_def(g: &Game, comp: u64, d: u64) -> Option<u32> {
     let slot_of: unsafe extern "system" fn(u32, *mut u32) -> u64 = unsafe { std::mem::transmute(g.base + crate::gd::COMPONENT_SLOT_ID) };
     let mut slot = 0u32;
     unsafe { slot_of(key, &mut slot) };
-    let remove: unsafe extern "system" fn(u64, u32) = unsafe { std::mem::transmute(g.base + crate::gd::P_B198E3CF) };
+    let remove: unsafe extern "system" fn(u64, u32) = unsafe { std::mem::transmute(g.base + crate::gd::P_B198E3CF::HIDDEN.u64()) };
     unsafe { remove(comp, slot) };
     Some(slot)
 }
 
 unsafe fn rebuild_look(g: &Game, veh: u64, comp: u64) {
-    let rebuild: unsafe extern "system" fn(u64, u64, u32, u64) -> u64 = unsafe { std::mem::transmute(g.base + crate::gd::P_4029407C) };
+    let rebuild: unsafe extern "system" fn(u64, u64, u32, u64) -> u64 = unsafe { std::mem::transmute(g.base + crate::gd::P_4029407C::HIDDEN.u64()) };
     unsafe { rebuild(comp + crate::gd::P_B90CCCF8, veh, 0xb, comp + crate::gd::P_F8CC3BED) };
 }
 
@@ -1909,7 +2044,7 @@ fn respray(g: &Game, veh: u64, vs: u64, hash: Option<u32>) -> Option<u32> {
         if done == 0 {
             return None;
         }
-        let rebuild: unsafe extern "system" fn(u64, u64, u32, u64) -> u64 = std::mem::transmute(g.base + crate::gd::P_4029407C);
+        let rebuild: unsafe extern "system" fn(u64, u64, u32, u64) -> u64 = std::mem::transmute(g.base + crate::gd::P_4029407C::HIDDEN.u64());
         rebuild(comp + crate::gd::P_B90CCCF8, veh, 0xb, comp + crate::gd::P_F8CC3BED);
         Some(target)
     })

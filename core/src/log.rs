@@ -6,6 +6,11 @@ use std::sync::OnceLock;
 
 static PATH: OnceLock<PathBuf> = OnceLock::new();
 static DEV: OnceLock<bool> = OnceLock::new();
+static NAME: OnceLock<&'static str> = OnceLock::new();
+
+pub fn name() -> &'static str {
+    NAME.get().copied().unwrap_or("worldsmith")
+}
 
 const RELEASE_CAP: u64 = 1 << 20;
 
@@ -14,8 +19,13 @@ pub fn dev() -> bool {
 }
 
 pub fn init(dir: PathBuf) {
-    let _ = DEV.set(dir.join("worldsmith.dev").exists());
-    let path = dir.join("worldsmith.log");
+    init_as(dir, "worldsmith");
+}
+
+pub fn init_as(dir: PathBuf, name: &'static str) {
+    let _ = NAME.set(name);
+    let _ = DEV.set(dir.join(format!("{name}.dev")).exists());
+    let path = dir.join(format!("{name}.log"));
     if !dev() && std::fs::metadata(&path).is_ok_and(|m| m.len() > RELEASE_CAP) {
         let _ = std::fs::remove_file(&path);
     }
@@ -24,7 +34,7 @@ pub fn init(dir: PathBuf) {
 
 fn worth_keeping(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
-    ["error", "fail", "could not", "cannot", "refused", "panic", "timeout", "not found", "unsupported", "unknown build", "game build", "input test", "(settings ", "unstick:", "no bank account"].iter().any(|w| t.contains(w))
+    ["error", "fail", "could not", "cannot", "refused", "panic", "timeout", "not found", "unsupported", "unknown build", "game build", "input test", "(settings ", "unstick:", "no bank account", "conflict:"].iter().any(|w| t.contains(w))
 }
 
 pub fn beside(name: &str) -> Option<PathBuf> {

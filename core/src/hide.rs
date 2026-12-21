@@ -44,7 +44,11 @@ static HELD_ON: AtomicU64 = AtomicU64::new(0);
 const HOLD_SLOTS: [u64; 2] = [0, 2];
 
 pub fn menu_hold(on: bool) {
-    let owner = u64::from(crate::garage::joaat("worldsmith_menu"));
+    hold_input("worldsmith_menu", on);
+}
+
+pub fn hold_input(owner: &str, on: bool) {
+    let owner = u64::from(crate::garage::joaat(owner));
     crate::scriptthread::call(move || {
         let held = HELD_ON.swap(0, Ordering::Relaxed);
         if held != 0 {

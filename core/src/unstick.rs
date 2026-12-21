@@ -24,12 +24,11 @@ const FORCE_VIEW_FLAG: u64 = crate::gd::FORCE_VIEW_FLAG;
 const IS_IN_GAMEPLAY_CAM_VIEW_MODE: u64 = crate::gd::IS_IN_GAMEPLAY_CAM_VIEW_MODE;
 const SET_GAMEPLAY_CAM_BASE_VIEW_MODE: u64 = crate::gd::SET_GAMEPLAY_CAM_BASE_VIEW_MODE;
 const IS_FIRST_PERSON_CAMERA_ACTIVE: u64 = crate::gd::IS_FIRST_PERSON_CAMERA_ACTIVE;
-const OUR_CAMS: &str = "WORLDSMITH_FREE_CAMS";
-const P_207D5CBE: u64 = crate::gd::P_207D5CBE;
+fn our_cams_var() -> String {
+    format!("{}_FREE_CAMS", crate::log::name().to_uppercase().replace('-', "_"))
+}
 const ERASE_REQUEST: u64 = crate::gd::ERASE_REQUEST;
-const P_6CE05783: u64 = crate::gd::P_6CE05783;
 const INPUT_LISTS: u64 = crate::gd::INPUT_LISTS;
-const P_57F51F3E: u64 = crate::gd::P_57F51F3E;
 pub(crate) const OWNER: u64 = 0x5753_4D54;
 
 fn base() -> u64 {
@@ -37,13 +36,13 @@ fn base() -> u64 {
 }
 
 fn no_control_requests() -> Vec<u64> {
-    let index: unsafe extern "system" fn(u32) -> u16 = unsafe { std::mem::transmute(base() + P_6CE05783) };
+    let index: unsafe extern "system" fn(u32) -> u16 = unsafe { std::mem::transmute(base() + crate::gd::P_6CE05783::HIDDEN.u64()) };
     let want = unsafe { index(NO_PLAYER_CONTROL) };
     let mut out = Vec::new();
     if want == 0xffff {
         return out;
     }
-    for s in 0..u64::from(read::<u32>(base() + P_57F51F3E).unwrap_or(0).min(256)) {
+    for s in 0..u64::from(read::<u32>(base() + crate::gd::P_57F51F3E::HIDDEN.u64()).unwrap_or(0).min(256)) {
         let list = base() + INPUT_LISTS + s * crate::gd::P_C06D788A + crate::gd::P_A5D683AD;
         let (Some(n), Some(at)) = (read::<u32>(list + crate::gd::P_25E0B466), read::<u64>(list + crate::gd::P_2784BC48)) else { continue };
         for k in 0..u64::from(n.min(1024)) {
@@ -75,7 +74,7 @@ fn keys(set: u64) -> Vec<u64> {
 }
 
 fn release_holds(player: u64) -> bool {
-    let record: unsafe extern "system" fn(u32) -> u64 = unsafe { std::mem::transmute(base() + P_207D5CBE) };
+    let record: unsafe extern "system" fn(u32) -> u64 = unsafe { std::mem::transmute(base() + crate::gd::P_207D5CBE::HIDDEN.u64()) };
     let erase: unsafe extern "system" fn(u64, u32, u64) -> u64 = unsafe { std::mem::transmute(base() + ERASE_REQUEST) };
     let r = unsafe { record(player as u32) };
     if r == 0 {
@@ -102,19 +101,19 @@ fn release_holds(player: u64) -> bool {
 }
 
 fn our_cams() -> Vec<u64> {
-    std::env::var(OUR_CAMS).unwrap_or_default().split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect()
+    std::env::var(our_cams_var()).unwrap_or_default().split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect()
 }
 
 pub fn remember_cam(cam: u64) {
     let mut v = our_cams();
     v.push(cam);
     let s = v.iter().map(|c| format!("{c:x}")).collect::<Vec<_>>().join(",");
-    unsafe { std::env::set_var(OUR_CAMS, s) };
+    unsafe { std::env::set_var(our_cams_var(), s) };
 }
 
 pub fn forget_cam(cam: u64) {
     let v: Vec<String> = our_cams().into_iter().filter(|&c| c != cam).map(|c| format!("{c:x}")).collect();
-    unsafe { std::env::set_var(OUR_CAMS, v.join(",")) };
+    unsafe { std::env::set_var(our_cams_var(), v.join(",")) };
 }
 
 pub fn drop_cams() {
@@ -124,7 +123,7 @@ pub fn drop_cams() {
             native(DESTROY_CAM, &[cam, 0]);
         }
     }
-    unsafe { std::env::remove_var(OUR_CAMS) };
+    unsafe { std::env::remove_var(our_cams_var()) };
 }
 
 pub fn here() {

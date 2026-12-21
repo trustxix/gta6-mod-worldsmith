@@ -127,7 +127,7 @@ fn apply(g: &Game) {
 }
 
 fn install(g: &Game) {
-    let site = g.base + g.build.offsets.p_6397ed71;
+    let site = g.base + (g.build.offsets.p_6397ed71)();
     *KIND.lock().unwrap() = None;
     let ok = crate::vmhook::patch_with(site, expect(), |t, back| {
         GATEWAY.store(t + 16, Ordering::SeqCst);
@@ -354,7 +354,7 @@ mod tests {
         assert!(!h.is_null());
         let base = h as u64 & !3;
         let b = &crate::build::BUILDS[0];
-        let got = read::<u64>(base + b.offsets.p_6397ed71);
+        let got = read::<u64>(base + (b.offsets.p_6397ed71)());
         unsafe { windows_sys::Win32::Foundation::FreeLibrary(h) };
         assert_eq!(got, Some(expect()));
     }

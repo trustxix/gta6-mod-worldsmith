@@ -12,17 +12,16 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-const SITE: u64 = crate::gd::P_5BB2E760;
 fn expect() -> u64 {
     crate::gd::P_B1605F99::HIDDEN.u64()
 }
 
-const ENTRY: u64 = crate::gd::P_4E03F911;
 fn entry_expect() -> u64 {
     crate::gd::P_71D7413D::HIDDEN.u64()
 }
 
 static PATCHED_AT: AtomicU64 = AtomicU64::new(0);
+pub static PAUSING: Mutex<()> = Mutex::new(());
 static ENTRY_AT: AtomicU64 = AtomicU64::new(0);
 static ENTRIES: Mutex<Option<HashMap<u64, u64>>> = Mutex::new(None);
 
@@ -69,7 +68,7 @@ pub(crate) fn patch(site: u64, expect: u64, code: impl FnOnce(u64) -> Vec<u8>, n
 }
 
 #[track_caller]
-pub(crate) fn patch_with(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> Vec<u8>, nops: usize) -> bool {
+pub fn patch_with(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> Vec<u8>, nops: usize) -> bool {
     if !crate::gd::here() {
         return fail("game data off");
     }
@@ -126,7 +125,7 @@ pub(crate) fn patch_with(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> 
     if !ok {
         return fail("code write refused");
     }
-    SITES.lock().unwrap().push(Patched { site, expect, ours, found, tramp: t, tail });
+    SITES.lock().unwrap().push(Patched { site, expect, ours, found, tramp: t, tail, cover });
     true
 }
 
@@ -137,6 +136,7 @@ struct Patched {
     found: u64,
     tramp: u64,
     tail: Option<usize>,
+    cover: usize,
 }
 static SITES: Mutex<Vec<Patched>> = Mutex::new(Vec::new());
 
@@ -239,7 +239,7 @@ extern "system" fn on_call(obj: u64, vtable: u64) {
     IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
 }
 
-pub(crate) fn alloc_near(target: u64) -> Option<u64> {
+pub fn alloc_near(target: u64) -> Option<u64> {
     let start = target & !0xffff;
     for k in 1..16_000u64 {
         let at = start.checked_sub(k * 0x1_0000)?;
@@ -268,7 +268,7 @@ fn trampoline(back: u64) -> Vec<u8> {
 }
 
 #[track_caller]
-pub(crate) unsafe fn store_code(at: u64, value: u64) -> bool {
+pub unsafe fn store_code(at: u64, value: u64) -> bool {
     if !crate::gd::here() {
         return false;
     }
@@ -289,12 +289,110 @@ pub(crate) unsafe fn store_code(at: u64, value: u64) -> bool {
     unsafe { write_code(at, &value.to_le_bytes()) }
 }
 
-pub(crate) unsafe fn write_code(at: u64, b: &[u8]) -> bool {
+pub fn owner_of(at: u64) -> Option<String> {
+    use windows_sys::Win32::System::LibraryLoader::{GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW};
+    let mut a = at;
+    for _ in 0..4 {
+        let mut m = std::ptr::null_mut();
+        if unsafe { GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, a as *const u16, &mut m) } != 0 {
+            let mut p = [0u16; 520];
+            let n = unsafe { GetModuleFileNameW(m, p.as_mut_ptr(), p.len() as u32) } as usize;
+            let path = String::from_utf16_lossy(&p[..n]);
+            return path.rsplit(['\\', '/']).next().map(str::to_string).filter(|s| !s.is_empty());
+        }
+        a = crate::mem::read_bytes(a, 16).and_then(|b| transfer(a, &b, |x| read::<u64>(x))).and_then(|t| t.to)?;
+    }
+    None
+}
+
+pub struct Repaired {
+    pub site: u64,
+    pub by: Option<String>,
+    pub retaken: bool,
+}
+
+pub fn repair(alive: &dyn Fn(u64) -> Option<bool>) -> Vec<Repaired> {
+    let sites: Vec<u64> = SITES.lock().unwrap().iter().map(|p| p.site).collect();
+    let mut out = Vec::new();
+    for site in sites {
+        let mut all = SITES.lock().unwrap();
+        let Some(p) = all.iter_mut().find(|p| p.site == site) else { continue };
+        let Some(cur) = read::<u64>(site) else { continue };
+        if cur == p.ours {
+            continue;
+        }
+        let to = crate::mem::read_bytes(site, 16).and_then(|b| transfer(site, &b, |a| read::<u64>(a))).and_then(|t| t.to);
+        let (lo, hi) = image_of(site);
+        let by = to.filter(|&d| d < lo || d >= hi).and_then(owner_of);
+        let retaken = if cur == p.expect && p.found != p.expect {
+            match p.tail {
+                Some(k) => {
+                    let mut c = p.expect.to_le_bytes()[..p.cover].to_vec();
+                    c.extend([0xff, 0x25, 0, 0, 0, 0]);
+                    c.extend((site + p.cover as u64).to_le_bytes());
+                    let mut b = p.ours.to_le_bytes();
+                    b[5..p.cover].fill(0x90);
+                    b[p.cover..].copy_from_slice(&p.expect.to_le_bytes()[p.cover..]);
+                    let ok = unsafe { write_code(p.tramp + k as u64, &c) && write_code(site, &b) };
+                    if ok {
+                        (p.found, p.ours) = (p.expect, u64::from_le_bytes(b));
+                    }
+                    ok
+                }
+                None => false,
+            }
+        } else {
+            (cur == p.found || alive(site) == Some(false)) && unsafe { write_code(site, &p.ours.to_le_bytes()) }
+        };
+        drop(all);
+        static LOGGED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+        if retaken || !LOGGED.lock().unwrap().contains(&(site, cur)) {
+            LOGGED.lock().unwrap().push((site, cur));
+            log!("vmhook: a hook site of ours was written over{}; {}", by.as_deref().map(|b| format!(" by {b}")).unwrap_or_default(), if retaken { "ours put back" } else { "left as it is" });
+            crate::dlog!("vmhook: that site: {site:#x} {cur:#018x}");
+        }
+        out.push(Repaired { site, by, retaken });
+    }
+    out
+}
+
+pub unsafe fn write_code(at: u64, b: &[u8]) -> bool {
+    unsafe { write_codes(&[(at, b)]) }
+}
+
+pub unsafe fn write_rel32s(w: &[(u64, [u8; 4])]) -> bool {
+    let (live, rest): (Vec<(u64, [u8; 4])>, Vec<(u64, [u8; 4])>) = w.iter().copied().partition(|(a, _)| a % 64 <= 60);
+    let mut olds = vec![0u32; live.len()];
+    let mut n = 0;
+    unsafe {
+        while n < live.len() && VirtualProtect(live[n].0 as *const _, 4, PAGE_EXECUTE_READWRITE, &mut olds[n]) != 0 {
+            n += 1;
+        }
+        if n == live.len() {
+            for &(a, b) in &live {
+                (a as *mut u32).write_unaligned(u32::from_le_bytes(b));
+                FlushInstructionCache(GetCurrentProcess(), a as *const _, 4);
+            }
+        }
+        let mut old = 0;
+        for (&(a, _), &o) in live.iter().zip(olds.iter()).take(n).rev() {
+            VirtualProtect(a as *const _, 4, o, &mut old);
+        }
+        if n < live.len() {
+            return false;
+        }
+        rest.is_empty() || write_codes(&rest.iter().map(|(a, b)| (*a, &b[..])).collect::<Vec<_>>())
+    }
+}
+
+pub unsafe fn write_codes(w: &[(u64, &[u8])]) -> bool {
+    let Some(&(at, _)) = w.first() else { return true };
+    let _one = PAUSING.lock().unwrap_or_else(|e| e.into_inner());
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, CONTEXT_CONTROL_AMD64, GetThreadContext};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
     use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT, THREAD_SUSPEND_RESUME};
-    let len = b.len() as u64;
+    let mut olds = vec![0u32; w.len()];
     for _ in 0..100 {
         let mut ids = Vec::with_capacity(256);
         unsafe {
@@ -322,22 +420,28 @@ pub(crate) unsafe fn write_code(at: u64, b: &[u8]) -> bool {
                 struct Ctx(CONTEXT);
                 let mut c: Ctx = std::mem::zeroed();
                 c.0.ContextFlags = CONTEXT_CONTROL_AMD64;
-                if GetThreadContext(h, &mut c.0) != 0 && c.0.Rip > at && c.0.Rip < at + len {
+                if GetThreadContext(h, &mut c.0) != 0 && w.iter().any(|&(a, b)| c.0.Rip > a && c.0.Rip < a + b.len() as u64) {
                     inside = true;
                     break;
                 }
             }
             if !inside {
-                let mut old = 0;
-                done = Some(VirtualProtect(at as *const _, len as usize, PAGE_EXECUTE_READWRITE, &mut old) != 0);
-                if done == Some(true) {
-                    if len == 8 && at % 8 == 0 {
-                        (*(at as *const AtomicU64)).store(u64::from_le_bytes(b.try_into().unwrap_or_default()), Ordering::SeqCst);
+                let mut n = 0;
+                while n < w.len() && VirtualProtect(w[n].0 as *const _, w[n].1.len(), PAGE_EXECUTE_READWRITE, &mut olds[n]) != 0 {
+                    n += 1;
+                }
+                done = Some(n == w.len());
+                for &(a, b) in w.iter().take(n).filter(|_| n == w.len()) {
+                    if b.len() == 8 && a % 8 == 0 {
+                        (*(a as *const AtomicU64)).store(u64::from_le_bytes(b.try_into().unwrap_or_default()), Ordering::SeqCst);
                     } else {
-                        std::ptr::copy_nonoverlapping(b.as_ptr(), at as *mut u8, b.len());
+                        std::ptr::copy_nonoverlapping(b.as_ptr(), a as *mut u8, b.len());
                     }
-                    VirtualProtect(at as *const _, len as usize, old, &mut old);
-                    FlushInstructionCache(GetCurrentProcess(), at as *const _, len as usize);
+                    FlushInstructionCache(GetCurrentProcess(), a as *const _, b.len());
+                }
+                let mut old = 0;
+                for (&(a, b), &o) in w.iter().zip(olds.iter()).take(n).rev() {
+                    VirtualProtect(a as *const _, b.len(), o, &mut old);
                 }
             }
             for &h in &held {
@@ -358,11 +462,11 @@ pub(crate) unsafe fn write_code(at: u64, b: &[u8]) -> bool {
 }
 
 pub fn install(g: &Game) {
-    let site = g.base + SITE;
+    let site = g.base + crate::gd::P_5BB2E760::HIDDEN.u64();
     if patch(site, expect(), trampoline, 1) {
         PATCHED_AT.store(site, Ordering::SeqCst);
     }
-    let entry = g.base + ENTRY;
+    let entry = g.base + crate::gd::P_4E03F911::HIDDEN.u64();
     if patch(entry, entry_expect(), entry_trampoline, 3) {
         ENTRY_AT.store(entry, Ordering::SeqCst);
     }
@@ -486,6 +590,51 @@ mod tests {
 
     #[test]
     #[cfg_attr(gd_withheld, ignore)]
+    fn repair_puts_ours_back() {
+        let _turn = REPAIRS.lock().unwrap_or_else(|e| e.into_inner());
+        let site = page(EXPECT);
+        assert!(patch(site, u64::from_le_bytes(EXPECT), tramp, 2));
+        let ours = at(site);
+        unsafe { (site as *mut [u8; 8]).write(EXPECT) };
+        assert!(repair(&|_| None).iter().any(|r| r.site == site && r.retaken));
+        assert_eq!(at(site), ours);
+        let far = page(EXPECT);
+        let mut j = [0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x83];
+        j[1..5].copy_from_slice(&((far as i64 - (site as i64 + 5)) as i32).to_le_bytes());
+        unsafe { (site as *mut [u8; 8]).write(j) };
+        assert!(repair(&|_| None).iter().any(|r| r.site == site && !r.retaken));
+        assert_eq!(at(site), j);
+        assert!(repair(&|s| (s == site).then_some(false)).iter().any(|r| r.site == site && r.retaken));
+        assert_eq!(at(site), ours);
+        assert!(unsafe { store_code(site, u64::from_le_bytes(EXPECT)) });
+    }
+
+    static REPAIRS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    #[cfg_attr(gd_withheld, ignore)]
+    fn repair_after_the_chained_mod_left() {
+        let _turn = REPAIRS.lock().unwrap_or_else(|e| e.into_inner());
+        let site = page(EXPECT);
+        let theirs = page([0xc3; 8]);
+        let mut b = EXPECT;
+        b[0] = 0xe9;
+        b[1..5].copy_from_slice(&((theirs as i64 - (site as i64 + 5)) as i32).to_le_bytes());
+        unsafe { (site as *mut [u8; 8]).write(b) };
+        assert!(patch(site, u64::from_le_bytes(EXPECT), tramp, 2));
+        unsafe { (site as *mut [u8; 8]).write(EXPECT) };
+        assert!(repair(&|_| None).iter().any(|r| r.site == site && r.retaken));
+        let t = jmp_to(site);
+        assert_eq!(&at(site)[5..], &[0x90, 0x90, 0x83]);
+        let code = unsafe { std::slice::from_raw_parts(t as *const u8, 22) };
+        assert_eq!((&code[1..8], &code[8..14]), (&EXPECT[..7], &[0xff, 0x25, 0, 0, 0, 0][..]));
+        assert_eq!(u64::from_le_bytes(code[14..22].try_into().unwrap()), site + 7);
+        assert!(unsafe { store_code(site, u64::from_le_bytes(EXPECT)) });
+        assert_eq!(at(site), EXPECT);
+    }
+
+    #[test]
+    #[cfg_attr(gd_withheld, ignore)]
     fn chained_through_a_foreign_jump() {
         let site = page(EXPECT);
         let theirs = page([0xc3; 8]);
@@ -585,5 +734,32 @@ mod tests {
         let site = page([0x90; 8]);
         assert!(!patch(site, u64::from_le_bytes(EXPECT), tramp, 2));
         assert_eq!(at(site), [0x90; 8]);
+    }
+
+    #[test]
+    fn write_codes_batch_keeps_protection() {
+        use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, VirtualQuery};
+        let p = page(EXPECT);
+        let mut old = 0;
+        assert_ne!(unsafe { VirtualProtect(p as *const _, 0x1000, PAGE_EXECUTE_READ, &mut old) }, 0);
+        assert!(unsafe { write_codes(&[(p + 1, &[1, 2, 3, 4][..]), (p + 0x40, &[9; 8][..])]) });
+        assert_eq!((at(p), at(p + 0x40)), ([0x56, 1, 2, 3, 4, 0xec, 0x30, 0x83], [9; 8]));
+        let mut mi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        unsafe { VirtualQuery(p as *const _, &mut mi, std::mem::size_of_val(&mi)) };
+        assert_eq!(mi.Protect, PAGE_EXECUTE_READ);
+    }
+
+    #[test]
+    fn write_rel32s_writes_and_keeps_protection() {
+        use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, VirtualQuery};
+        let p = page(EXPECT);
+        let mut old = 0;
+        assert_ne!(unsafe { VirtualProtect(p as *const _, 0x1000, PAGE_EXECUTE_READ, &mut old) }, 0);
+        assert!(unsafe { write_rel32s(&[(p + 1, [1, 2, 3, 4]), (p + 62, [5, 6, 7, 8])]) });
+        assert_eq!(at(p), [0x56, 1, 2, 3, 4, 0xec, 0x30, 0x83]);
+        assert_eq!(unsafe { std::ptr::read_unaligned((p + 62) as *const [u8; 4]) }, [5, 6, 7, 8]);
+        let mut mi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        unsafe { VirtualQuery(p as *const _, &mut mi, std::mem::size_of_val(&mi)) };
+        assert_eq!(mi.Protect, PAGE_EXECUTE_READ);
     }
 }

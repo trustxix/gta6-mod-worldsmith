@@ -12,7 +12,25 @@ pub struct Lang {
 
 include!(concat!(env!("OUT_DIR"), "/lang_data.rs"));
 
+#[cfg(not(test))]
 static CUR: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+static CUR: PerThread = PerThread;
+#[cfg(test)]
+struct PerThread;
+#[cfg(test)]
+impl PerThread {
+    fn load(&self, _: Ordering) -> usize {
+        TEST_CUR.with(Cell::get)
+    }
+    fn store(&self, k: usize, _: Ordering) {
+        TEST_CUR.with(|c| c.set(k));
+    }
+}
+#[cfg(test)]
+thread_local! {
+    static TEST_CUR: Cell<usize> = const { Cell::new(0) };
+}
 
 thread_local! {
     static ENGLISH: Cell<bool> = const { Cell::new(false) };

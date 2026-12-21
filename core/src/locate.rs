@@ -42,6 +42,25 @@ fn pe_identity(base: u64) -> Option<(u32, Option<CodeView>)> {
     Some((size_of_image, None))
 }
 
+fn runs(base: u64) -> bool {
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY};
+    let Some(pe) = read::<u32>(base + 0x3c).map(|o| base + u64::from(o)) else { return false };
+    let (Some(count), Some(opt_size)) = (read::<u16>(pe + 6), read::<u16>(pe + 20)) else { return false };
+    let sections = pe + 24 + u64::from(opt_size);
+    let Some(code) = (0..u64::from(count).min(96))
+        .map(|i| sections + i * 40)
+        .find(|&s| read::<u32>(s + 36).is_some_and(|c| c & 0x2000_0000 != 0))
+        .and_then(|s| read::<u32>(s + 12))
+    else {
+        return false;
+    };
+    let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let got = unsafe { VirtualQuery((base + u64::from(code)) as *const _, &mut mbi, size_of::<MEMORY_BASIC_INFORMATION>()) };
+    got != 0
+        && mbi.State == MEM_COMMIT
+        && mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) != 0
+}
+
 fn identify(base: u64) -> Option<&'static Build> {
     let (size, (guid, age)) = match pe_identity(base)? {
         (size, Some(cv)) => (size, cv),
@@ -60,6 +79,7 @@ fn check(base: u64) -> Result<usize, &'static str> {
     }
     for &(name, probes) in SIGNATURES {
         for &(rva, pat, mask) in probes {
+            let rva = rva.u32();
             let ok = read_bytes(base + u64::from(rva), pat.len())
                 .is_some_and(|got| got.iter().zip(pat).zip(mask).enumerate().all(|(i, ((g, p), m))| (g ^ p ^ crate::gd::probe_key(rva, i)) & m == 0));
             if !ok {
@@ -135,6 +155,20 @@ fn regions() -> Vec<u64> {
     out
 }
 
+fn mapped_name(base: u64) -> String {
+    let mut p = [0u16; 1024];
+    let n = unsafe { windows_sys::Win32::System::ProcessStatus::K32GetMappedFileNameW(GetCurrentProcess(), base as _, p.as_mut_ptr(), p.len() as u32) } as usize;
+    String::from_utf16_lossy(&p[..n.min(p.len())]).rsplit('\\').next().unwrap_or("").to_string()
+}
+
+pub fn report_copies() {
+    for base in regions() {
+        if pe_identity(base).is_some() && !runs(base) && identify(base).is_some() {
+            crate::conflicts::report(crate::conflicts::Kind::ImageCopy, &mapped_name(base));
+        }
+    }
+}
+
 pub fn find_game() -> Option<Game> {
     static PATCHED: OnceLock<Game> = OnceLock::new();
     if let Some(g) = PATCHED.get() {
@@ -143,6 +177,12 @@ pub fn find_game() -> Option<Game> {
     let mut unknown = Vec::new();
     for base in modules().into_iter().chain(regions()) {
         let Some((size, cv)) = pe_identity(base) else { continue };
+        if !runs(base) {
+            if identify(base).is_some() {
+                crate::conflicts::report(crate::conflicts::Kind::ImageCopy, &mapped_name(base));
+            }
+            continue;
+        }
         if !forced_unknown() && let Some(build) = identify(base) {
             return Some(Game { base, build });
         }
@@ -173,8 +213,8 @@ mod tests {
         let Some(base) = mapped_exe() else { return };
         assert_eq!(super::identify(base).map(|b| b.name), Some("1.0.2.1"));
         assert_eq!(super::identify(base + 0x1_0000).map(|b| b.name), None);
-        let g = super::find_game().expect("find_game");
-        assert_eq!(super::identify(g.base).map(|b| b.name), Some("1.0.2.1"));
+        assert!(!super::runs(base));
+        assert!(super::find_game().is_none());
     }
 
     #[test]
@@ -206,6 +246,7 @@ mod tests {
         assert_eq!(super::patched(cbase, size_now, cv).map(|g| g.base), Some(cbase));
         let &(name, probes) = super::SIGNATURES.last().unwrap();
         let (rva, pat, mask) = probes[0];
+        let rva = rva.u32();
         let i = mask.iter().position(|&m| m == 0xff).unwrap();
         unsafe { *copy.add(rva as usize + i) = !(pat[i] ^ crate::gd::probe_key(rva, i)) };
         assert_eq!(super::check(cbase), Err(name));

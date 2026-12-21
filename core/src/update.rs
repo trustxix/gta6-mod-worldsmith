@@ -11,7 +11,7 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 static NEWER: Mutex<Option<String>> = Mutex::new(None);
 static THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
 
-fn spawn(f: impl FnOnce() + Send + 'static) {
+pub(crate) fn spawn(f: impl FnOnce() + Send + 'static) {
     let mut t = THREADS.lock().unwrap();
     t.retain(|h| !h.is_finished());
     t.push(std::thread::spawn(f));

@@ -13,7 +13,6 @@ const WEAPON_INFO_FIND: (u64, [u8; 8]) = (crate::gd::WEAPON_INFO_FIND, crate::gd
 const NAME_LABEL: (u64, [u8; 8]) = (crate::gd::NAME_LABEL, crate::gd::NAME_LABEL_CODE);
 const TEXT_GET_STRING: (u64, [u8; 8]) = (crate::gd::TEXT_GET_STRING, crate::gd::TEXT_GET_STRING_CODE);
 const INVENTORY_GET: (u64, [u8; 8]) = (crate::gd::INVENTORY_GET, crate::gd::INVENTORY_GET_CODE);
-const P_F8515961: u64 = crate::gd::P_F8515961;
 const SPREAD_ORIG: [u8; 5] = [0xe8, 0xf3, 0x73, 0x76, 0xfe];
 const SPREAD_ZERO: [u8; 5] = [0xc5, 0xf8, 0x57, 0xc0, 0x90];
 
@@ -38,6 +37,9 @@ pub const KINDS: [(&[u32], &str); 14] = [
     (&[], "Other"),
 ];
 
+pub const GUNS: std::ops::Range<usize> = 0..8;
+pub const MELEE: usize = 10;
+
 fn kind_of_class(class: &str, name: &str) -> usize {
     let k = match (class, name) {
         ("pistol", _) | ("special", "flaregun") => "Pistols",
@@ -60,6 +62,10 @@ fn kind_of_class(class: &str, name: &str) -> usize {
 
 pub fn kind_of(group: u32) -> usize {
     KINDS.iter().position(|k| k.0.contains(&group)).unwrap_or(KINDS.len() - 1)
+}
+
+pub fn is_melee(g: &Game, w: u32) -> bool {
+    list(g).iter().any(|x| x.hash == w && x.kind == MELEE)
 }
 
 #[derive(Clone)]
@@ -139,8 +145,6 @@ pub fn list(g: &Game) -> Vec<Weapon> {
     v
 }
 
-const P_CD1B99FA: u64 = crate::gd::P_CD1B99FA;
-const P_43505438: u64 = crate::gd::P_43505438;
 const DEF_POOL: u64 = crate::gd::ITEM_DEF_POOL;
 
 #[derive(Clone)]
@@ -175,7 +179,7 @@ fn preset_names() -> std::collections::HashMap<u32, String> {
 pub fn variants(g: &Game) -> Vec<Variant> {
     let b = g.base;
     let ptr = |a: u64| read::<u64>(a).filter(|&v| crate::mem::ptr_ok(v));
-    let Some(store) = ptr(b + P_CD1B99FA).filter(|&s| read::<u64>(s) == Some(b + P_43505438)) else {
+    let Some(store) = ptr(b + crate::gd::P_CD1B99FA::HIDDEN.u64()).filter(|&s| read::<u64>(s) == Some(b + crate::gd::P_43505438::HIDDEN.u64())) else {
         log!("weapons: preset store not as expected");
         return Vec::new();
     };
@@ -493,7 +497,7 @@ pub fn toggle_wear() -> String {
 pub static NO_SPREAD: AtomicBool = AtomicBool::new(false);
 
 fn patch_spread(b: u64, on: bool) -> bool {
-    let at = b + P_F8515961;
+    let at = b + crate::gd::P_F8515961::HIDDEN.u64();
     let Some(now) = read::<u64>(at) else { return false };
     let mut bytes = now.to_le_bytes();
     let (from, to) = if on { (SPREAD_ORIG, SPREAD_ZERO) } else { (SPREAD_ZERO, SPREAD_ORIG) };
@@ -859,6 +863,12 @@ pub fn from_settings(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gun_and_melee_kinds() {
+        assert_eq!((KINDS[GUNS.start].1, KINDS[GUNS.end - 1].1, KINDS[GUNS.end].1), ("Pistols", "Launchers", "Thrown"));
+        assert_eq!(KINDS[MELEE].1, "Melee");
+    }
 
     #[test]
     fn settings_round_trip() {

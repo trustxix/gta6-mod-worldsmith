@@ -26,7 +26,7 @@ pub fn wait_world(g: &Game, max: std::time::Duration) -> Result<[f32; 3], String
     let hooked = false;
     loop {
         let loading = false;
-        let at = player_ped(g).ok().and_then(world_position).filter(|p| *p != [0.0, 0.0, 1.0] && p[0] != 0.0);
+        let at = placed(g);
         if !loading && at.is_some() && crate::scriptthread::cmd(crate::gd::IS_SCREEN_FADED_IN, &[]).is_some_and(|r| r[0] as u8 != 0) {
             return Ok(at.unwrap_or_default());
         }
@@ -40,6 +40,10 @@ pub fn wait_world(g: &Game, max: std::time::Duration) -> Result<[f32; 3], String
             return Err("the core is stopping".into());
         }
     }
+}
+
+pub fn placed(g: &Game) -> Option<[f32; 3]> {
+    player_ped(g).ok().and_then(world_position).filter(|p| *p != [0.0, 0.0, 1.0] && p[0] != 0.0)
 }
 
 pub fn player_ped(g: &Game) -> Result<u64, String> {
@@ -144,10 +148,10 @@ pub fn snapshot(g: &Game, prev: Option<&[u8]>) -> Option<Vec<u8>> {
     Some(now)
 }
 
-const P_277CB77A: u64 = crate::gd::P_277CB77A;
+fn p_277cb77a() -> u64 { crate::gd::P_277CB77A::HIDDEN.u64() }
 
 pub fn dump_descs(g: &Game) {
-    let Some(pool) = read::<u64>(g.base + P_277CB77A).filter(|&p| ptr_ok(p)) else {
+    let Some(pool) = read::<u64>(g.base + p_277cb77a()).filter(|&p| ptr_ok(p)) else {
         log!("F6: desc pool global unreadable");
         return;
     };

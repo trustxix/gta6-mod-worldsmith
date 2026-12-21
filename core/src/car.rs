@@ -90,3 +90,14 @@ pub fn hazards() -> String {
 const SET_VEHICLE_ON_GROUND_PROPERLY: u64 = crate::gd::SET_VEHICLE_ON_GROUND_PROPERLY;
 
 const CLEAR_PED_TASKS: u64 = crate::gd::CLEAR_PED_TASKS;
+const SET_DRIVE_TASK_DRIVING_STYLE: u64 = crate::gd::SET_DRIVE_TASK_DRIVING_STYLE;
+pub static AUTOPILOT_MPS: crate::values::F32 = crate::values::F32::new(30.0);
+pub static AUTOPILOT_PRESET: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn style_to_settings() -> String {
+    format!("autopilot_style={}\n", AUTOPILOT_PRESET.load(Ordering::Relaxed))
+}
+
+pub fn style_from_settings(v: Option<&str>) {
+    AUTOPILOT_PRESET.store(v.and_then(|v| v.parse::<u8>().ok()).filter(|&k| k < 3).unwrap_or(0), Ordering::Relaxed);
+}

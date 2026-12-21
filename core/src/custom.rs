@@ -93,7 +93,7 @@ fn catalog(g: &Game) -> &'static HashMap<u32, Vec<u32>> {
     static C: OnceLock<HashMap<u32, Vec<u32>>> = OnceLock::new();
     C.get_or_init(|| {
         let mut m: HashMap<u32, Vec<u32>> = HashMap::new();
-        for (&it, &sl) in crate::spawn::item_slots(g) {
+        for (&it, &sl) in crate::spawn::item_slots(g).iter() {
             m.entry(sl).or_default().push(it);
         }
         m.values_mut().for_each(|v| v.sort_unstable());

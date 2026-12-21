@@ -22,16 +22,16 @@ enum Only {
 
 const WANT: u64 = 0x88;
 
-const SOURCES: &[(Event, u64, fn() -> u64, usize, Option<Only>)] = &[
-    (Event::InventoryChanged, crate::gd::INV_SUBMIT_TXN, || u64::from_le_bytes(crate::gd::INV_SUBMIT_TXN_CODE), 7, None),
-    (Event::VehicleCreated, crate::gd::P_B1EE47B3, || crate::gd::P_AF9CBDE7::HIDDEN.u64(), 8, None),
-    (Event::VehicleChanged, crate::gd::P_6CE49007, || crate::gd::P_3CFBE3E3::HIDDEN.u64(), 5, Some(Only::Edx(5))),
-    (Event::PlayerShot, crate::gd::P_DEDA3FD8, || crate::gd::P_F63816B4::HIDDEN.u64(), 7, None),
-    (Event::BodyParam, crate::gd::SET_FLOAT_PARAM, || u64::from_le_bytes(crate::gd::SET_FLOAT_PARAM_CODE), 8, None),
-    (Event::MissionFailed, crate::gd::MISSION_FAIL_STATS, || u64::from_le_bytes(crate::gd::MISSION_FAIL_STATS_CODE), 5, None),
+const SOURCES: &[(Event, fn() -> u64, fn() -> u64, usize, Option<Only>)] = &[
+    (Event::InventoryChanged, || crate::gd::INV_SUBMIT_TXN, || u64::from_le_bytes(crate::gd::INV_SUBMIT_TXN_CODE), 7, None),
+    (Event::VehicleCreated, || crate::gd::P_B1EE47B3::HIDDEN.u64(), || crate::gd::P_AF9CBDE7::HIDDEN.u64(), 8, None),
+    (Event::VehicleChanged, || crate::gd::P_6CE49007::HIDDEN.u64(), || crate::gd::P_3CFBE3E3::HIDDEN.u64(), 5, Some(Only::Edx(5))),
+    (Event::PlayerShot, || crate::gd::P_DEDA3FD8::HIDDEN.u64(), || crate::gd::P_F63816B4::HIDDEN.u64(), 7, None),
+    (Event::BodyParam, || crate::gd::SET_FLOAT_PARAM, || u64::from_le_bytes(crate::gd::SET_FLOAT_PARAM_CODE), 8, None),
+    (Event::MissionFailed, || crate::gd::MISSION_FAIL_STATS, || u64::from_le_bytes(crate::gd::MISSION_FAIL_STATS_CODE), 5, None),
 ];
 
-const OURS: &[(Event, u64, fn() -> u64, usize, Option<Only>)] = &[];
+const OURS: &[(Event, fn() -> u64, fn() -> u64, usize, Option<Only>)] = &[];
 
 type Listener = fn(&Game);
 
@@ -48,6 +48,19 @@ static HOOKS: Mutex<Vec<Hook>> = Mutex::new(Vec::new());
 static FIRED: Mutex<Vec<(Event, u64)>> = Mutex::new(Vec::new());
 static RANG: std::sync::Condvar = std::sync::Condvar::new();
 
+fn heard(hooks: &[Hook], event: Event) -> bool {
+    hooks.iter().any(|h| h.event == event)
+}
+
+fn route(event: Event) -> bool {
+    let _ = event;
+    false
+}
+
+pub fn by_name(name: &str) -> Option<Event> {
+    SOURCES.iter().chain(OURS).map(|s| s.0).find(|e| format!("{e:?}") == name)
+}
+
 pub fn hook(g: &Game, event: Event) -> bool {
     if !crate::gd::here() {
         return false;
@@ -55,6 +68,9 @@ pub fn hook(g: &Game, event: Event) -> bool {
     let mut hooks = HOOKS.lock().unwrap();
     if let Some(h) = hooks.iter_mut().find(|h| h.event == event) {
         h.waits = true;
+        return true;
+    }
+    if heard(&hooks, event) || route(event) {
         return true;
     }
     match install(g, event) {
@@ -90,7 +106,7 @@ pub fn mark_dispatcher() {
 }
 
 pub fn wait(event: Event, since: u64, max: std::time::Duration) -> Option<bool> {
-    if !HOOKS.lock().unwrap().iter().any(|h| h.event == event) {
+    if !heard(&HOOKS.lock().unwrap(), event) {
         return None;
     }
     if DISPATCHER.get() || !DISPATCHING.load(std::sync::atomic::Ordering::SeqCst) {
@@ -126,7 +142,7 @@ pub fn on(g: &Game, event: Event, f: Listener) {
     }
     LISTENERS.lock().unwrap().push((event, f));
     let mut hooks = HOOKS.lock().unwrap();
-    if !hooks.iter().any(|h| h.event == event) {
+    if !heard(&hooks, event) && !route(event) {
         if let Some(h) = install(g, event) {
             crate::dlog!("events: {event:?} hooked at {:#x}", h.site - g.base);
             hooks.push(h);
@@ -156,7 +172,7 @@ pub fn off(event: Event, f: Listener) {
 fn install(g: &Game, event: Event) -> Option<Hook> {
     let &(_, rva, expect, cover, only) = SOURCES.iter().chain(OURS).find(|s| s.0 == event)?;
     let expect = expect();
-    let site = g.base + rva;
+    let site = g.base + rva();
     let mut flag = 0;
     let ok = crate::vmhook::patch_with(site, expect, |t, back| {
         flag = t + 0x80;
@@ -195,12 +211,16 @@ static PENDING: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 
 fn take() {
     let fired: Vec<Event> = HOOKS.lock().unwrap().iter().filter(|h| unsafe { std::ptr::replace(h.flag as *mut u8, 0) } != 0).map(|h| h.event).collect();
+    mark(&fired);
+}
+
+pub fn mark(fired: &[Event]) {
     if fired.is_empty() {
         return;
     }
     {
         let mut f = FIRED.lock().unwrap();
-        for &e in &fired {
+        for &e in fired {
             match f.iter_mut().find(|x| x.0 == e) {
                 Some(x) => x.1 += 1,
                 None => f.push((e, 1)),
@@ -208,7 +228,7 @@ fn take() {
         }
     }
     let mut p = PENDING.lock().unwrap();
-    for e in fired {
+    for &e in fired {
         if !p.contains(&e) {
             p.push(e);
         }

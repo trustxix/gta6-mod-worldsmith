@@ -99,9 +99,9 @@ static ORIG: [u8; 25] = [
 static PAYLOAD: [u8; 22] = [0x19, 0xB7, 0x1A, 0x90, 0xDD, 0x0B, 0xF6, 0xC2, 0xD5, 0x0B, 0x5E, 0x67, 0xB1, 0xB3, 0x85, 0x1D, 0xA7, 0x7C, 0xC1, 0x69, 0x19, 0x65];
 const ARM: u8 = 0xE0;
 
-fn module_code(g: &crate::locate::Game, hash: u32) -> Option<(u64, usize)> {
-    let n = read::<u16>(g.base + SCRIPT_THREAD_COUNT)? as u64;
-    let table = read::<u64>(g.base + SCRIPT_THREADS).filter(|&t| crate::mem::ptr_ok(t))?;
+fn module_code(base: u64, hash: u32) -> Option<(u64, usize)> {
+    let n = read::<u16>(base + SCRIPT_THREAD_COUNT)? as u64;
+    let table = read::<u64>(base + SCRIPT_THREADS).filter(|&t| crate::mem::ptr_ok(t))?;
     let mut progs: Vec<u64> = Vec::new();
     for i in 0..n.min(1024) {
         let Some(p) = read::<u64>(table + 8 * i).filter(|&p| crate::mem::ptr_ok(p)) else { continue };
@@ -137,12 +137,13 @@ fn frames(n: usize) {
     }
 }
 
-fn write(at: u64, bytes: &'static [u8]) {
+fn write(at: u64, bytes: &[u8]) {
+    let bytes = bytes.to_vec();
     crate::gamethread::call(move || unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) });
 }
 
 pub fn skip_mission(g: &crate::locate::Game) -> String {
-    let Some((code, _)) = module_code(g, CONTROLLER) else { return tr("No active mission to skip").into() };
+    let Some((code, _)) = module_code(g.base, CONTROLLER) else { return tr("No active mission to skip").into() };
     let at = code + JCC as u64;
     if crate::mem::read_bytes(at, ORIG.len()).as_deref() != Some(&ORIG[..]) {
         log!("mission: skip refused, controller bytes at {at:#x} are not the expected ones");
@@ -152,10 +153,10 @@ pub fn skip_mission(g: &crate::locate::Game) -> String {
     write(at + 2, &[ARM]);
     log!("mission: skip armed at {at:#x}");
     frames(5);
-    if module_code(g, CONTROLLER).is_some_and(|c| c.0 == code) {
+    if module_code(g.base, CONTROLLER).is_some_and(|c| c.0 == code) {
         write(at + 2, &ORIG[2..3]);
         frames(2);
-        if module_code(g, CONTROLLER).is_some_and(|c| c.0 == code) {
+        if module_code(g.base, CONTROLLER).is_some_and(|c| c.0 == code) {
             write(at + 3, &ORIG[3..]);
         }
     }

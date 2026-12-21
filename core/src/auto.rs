@@ -15,8 +15,7 @@ pub const WANTED: usize = 3;
 pub const PARK_TWIN: usize = 5;
 #[allow(dead_code)]
 pub const RESTRIP: usize = 6;
-const DEV_ROW: &str = "";
-pub const NAMES: [&str; 7] = ["Locked car", "Advanced tracker in this car", "Car on its side", "Clear wanted level and heat", DEV_ROW, "Old active car back to a garage", "Clothes stay off"];
+pub const NAMES: [&str; 7] = ["Locked car", "Advanced tracker in this car", "Car on its side", "Clear wanted level and heat", "", "Old active car back to a garage", "Clothes stay off"];
 
 static OFF: AtomicU32 = AtomicU32::new(0);
 

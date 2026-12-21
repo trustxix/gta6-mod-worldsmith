@@ -11,15 +11,15 @@ const SET_TIME_SCALE: u64 = crate::gd::SET_TIME_SCALE;
 static HELD: AtomicBool = AtomicBool::new(false);
 static STOP_WANTED: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
-const P_A98ED3C3: u64 = crate::gd::P_A98ED3C3;
-const P_5DD00ED1: u64 = crate::gd::P_5DD00ED1;
-const P_07E28E42: u64 = crate::gd::P_07E28E42;
+fn p_a98ed3c3() -> u64 { crate::gd::P_A98ED3C3::HIDDEN.u64() }
+fn p_5dd00ed1() -> u64 { crate::gd::P_5DD00ED1::HIDDEN.u64() }
+fn p_07e28e42() -> u64 { crate::gd::P_07E28E42::HIDDEN.u64() }
 const UNPAUSE_THREADS: u64 = crate::gd::UNPAUSE_THREADS;
-const P_2DA8360A: u64 = crate::gd::P_2DA8360A;
+fn p_2da8360a() -> u64 { crate::gd::P_2DA8360A::HIDDEN.u64() }
 const CAMERA: u64 = crate::gd::CAMERA;
 static FLIGHT: std::sync::Mutex<Option<([f32; 3], u32, std::time::Instant)>> = std::sync::Mutex::new(None);
 const FLY: f32 = 3.0;
-const SITE: u64 = crate::gd::P_13B52AA3;
+fn site() -> u64 { crate::gd::P_13B52AA3::HIDDEN.u64() }
 fn site_code() -> [u8; 8] {
     crate::gd::P_D7B75F65::HIDDEN.get()
 }
@@ -43,7 +43,7 @@ fn stub(back: u64) -> Vec<u8> {
 fn place(at: Option<[f32; 3]>) {
     let mut page = PAGE.load(Ordering::SeqCst);
     if page == 0 && at.is_some() {
-        let ok = crate::vmhook::patch_with(base() + SITE, u64::from_le_bytes(site_code()), |t, back| {
+        let ok = crate::vmhook::patch_with(base() + site(), u64::from_le_bytes(site_code()), |t, back| {
             page = t;
             stub(back)
         }, 3);
@@ -68,7 +68,7 @@ fn base() -> u64 {
 }
 
 fn cam_state() -> Option<*mut u32> {
-    crate::mem::read::<u64>(base() + P_2DA8360A).filter(|&p| p != 0 && crate::mem::read::<u32>(p).is_some()).map(|p| p as *mut u32)
+    crate::mem::read::<u64>(base() + p_2da8360a()).filter(|&p| p != 0 && crate::mem::read::<u32>(p).is_some()).map(|p| p as *mut u32)
 }
 
 fn camera_at() -> Option<[f32; 3]> {
@@ -89,8 +89,8 @@ fn stop_on() {
     };
     {
         let was = unsafe { state.read_volatile() };
-        game(P_A98ED3C3, 0);
-        game(P_07E28E42, 0);
+        game(p_a98ed3c3(), 0);
+        game(p_07e28e42(), 0);
         *FLIGHT.lock().unwrap() = Some((at, was, std::time::Instant::now()));
     }
     STOPPED.store(true, Ordering::Relaxed);
@@ -107,7 +107,7 @@ fn stop_off() {
         {
             unsafe { state.write_volatile(was) };
         }
-        game(P_5DD00ED1, 0);
+        game(p_5dd00ed1(), 0);
     }
     game(UNPAUSE_THREADS, 0);
 }
@@ -214,7 +214,7 @@ pub fn remove() {
         }
     }
     if PAGE.swap(0, Ordering::SeqCst) != 0 {
-        unsafe { crate::vmhook::store_code(base() + SITE, u64::from_le_bytes(site_code())) };
+        unsafe { crate::vmhook::store_code(base() + site(), u64::from_le_bytes(site_code())) };
     }
 }
 

@@ -26,6 +26,8 @@ pub fn switch_lines() -> String {
 }
 
 pub static PAD_OPEN: AtomicU32 = AtomicU32::new(PAD_RB | PAD_DPAD_LEFT);
+pub static KEY_PRONE: AtomicU16 = AtomicU16::new(0);
+pub static PAD_PRONE: AtomicU32 = AtomicU32::new(0);
 
 fn pad_used(_: u32) -> bool {
     false
@@ -49,7 +51,7 @@ pub fn open_label(k: usize) -> String {
 }
 
 pub fn open_free(mask: u32) -> bool {
-    mask != PAD_FP.load(Ordering::Relaxed) && mask != PAD_ACT.load(Ordering::Relaxed) && !pad_used(mask)
+    mask != PAD_FP.load(Ordering::Relaxed) && mask != PAD_ACT.load(Ordering::Relaxed) && mask != PAD_PRONE.load(Ordering::Relaxed) && !pad_used(mask)
 }
 
 pub fn step_open(fwd: bool) -> String {
@@ -88,7 +90,7 @@ fn step(m: &AtomicU32, other: &AtomicU32, fwd: bool) -> String {
     let mut k = choice(m);
     loop {
         k = (k + if fwd { 1 } else { n - 1 }) % n;
-        if k == 0 || PAD_CHOICES[k].0 != other.load(Ordering::Relaxed) && PAD_CHOICES[k].0 != PAD_OPEN.load(Ordering::Relaxed) && !pad_used(PAD_CHOICES[k].0) {
+        if k == 0 || PAD_CHOICES[k].0 != other.load(Ordering::Relaxed) && PAD_CHOICES[k].0 != PAD_OPEN.load(Ordering::Relaxed) && PAD_CHOICES[k].0 != PAD_PRONE.load(Ordering::Relaxed) && !pad_used(PAD_CHOICES[k].0) {
             break;
         }
     }
@@ -98,6 +100,39 @@ fn step(m: &AtomicU32, other: &AtomicU32, fwd: bool) -> String {
 
 pub fn step_pad(fwd: bool) -> String {
     step(&PAD_FP, &PAD_ACT, fwd)
+}
+
+pub const PRONE_CHOICES: [(u32, &str, &str); 7] = [
+    PAD_CHOICES[0], PAD_CHOICES[1], PAD_CHOICES[2], PAD_CHOICES[3], PAD_CHOICES[4], PAD_CHOICES[5],
+    (PAD_A | PAD_L3, "A", "L3"),
+];
+
+pub fn prone_choice() -> usize {
+    let m = PAD_PRONE.load(Ordering::Relaxed);
+    PRONE_CHOICES.iter().position(|c| c.0 == m).unwrap_or(0)
+}
+
+pub fn step_prone(fwd: bool) -> String {
+    let n = PRONE_CHOICES.len();
+    let mut k = prone_choice();
+    loop {
+        k = (k + if fwd { 1 } else { n - 1 }) % n;
+        let m = PRONE_CHOICES[k].0;
+        if k == 0 || ![PAD_FP.load(Ordering::Relaxed), PAD_ACT.load(Ordering::Relaxed), PAD_OPEN.load(Ordering::Relaxed)].contains(&m) && !pad_used(m) {
+            break;
+        }
+    }
+    PAD_PRONE.store(PRONE_CHOICES[k].0, Ordering::Relaxed);
+    prone_label(k)
+}
+
+pub fn prone_label(k: usize) -> String {
+    let (_, a, b) = PRONE_CHOICES[k];
+    if b.is_empty() { crate::lang::tr(a).to_string() } else { format!("{a} + {}", if b.starts_with("D-pad") { crate::lang::tr(b) } else { b }) }
+}
+
+pub fn prone_down() -> bool {
+    !crate::padmenu::active() && pad_held(PAD_PRONE.load(Ordering::Relaxed))
 }
 
 pub fn pad_label(k: usize) -> String {
@@ -173,7 +208,7 @@ pub(crate) fn pad_held(mask: u32) -> bool {
 
 pub(crate) fn pad_wanted() -> bool {
     let quick = 0;
-    PAD_OPEN.load(Ordering::Relaxed) | PAD_FP.load(Ordering::Relaxed) | PAD_ACT.load(Ordering::Relaxed) | quick != 0 || crate::padmenu::active()
+    PAD_OPEN.load(Ordering::Relaxed) | PAD_FP.load(Ordering::Relaxed) | PAD_ACT.load(Ordering::Relaxed) | PAD_PRONE.load(Ordering::Relaxed) | quick != 0 || crate::padmenu::active()
 }
 
 pub fn pad_buttons() -> u32 {

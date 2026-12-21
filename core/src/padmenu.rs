@@ -98,12 +98,12 @@ fn call_target(site: u64) -> Option<u64> {
     (read::<u8>(site)? == 0xe8).then(|| (site + 5).wrapping_add(read::<i32>(site + 1).unwrap_or(0) as i64 as u64))
 }
 
-fn set_call(site: u64, to: u64) -> bool {
+fn set_calls(calls: impl Iterator<Item = (u64, u64)>) -> bool {
     if !crate::gd::here() {
         return false;
     }
-    let Ok(rel) = i32::try_from(to as i64 - (site as i64 + 5)) else { return false };
-    unsafe { crate::vmhook::write_code(site + 1, &rel.to_le_bytes()) }
+    let Some(w) = calls.map(|(site, to)| Some((site + 1, i32::try_from(to as i64 - (site as i64 + 5)).ok()?.to_le_bytes()))).collect::<Option<Vec<_>>>() else { return false };
+    unsafe { crate::vmhook::write_rel32s(&w) }
 }
 
 fn push_deadline() {
@@ -137,10 +137,10 @@ fn engage() {
         page = p;
     }
     push_deadline();
-    for (i, (s, _, _)) in SITES.iter().enumerate() {
-        set_call(base + s, page + FIRST + i as u64 * STUB);
-    }
+    let t = Instant::now();
+    set_calls(SITES.iter().enumerate().map(|(i, (s, _, _))| (base + s, page + FIRST + i as u64 * STUB)));
     ENGAGED.store(true, Ordering::Relaxed);
+    log!("pad: input gate in ({} ms)", t.elapsed().as_millis());
 }
 
 fn release() {
@@ -149,11 +149,7 @@ fn release() {
     }
     let (base, page) = (BASE.load(Ordering::Relaxed), PAGE.load(Ordering::Relaxed));
     unsafe { std::ptr::write_volatile(page as *mut u64, 0) };
-    for (i, (s, f, _)) in SITES.iter().enumerate() {
-        if call_target(base + s) == Some(page + FIRST + i as u64 * STUB) {
-            set_call(base + s, base + f);
-        }
-    }
+    set_calls(SITES.iter().enumerate().filter(|(i, (s, _, _))| call_target(base + s) == Some(page + FIRST + *i as u64 * STUB)).map(|(_, (s, f, _))| (base + s, base + f)));
 }
 
 const DISABLE_CONTROL_ACTION: u64 = crate::gd::DISABLE_CONTROL_ACTION;

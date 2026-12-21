@@ -32,6 +32,12 @@ impl Hidden<8> {
     }
 }
 
+impl Hidden<4> {
+    pub fn u32(&self) -> u32 {
+        u32::from_le_bytes(self.get())
+    }
+}
+
 pub fn ok(file: &str) -> bool {
     if MODULES_OFF.is_empty() {
         return true;
@@ -64,6 +70,16 @@ mod tests {
         assert!(!pairs.is_empty());
         for (plain, got) in pairs {
             assert_eq!(plain, &got[..]);
+        }
+    }
+
+    #[test]
+    #[cfg_attr(gd_withheld, ignore)]
+    fn hidden_addrs_unmask() {
+        let pairs = super::hidden_addr_pairs();
+        assert!(!pairs.is_empty());
+        for (got, plain) in pairs {
+            assert_eq!(got, plain);
         }
     }
 

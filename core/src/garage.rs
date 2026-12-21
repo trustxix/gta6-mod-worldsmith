@@ -18,6 +18,21 @@ pub fn joaat(s: &str) -> u32 {
 
 pub(crate) const REASON_ADD: u32 = 0xBC94_03C8;
 
+pub fn create_item(g: &Game, ped: u64, parent: u64, slot: u32, hash: u32) -> Result<(), String> {
+    create_stack(g, ped, parent, slot, hash, 1)
+}
+
+pub fn create_stack(g: &Game, ped: u64, parent: u64, slot: u32, hash: u32, count: i64) -> Result<(), String> {
+    create_as(g, ped, parent, slot, hash, count, REASON_ADD)
+}
+
+pub fn create_as(g: &Game, ped: u64, parent: u64, slot: u32, hash: u32, count: i64, reason: u32) -> Result<(), String> {
+    let Some(guid) = read::<[u64; 2]>(parent + crate::gd::ITEM_GUID) else { return Err(tr("Nothing found").into()) };
+    let id = read::<u32>(ped + crate::gd::ENTITY_ID).unwrap_or(0);
+    let base = g.base;
+    crate::gamethread::call(move || unsafe { add_one(base, id, guid, slot, hash, count, reason) }).unwrap_or_else(|| Err(tr("the game did not answer").into()))
+}
+
 pub fn create_many(g: &Game, ped: u64, parent: u64, items: &[(u32, u32)], reason: u32) -> usize {
     let Some(guid) = read::<[u64; 2]>(parent + crate::gd::ITEM_GUID) else { return 0 };
     let id = read::<u32>(ped + crate::gd::ENTITY_ID).unwrap_or(0);
@@ -182,34 +197,21 @@ fn shown_spots(n: u32) -> std::ops::Range<u32> {
     if n == 1 { 0..1 } else { 1..n }
 }
 
-fn shown(g: &Garage, all: &[Item], heli: bool) -> Vec<u32> {
-    let r: Vec<u32> = shown_spots(g.spots).collect();
-    let _ = (all, heli);
-    r
-}
-
-pub fn heli_item(g: &Game, hash: u32) -> bool {
-    {
-        let _ = (g, hash);
-        false
-    }
-}
-
-pub fn free_spot(all: &[Item], heli: bool) -> Option<(Garage, u32)> {
+pub fn free_spot(all: &[Item]) -> Option<(Garage, u32)> {
     let mut gs = garages(all);
     gs.sort_by_key(|g| g.spots);
     gs.into_iter().find_map(|g| {
-        let spot = shown(&g, all, heli).into_iter().find(|&k| !all.iter().any(|i| i.parent == g.item && spot_of(i.slot) == Some(k)))?;
+        let spot = shown_spots(g.spots).find(|&k| !all.iter().any(|i| i.parent == g.item && spot_of(i.slot) == Some(k)))?;
         Some((g, spot))
     })
 }
 
-pub(crate) fn mark(g: &Game, ped: u64) -> u64 {
+pub fn mark(g: &Game, ped: u64) -> u64 {
     let _ = (g, ped);
     0
 }
 
-pub(crate) fn landed<T>(g: &Game, ped: u64, mut since: u64, max: std::time::Duration, mut look: impl FnMut(&[Item]) -> Option<T>) -> Option<T> {
+pub fn landed<T>(g: &Game, ped: u64, mut since: u64, max: std::time::Duration, mut look: impl FnMut(&[Item]) -> Option<T>) -> Option<T> {
     let end = std::time::Instant::now() + max;
     loop {
         if let Some(x) = look(&items(g, ped)) {
@@ -220,6 +222,77 @@ pub(crate) fn landed<T>(g: &Game, ped: u64, mut since: u64, max: std::time::Dura
             return None;
         }
     }
+}
+
+fn wait_new(g: &Game, ped: u64, since: u64, parent: u64, slot: u32, before: &[Item]) -> Option<u64> {
+    landed(g, ped, since, std::time::Duration::from_secs(3), |now| now.iter().find(|i| i.parent == parent && i.slot == slot && !before.iter().any(|b| b.ptr == i.ptr)).map(|i| i.ptr))
+}
+
+fn rebuild(g: &Game, ped: u64, hash: u32, data: &VehicleData, parent: u64, slot: u32) -> Result<u64, String> {
+    let before = items(g, ped);
+    let since = mark(g, ped);
+    create_item(g, ped, parent, slot, hash)?;
+    let root = wait_new(g, ped, since, parent, slot, &before).ok_or(tr("the car item did not appear"))?;
+    set_item_data(g, ped, root, data)?;
+    Ok(root)
+}
+
+pub fn swap_cars(g: &Game, ped: u64, a: u64, b: u64) -> Result<String, String> {
+    let all = items(g, ped);
+    let (Some(ca), Some(cb)) = (all.iter().find(|i| i.ptr == a).copied(), all.iter().find(|i| i.ptr == b).copied()) else { return Err(tr("Nothing found").into()) };
+    let (Some(pa), Some(pb)) = (place_of(a), place_of(b)) else { return Err(tr("Nothing found").into()) };
+    trade(g, ped, ca, cb, pb, pa)?;
+    Ok("swapped".into())
+}
+
+pub fn model_name(veh: u64) -> Option<String> {
+    let h = read::<u32>(read::<u64>(veh + crate::gd::VEHICLE_MODEL_INFO)? + crate::gd::P_92000FF5)?;
+    vehicle_names().iter().find(|n| joaat(n) == h).cloned()
+}
+
+pub fn vehicle_names() -> &'static [String] {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| crate::props::data_text("vehicles.txt").unwrap_or_default().lines().filter_map(|l| l.split_whitespace().nth(1).map(str::to_string)).collect())
+}
+
+const STOCK_PRESET: u32 = 0xa9a6_5866;
+
+pub(crate) fn add_record(g: &Game, veh: u64, full: bool) -> Option<u32> {
+    let base = g.base;
+    let r = crate::scriptthread::call(move || {
+        let h = crate::scriptthread::handle_of(base, veh);
+        crate::scriptthread::native(crate::gd::_ADD_VEHICLE_TO_STORED_STATES, &[h[0], h[1], u64::from(full)])
+    })??;
+    Some(r[0] as u32).filter(|&k| k != 0)
+}
+
+pub fn make_mine(g: &Game, ped: u64, veh: u64) -> Result<String, String> {
+    let name = model_name(veh).ok_or(tr("unknown model"))?;
+    let all = items(g, ped);
+    let owner = cars(&all)
+        .iter()
+        .filter(|c| read::<u8>(c.ptr + crate::gd::P_CB7D0689).is_some_and(|f| f & 0x08 != 0))
+        .find_map(|c| read::<u32>(c.ptr + crate::gd::P_F0C5D4CD))
+        .ok_or(tr("no active car out: take your active car out once, so the mod knows who you are"))?;
+    let (garage, spot) = free_spot(&all).ok_or(tr("no free garage spot"))?;
+    let (_, key) = park_world_car(g, ped, veh, garage.item, garage.property, joaat(&format!("slotid_vehicle_{spot}")), owner)?;
+    Ok(format!("{name} is yours, as it looks: spot {spot} of garage {:08x} (record {key:08x})", garage.property))
+}
+
+pub fn park_world_car(g: &Game, ped: u64, veh: u64, garage: u64, property: u32, slot: u32, owner: u32) -> Result<(u64, u32), String> {
+    let name = model_name(veh).ok_or(tr("unknown model"))?;
+    let hash = joaat(&format!("vehiclespec_{name}_base_spec_item"));
+    crate::spawn::clear_slot(g, veh, crate::spawn::TRACKER_SLOT);
+    let key = add_record(g, veh, true).ok_or(tr("the game made no record (50 in use?)"))?;
+    let mut d: VehicleData = [0; crate::gd::P_52D5F78D as usize];
+    put(&mut d, crate::gd::P_EC39995F as usize, key);
+    put(&mut d, crate::gd::P_F0C5D4CD as usize, owner);
+    put(&mut d, crate::gd::P_007C04C1 as usize, car_serial(g, veh));
+    put(&mut d, crate::gd::P_9872BA7E as usize, STOCK_PRESET);
+    d[(crate::gd::P_A9AA4805 - crate::gd::P_28BAF20B) as usize] = 1;
+    d[(crate::gd::P_8148CF2A - crate::gd::P_28BAF20B) as usize] = 0x30;
+    put(&mut d, crate::gd::P_D7EB710B as usize, property);
+    Ok((rebuild(g, ped, hash, &d, garage, slot)?, key))
 }
 
 pub fn install(g: &Game) {
@@ -250,11 +323,288 @@ fn park_twin(g: &Game) {
         if out(c) || !twin {
             continue;
         }
-        let Some((garage, spot)) = free_spot(&all, heli_item(g, c.hash)) else { return crate::log!("garage: two active cars, no free spot to park one") };
+        let Some((garage, spot)) = free_spot(&all) else { return crate::log!("garage: two active cars, no free spot to park one") };
         let r = move_car(g, ped, c.ptr, garage.item, spot, garage.property);
         crate::log!("garage: parked the previous active car at spot {spot} of garage {:08x}: {r:?}", garage.property);
         return;
     }
+}
+
+pub fn copy_look(g: &Game, from: u64, to: u64) -> usize {
+    let hashes = look_of(g, from);
+    crate::log!("copy_look: {} items from {from:#x}", hashes.len());
+    crate::spawn::install_items(g, to, &hashes)
+}
+
+fn look_of(g: &Game, veh: u64) -> Vec<u32> {
+    let (base, id) = (g.base, read::<u32>(veh + crate::gd::ENTITY_ID).unwrap_or(0));
+    crate::gamethread::call(move || unsafe {
+        let comp_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + crate::gd::VEHICLE_APPEARANCE_COMPONENT);
+        let comp = comp_of(id);
+        let (n, list) = (read::<u32>(comp + crate::gd::P_7FAD4D1F).unwrap_or(0), read::<u64>(comp + crate::gd::P_66AFD5C9).unwrap_or(0));
+        (0..u64::from(n.min(512))).filter_map(|i| read::<u64>(list + 8 * i).filter(|&d| ptr_ok(d)).and_then(|d| read::<u32>(d + crate::gd::P_9BA502B3))).collect()
+    })
+    .unwrap_or_default()
+}
+
+const OWNED_DECOR: u32 = 0x05c8_8851;
+
+const SERIAL_DECOR: u32 = 0x45ee_bd7d;
+
+fn marker_of(owner: u32) -> Option<u32> {
+    match owner {
+        0x072b_3ff4 => Some(0x0d37_d8c8),
+        0xd058_819f => Some(0xd283_e361),
+        _ => None,
+    }
+}
+
+pub fn attach_marker(g: &Game, owner: u32, veh: u64) -> bool {
+    let Some(m) = marker_of(owner) else { return false };
+    let base = g.base;
+    crate::scriptthread::call(move || {
+        let h = crate::scriptthread::handle_of(base, veh);
+        let r = crate::scriptthread::native(crate::gd::_SET_ENTITY_FOR_CONTENT_LOCATION_SLOT, &[u64::from(m), h[0], h[1]]);
+        for f in [9u64, 7, 8] {
+            crate::scriptthread::native(crate::gd::_CLEAR_STATE_FLAG_OF_CONTENT_LOCATION, &[u64::from(m), f]);
+        }
+        crate::scriptthread::native(crate::gd::_SET_DISCOVERED_CONTENT_LOCATION, &[u64::from(m), 1]);
+        r
+    })
+    .flatten()
+    .is_some()
+}
+
+pub fn hide_marker(owner: u32) -> bool {
+    let Some(m) = marker_of(owner) else { return false };
+    crate::scriptthread::call(move || crate::scriptthread::native(crate::gd::_SET_DISCOVERED_CONTENT_LOCATION, &[u64::from(m), 0])).flatten().is_some()
+}
+
+fn cars_with_serial(g: &Game, serial: u32, keep: u64) -> Vec<u64> {
+    let Some(p) = crate::game::player_ped(g).ok().and_then(crate::game::world_position) else { return Vec::new() };
+    let cars: Vec<u64> = crate::spawn::vehicles_near(g, [p[0], p[1]], 100_000.0).into_iter().filter(|&v| v != keep).collect();
+    let base = g.base;
+    crate::scriptthread::call(move || {
+        cars.into_iter()
+            .filter(|&v| {
+                let h = crate::scriptthread::handle_of(base, v);
+                crate::scriptthread::native(crate::gd::DECOR_EXIST_ON, &[h[0], h[1], u64::from(SERIAL_DECOR)]).is_some_and(|r| r[0] & 0xff != 0)
+                    && crate::scriptthread::native(crate::gd::DECOR_GET_INT, &[h[0], h[1], u64::from(SERIAL_DECOR)]).is_some_and(|r| r[0] as u32 == serial)
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+pub fn send_away(g: &Game, serial: u32, keep: u64) -> usize {
+    let hit = cars_with_serial(g, serial, keep);
+    let base = g.base;
+    let in_old = crate::scriptthread::call({
+        let hit = hit.clone();
+        move || {
+            let ped = crate::scriptthread::native(crate::gd::PLAYER_PED_ID, &[]).unwrap_or_default();
+            hit.iter().any(|&v| {
+                let h = crate::scriptthread::handle_of(base, v);
+                crate::scriptthread::native(crate::gd::IS_PED_IN_VEHICLE, &[ped[0], ped[1], h[0], h[1], 0]).is_some_and(|r| r[0] & 0xff != 0)
+            })
+        }
+    })
+    .unwrap_or(false);
+    if in_old && let Ok(ped) = crate::game::player_ped(g) {
+        use crate::events::{Event::VehicleChanged, count, hook, wait};
+        let since = if hook(g, VehicleChanged) { count(VehicleChanged) } else { u64::MAX };
+        crate::spawn::seat_driver(g, ped, keep);
+        if since != u64::MAX {
+            let _ = wait(VehicleChanged, since, std::time::Duration::from_secs(1));
+        }
+    }
+    for &v in &hit {
+        crate::spawn::delete_one(g, v);
+    }
+    hit.len()
+}
+
+pub fn legitimize(g: &Game, veh: u64, item: u64) -> bool {
+    let (Some(guid), Some(serial), Some(d60), Some(d64), Some(d78), Some(flags)) = (
+        read::<[u8; 16]>(item + crate::gd::ITEM_GUID),
+        read::<u32>(item + crate::gd::P_007C04C1),
+        read::<u32>(item + crate::gd::P_3F80B630),
+        read::<u32>(item + crate::gd::P_3F80936C),
+        read::<u32>(item + crate::gd::P_3F7F0021),
+        read::<u32>(item + crate::gd::P_8148CF2A),
+    ) else {
+        return false;
+    };
+    let base = g.base;
+    let ok = crate::scriptthread::call(move || {
+        let h = crate::scriptthread::handle_of(base, veh);
+        let n = |id: u64, args: &[u64]| crate::scriptthread::native(id, args);
+        let (set_int, set_bool) = (0xAD59_F6F0_1770_B280u64, 0x64E3_C88D_01D9_1B9Fu64);
+        n(set_int, &[h[0], h[1], u64::from(SERIAL_DECOR), u64::from(serial)]);
+        for (d, v) in [(0x7DCD_F36Du32, d60), (0x46AC_052A, d64), (0x8966_D371, d78)] {
+            if v != 0 {
+                n(set_int, &[h[0], h[1], u64::from(d), u64::from(v)]);
+            }
+        }
+        for (bit, d) in [(32u32, OWNED_DECOR), (0x2_0000, 0x0C56_C4CE), (0x4_0000, 0x50B8_B193), (0x8_0000, 0xF150_65F5)] {
+            if flags & bit != 0 {
+                n(set_bool, &[h[0], h[1], u64::from(d), 1]);
+            }
+        }
+        n(set_bool, &[h[0], h[1], 0x2819_DF1C, 1]);
+        n(set_bool, &[h[0], h[1], 0xEFBE_AB71, 0]);
+        n(crate::gd::SET_VEHICLE_IS_WANTED, &[h[0], h[1], 0]);
+        n(crate::gd::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER, &[h[0], h[1], 1])
+    })
+    .is_some_and(|_| link_entity(g, veh, item));
+    let linked = linked_item(g, veh);
+    crate::log!("legitimize {veh:#x} item {item:#x}: ran {ok}, engine link {linked:x?} (want {guid:02x?})");
+    ok && linked == Some(guid)
+}
+
+pub fn link_entity(g: &Game, veh: u64, item: u64) -> bool {
+    let Some(guid) = read::<[u8; 16]>(item + crate::gd::ITEM_GUID) else { return false };
+    let base = g.base;
+    crate::scriptthread::call(move || {
+        let h = crate::scriptthread::handle_of(base, veh);
+        let ped = crate::scriptthread::native(crate::gd::PLAYER_PED_ID, &[]).unwrap_or_default();
+        let inv = crate::scriptthread::native(crate::gd::_INVENTORY_GET_INVENTORY_ID_FROM_PED, &[ped[0], ped[1]]).map_or(u64::MAX, |r| r[0]);
+        let (lo, hi) = (u64::from_le_bytes(guid[..8].try_into().unwrap()), u64::from_le_bytes(guid[8..].try_into().unwrap()));
+        let words = crate::scriptthread::Aligned([(lo >> 32) as u32, lo as u32, (hi >> 32) as u32, hi as u32]);
+        crate::scriptthread::native(crate::gd::_SET_ITEM_FOR_ENTITY, &[inv, h[0], h[1], words.0.as_ptr() as u64])
+    });
+    linked_item(g, veh) == Some(guid)
+}
+
+pub fn linked_item(g: &Game, veh: u64) -> Option<[u8; 16]> {
+    let (base, id) = (g.base, read::<u32>(veh + crate::gd::ENTITY_ID)?);
+    let comp = crate::gamethread::call(move || unsafe {
+        let f: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(base + crate::gd::VEHICLE_ITEM_LINK_COMPONENT);
+        f(id)
+    })?;
+    if comp == 0 {
+        return None;
+    }
+    read::<[u8; 16]>(comp + crate::gd::P_DC81384A).filter(|g| g.iter().any(|&b| b != 0))
+}
+
+pub fn car_serial(g: &Game, veh: u64) -> u32 {
+    let base = g.base;
+    let fresh = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos()) | 1) as u64;
+    crate::scriptthread::call(move || {
+        let h = crate::scriptthread::handle_of(base, veh);
+        let has = crate::scriptthread::native(crate::gd::DECOR_EXIST_ON, &[h[0], h[1], u64::from(SERIAL_DECOR)]).is_some_and(|r| r[0] & 0xff != 0);
+        if has {
+            return crate::scriptthread::native(crate::gd::DECOR_GET_INT, &[h[0], h[1], u64::from(SERIAL_DECOR)]).map(|r| r[0] as u32);
+        }
+        crate::scriptthread::native(crate::gd::DECOR_SET_INT, &[h[0], h[1], u64::from(SERIAL_DECOR), fresh]);
+        Some(fresh as u32)
+    })
+    .flatten()
+    .unwrap_or(fresh as u32)
+}
+
+pub const PERSONAL_STORAGE: u32 = 0x9d96_6c16;
+
+pub(crate) fn character(g: &Game) -> Option<u32> {
+    let _ = g;
+    crate::scriptthread::call(|| {
+        let p = crate::scriptthread::native(crate::gd::GET_PLAYER_INDEX, &[])?;
+        crate::scriptthread::native(crate::gd::_GET_PLAYER_CHARACTER_HASH, &[p[0]]).map(|r| r[0] as u32)
+    })
+    .flatten()
+    .filter(|&c| c == 0x072b_3ff4 || c == 0xd058_819f)
+}
+
+fn car_command(g: &Game, id: u64, veh: u64, key: u32) -> Option<u64> {
+    let base = g.base;
+    let r = crate::scriptthread::call(move || {
+        let h = crate::scriptthread::handle_of(base, veh);
+        crate::scriptthread::native(id, &[h[0], h[1], u64::from(key)])
+    })??;
+    Some(r[0])
+}
+
+pub fn link_record(g: &Game, veh: u64, key: u32) -> bool {
+    car_command(g, crate::gd::_SET_DEPLOYED_WEAPON_AMMO_INDEX, veh, key).is_some_and(|r| r & 0xff != 0)
+}
+
+pub fn apply_record(g: &Game, veh: u64, key: u32) -> bool {
+    car_command(g, crate::gd::_SET_DEPLOYED_WEAPON_AMMO_TYPE, veh, key).is_some_and(|r| r & 0xff != 0)
+}
+
+fn model_hash64(name: &str) -> Option<u64> {
+    crate::props::data_text("vehicles.txt")?.lines().find_map(|l| {
+        let mut f = l.split_whitespace();
+        let h = f.next()?;
+        (f.next()? == name).then(|| u64::from_str_radix(h, 16).ok())?
+    })
+}
+
+pub fn bring_car(g: &Game, ped: u64, root: u64) -> Result<String, String> {
+    let all = items(g, ped);
+    let car = all.iter().find(|i| i.ptr == root).copied().ok_or(tr("Nothing found"))?;
+    let key = read::<u32>(root + crate::gd::P_EC39995F).filter(|&k| k != 0).ok_or(tr("the car has no record yet"))?;
+    let (name, veh) = spawn_owned(g, ped, car.hash)?;
+    let linked = link_record(g, veh, key);
+    let looks = apply_record(g, veh, key);
+    crate::log!("garage: brought {name} {veh:#x}, record {key:08x}: linked {linked}, look {looks}");
+    Ok(format!("{name} brought (record {key:08x}: linked {linked}, look {looks})"))
+}
+
+fn spawn_owned(g: &Game, ped: u64, item_hash: u32) -> Result<(String, u64), String> {
+    let name = vehicle_names().iter().find(|n| joaat(&format!("vehiclespec_{n}_base_spec_item")) == item_hash).ok_or(tr("unknown model"))?.clone();
+    let model = model_hash64(&name).and_then(|h| crate::spawn::model_by_hash(g, h)).ok_or(tr("unknown model"))?;
+    let p = crate::game::world_position(ped).ok_or(tr("no position"))?;
+    let f = {
+        let h = read::<[f32; 2]>(ped + crate::gd::ENTITY_FORWARD).unwrap_or([0.0, 1.0]);
+        let l = (h[0] * h[0] + h[1] * h[1]).sqrt().max(1e-3);
+        [h[0] / l, h[1] / l]
+    };
+    let bottom = crate::spawn::model_info(g, model).and_then(|mi| read::<f32>(mi + crate::gd::P_4F6F5175)).unwrap_or(-0.5);
+    let at = [p[0] + f[0] * 5.0, p[1] + f[1] * 5.0, p[2] - 1.0 - bottom + 0.05];
+    let dir = [-f[1], f[0]];
+    let veh = crate::spawn::spawn_vehicle_real(g, model, at, dir).ok_or(tr("the car could not be made"))?;
+    crate::nap(std::time::Duration::from_millis(1500));
+    crate::spawn::vehicle_to_world(g, veh, at, dir);
+    Ok((name, veh))
+}
+
+pub fn make_item_active(g: &Game, ped: u64, root: u64, veh: u64) -> Result<Option<usize>, String> {
+    let all = items(g, ped);
+    let car = all.iter().find(|i| i.ptr == root).copied().ok_or(tr("Nothing found"))?;
+    let owner = character(g).ok_or(tr("No character is played"))?;
+    let storage = all.iter().find(|i| i.hash == PERSONAL_STORAGE).copied().ok_or(tr("Nothing found"))?;
+    if car.parent == storage.ptr {
+        return Err(tr("that is an active car already").into());
+    }
+    let old = cars(&all).into_iter().find(|c| c.parent == storage.ptr && read::<u32>(c.ptr + crate::gd::P_F0C5D4CD) == Some(owner));
+    let active = Place { out: true, property: 0, owner: Some(owner) };
+    let parked = Place { out: false, property: read::<u32>(root + crate::gd::P_D7EB710B).ok_or(tr("Nothing found"))?, owner: None };
+    let mut gone = None;
+    match old {
+        Some(o) => {
+            let old_serial = read::<u32>(o.ptr + crate::gd::P_007C04C1).ok_or(tr("Nothing found"))?;
+            let item = if garages(&all).iter().any(|gr| gr.item == car.parent) {
+                trade(g, ped, car, o, active, parked)?.0
+            } else {
+                let (garage, spot) = free_spot(&all).ok_or(tr("no free garage spot for the old active car"))?;
+                move_car(g, ped, o.ptr, garage.item, spot, garage.property)?;
+                relocate(g, ped, root, o.parent, o.slot, active)?
+            };
+            legitimize(g, veh, item);
+            gone = Some(send_away(g, old_serial, veh));
+        }
+        None => {
+            let used = |k: u32| all.iter().any(|i| i.parent == storage.ptr && i.slot == joaat(&format!("slotid_vehicle_{k}")));
+            let pref = if owner == 0xd058_819f { 2 } else { 1 };
+            let k = std::iter::once(pref).chain(0..40).find(|&k| !used(k)).ok_or(tr("personal storage is full"))?;
+            let item = relocate(g, ped, root, storage.ptr, joaat(&format!("slotid_vehicle_{k}")), active)?;
+            legitimize(g, veh, item);
+        }
+    }
+    attach_marker(g, owner, veh);
+    Ok(gone)
 }
 
 const REASON_MOVED: u32 = 0xDFAD_CFB3;
@@ -282,7 +632,7 @@ pub fn move_item(g: &Game, ped: u64, item: u64, parent: u64, slot: u32) -> Resul
         req.0[crate::gd::P_C7D67E4C as usize..crate::gd::P_C7D67E4C as usize + 16].copy_from_slice(&to);
         req.0[crate::gd::P_A2B3D335 as usize..crate::gd::P_A2B3D335 as usize + 8].copy_from_slice(&count.to_le_bytes());
         req.0[crate::gd::P_057055AA as usize..crate::gd::P_057055AA as usize + 4].copy_from_slice(&slot.to_le_bytes());
-        let submit: unsafe extern "system" fn(u64, *mut u32, *const Req, u8) = std::mem::transmute(base + crate::gd::P_D32FE53A);
+        let submit: unsafe extern "system" fn(u64, *mut u32, *const Req, u8) = std::mem::transmute(base + crate::gd::P_D32FE53A::HIDDEN.u64());
         let mut txn = 0u32;
         submit(inv, &mut txn, &req, 0);
         let none = read::<u32>(base + crate::gd::INV_NO_TXN).unwrap_or(u32::MAX);
@@ -296,6 +646,10 @@ pub struct Place {
     pub out: bool,
     pub property: u32,
     pub owner: Option<u32>,
+}
+
+fn place_of(item: u64) -> Option<Place> {
+    Some(Place { out: read::<u8>(item + crate::gd::P_CB7D0689)? & 0x08 != 0, property: read(item + crate::gd::P_D7EB710B)?, owner: None })
 }
 
 pub type VehicleData = [u8; crate::gd::P_52D5F78D as usize];
@@ -323,19 +677,19 @@ pub fn set_item_data(g: &Game, ped: u64, item: u64, data: &VehicleData) -> Resul
         #[repr(C, align(16))]
         struct Obj([u8; crate::gd::P_8ED103FB as usize]);
         let mut obj = Obj([0; crate::gd::P_8ED103FB as usize]);
-        obj.0[..8].copy_from_slice(&(base + crate::gd::P_EF44E58E).to_le_bytes());
+        obj.0[..8].copy_from_slice(&(base + crate::gd::P_EF44E58E::HIDDEN.u64()).to_le_bytes());
         obj.0[crate::gd::P_646398D3 as usize..].copy_from_slice(&data);
         #[repr(C, align(16))]
         struct Req([u8; crate::gd::P_251408E3 as usize]);
         let mut req = Req([0; crate::gd::P_251408E3 as usize]);
-        req.0[crate::gd::P_A1EC868A as usize..crate::gd::P_A1EC868A as usize + 8].copy_from_slice(&(base + crate::gd::P_3575905F).to_le_bytes());
+        req.0[crate::gd::P_A1EC868A as usize..crate::gd::P_A1EC868A as usize + 8].copy_from_slice(&(base + crate::gd::P_3575905F::HIDDEN.u64()).to_le_bytes());
         req.0[crate::gd::P_5A782929 as usize..crate::gd::P_5A782929 as usize + 4].copy_from_slice(&0x74b3_1be3u32.to_le_bytes());
         req.0[crate::gd::P_C6DF59F4 as usize..crate::gd::P_C6DF59F4 as usize + 4].copy_from_slice(&0x5fc0_cebbu32.to_le_bytes());
         req.0[crate::gd::P_1DFFE7EE as usize] = 1;
         req.0[crate::gd::P_F297D9BD as usize..crate::gd::P_F297D9BD as usize + 16].copy_from_slice(&key);
         req.0[crate::gd::P_A33FDDEF as usize..crate::gd::P_A33FDDEF as usize + 8].copy_from_slice(&(&obj as *const Obj as u64).to_le_bytes());
         req.0[crate::gd::P_FBE13FF3 as usize..crate::gd::P_FBE13FF3 as usize + 4].copy_from_slice(&hash.to_le_bytes());
-        let submit: unsafe extern "system" fn(u64, *mut u32, *const Req, u8) = std::mem::transmute(base + crate::gd::P_E8E740D0);
+        let submit: unsafe extern "system" fn(u64, *mut u32, *const Req, u8) = std::mem::transmute(base + crate::gd::P_E8E740D0::HIDDEN.u64());
         let mut txn = 0u32;
         submit(inv, &mut txn, &req, 0);
         let none = read::<u32>(base + crate::gd::INV_NO_TXN).unwrap_or(u32::MAX);
@@ -370,6 +724,19 @@ pub fn move_car(g: &Game, ped: u64, root: u64, garage: u64, spot: u32, property:
     relocate(g, ped, root, garage, joaat(&format!("slotid_vehicle_{spot}")), Place { out: false, property, owner: None })
 }
 
+fn parking_slot(all: &[Item]) -> Option<(u64, u32)> {
+    let storage = all.iter().find(|i| i.hash == PERSONAL_STORAGE)?;
+    (3..40).map(|k| joaat(&format!("slotid_vehicle_{k}"))).find(|&s| !all.iter().any(|i| i.parent == storage.ptr && i.slot == s)).map(|s| (storage.ptr, s))
+}
+
+fn trade(g: &Game, ped: u64, a: Item, b: Item, pa: Place, pb: Place) -> Result<(u64, u64), String> {
+    let (tp, ts) = parking_slot(&items(g, ped)).ok_or(tr("personal storage is full"))?;
+    let ka = relocate(g, ped, a.ptr, tp, ts, pa)?;
+    let kb = relocate(g, ped, b.ptr, a.parent, a.slot, pb)?;
+    let ka = relocate(g, ped, ka, b.parent, b.slot, pa)?;
+    Ok((ka, kb))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -389,11 +756,11 @@ mod tests {
             it(5, 0x6b73_f22b, 0, 0), it(6, 0x1111, 5, 0), it(7, joaat("garage_02"), 6, 0),
             it(8, 0x2222, 0, 0), it(9, 0x3333, 8, 0), it(10, joaat("garage_01"), 9, 0),
         ];
-        let (g, spot) = free_spot(&all, false).unwrap();
+        let (g, spot) = free_spot(&all).unwrap();
         assert_eq!((g.item, g.spots, g.property, spot), (10, 1, 0x2222, 0));
         let mut more = all.to_vec();
         more.push(it(11, 0x3a96_d083, 10, s0));
-        let (g, spot) = free_spot(&more, false).unwrap();
+        let (g, spot) = free_spot(&more).unwrap();
         assert_eq!((g.item, spot), (7, 1));
     }
 

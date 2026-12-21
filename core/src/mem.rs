@@ -5,11 +5,13 @@ use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 pub fn read_bytes(at: u64, len: usize) -> Option<Vec<u8>> {
     let mut buf = vec![0u8; len];
+    read_into(at, &mut buf).then_some(buf)
+}
+
+pub fn read_into(at: u64, buf: &mut [u8]) -> bool {
     let mut got = 0usize;
-    let ok = unsafe {
-        ReadProcessMemory(GetCurrentProcess(), at as *const _, buf.as_mut_ptr().cast(), len, &mut got)
-    };
-    (ok != 0 && got == len).then_some(buf)
+    let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), at as *const _, buf.as_mut_ptr().cast(), buf.len(), &mut got) };
+    ok != 0 && got == buf.len()
 }
 
 pub fn read<T: Copy>(at: u64) -> Option<T> {

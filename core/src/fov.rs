@@ -3,7 +3,7 @@
 use crate::lang::tr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-const SITE: u64 = crate::gd::P_E2BB82D8;
+fn site() -> u64 { crate::gd::P_E2BB82D8::HIDDEN.u64() }
 fn site_code() -> [u8; 8] {
     crate::gd::P_6F1BA73E::HIDDEN.get()
 }
@@ -74,7 +74,7 @@ fn hook(base: u64) -> bool {
     if FAILED.load(Ordering::Relaxed) || base == 0 {
         return false;
     }
-    let site = base + SITE;
+    let site = base + site();
     let ok = crate::vmhook::patch_with(site, u64::from_le_bytes(site_code()), |t, back| {
         PAGE.store(t, Ordering::SeqCst);
         stub(back, factor(THIRD))

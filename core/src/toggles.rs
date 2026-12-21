@@ -150,7 +150,6 @@ const EQUIPMENT_NIGHT_VISION: u64 = 0x8655_eac1;
 pub const KEEP_CLEAR: usize = 67;
 pub const BLACKOUT: usize = 68;
 pub const KEEP_WEAPON: usize = 69;
-static HELD_WEAPON: AtomicU32 = AtomicU32::new(0);
 const BLACKOUT_VARS: [(u32, f32); 6] = [(0x11e, 0.0), (0x126, 0.0), (0x11c, 0.0), (0x149, 0.0), (0x279, 100_000.0), (0x27a, 0.0)];
 pub const LOOKS: [(&str, u32); 15] = [
     ("Game", 0),
@@ -204,12 +203,37 @@ static INFO: std::sync::Mutex<Option<(String, Instant, u32)>> = std::sync::Mutex
 const GET_ENTITY_HEADING: u64 = crate::gd::GET_ENTITY_HEADING;
 const GET_CLOCK_HOURS: u64 = crate::gd::GET_CLOCK_HOURS;
 const GET_CLOCK_MINUTES: u64 = crate::gd::GET_CLOCK_MINUTES;
-static TOP_SPEED: AtomicU32 = AtomicU32::new(0);
-static GAME_FIRST_PERSON: AtomicBool = AtomicBool::new(false);
-const GET_VEHICLE_ESTIMATED_MAX_SPEED: u64 = crate::gd::GET_VEHICLE_ESTIMATED_MAX_SPEED;
-const IS_FIRST_PERSON_CAMERA_ACTIVE: u64 = crate::gd::IS_FIRST_PERSON_CAMERA_ACTIVE;
+pub static SPEEDO_UNIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static SPEEDO_CORNER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(3);
+const SPEEDO_UNITS: [&str; 3] = ["km/h", "mph", "km/h + mph"];
+const SPEEDO_CORNERS: [&str; 4] = ["top left", "top right", "bottom left", "bottom right"];
+
+pub fn speedo_unit_label() -> String {
+    format!("{}: {}", tr("Speedometer"), SPEEDO_UNITS[SPEEDO_UNIT.load(Ordering::Relaxed) % 3])
+}
+
+pub fn speedo_corner_label() -> String {
+    format!("{}: {}", tr("Speedometer"), tr(SPEEDO_CORNERS[SPEEDO_CORNER.load(Ordering::Relaxed) % 4]))
+}
+
+pub fn step_speedo(k: usize, fwd: bool) -> String {
+    let (a, n) = if k == 0 { (&SPEEDO_UNIT, 3) } else { (&SPEEDO_CORNER, 4) };
+    a.store((a.load(Ordering::Relaxed) + if fwd { 1 } else { n - 1 }) % n, Ordering::Relaxed);
+    if k == 0 { speedo_unit_label() } else { speedo_corner_label() }
+}
+
+pub fn speedo_slider(k: usize) -> (usize, usize) {
+    if k == 0 { (SPEEDO_UNIT.load(Ordering::Relaxed) % 3, 3) } else { (SPEEDO_CORNER.load(Ordering::Relaxed) % 4, 4) }
+}
+
+fn speedo_text(ms: f32, unit: usize) -> String {
+    match unit % 3 {
+        0 => format!("{:.0} km/h", ms * 3.6),
+        1 => format!("{:.0} mph", ms * 2.236_94),
+        _ => format!("{:.0} km/h  {:.0} mph", ms * 3.6, ms * 2.236_94),
+    }
+}
 const CAM_SETTINGS: u64 = crate::gd::CAM_SETTINGS;
-const P_37C310AD: u64 = crate::gd::P_37C310AD;
 const IS_IN_GAMEPLAY_CAM_VIEW_MODE: u64 = crate::gd::IS_IN_GAMEPLAY_CAM_VIEW_MODE;
 const CLEAR_GAMEPLAY_CAM_SCRIPT_STATE: u64 = crate::gd::CLEAR_GAMEPLAY_CAM_SCRIPT_STATE;
 const SET_GAMEPLAY_CAM_BASE_VIEW_MODE: u64 = crate::gd::SET_GAMEPLAY_CAM_BASE_VIEW_MODE;
@@ -221,7 +245,6 @@ const INPUT_SKIP_CUTSCENE: u64 = 0xCDC4_E4E9;
 static SCENE_AT: AtomicU64 = AtomicU64::new(0);
 const IS_WEAPON_SELECTION_DISABLED: u64 = crate::gd::IS_WEAPON_SELECTION_DISABLED;
 const ENABLE_WEAPON_SELECTION: u64 = crate::gd::ENABLE_WEAPON_SELECTION;
-const DISABLE_PLAYER_FIRING: u64 = crate::gd::DISABLE_PLAYER_FIRING;
 
 const GET_PLAYER_INDEX: u64 = crate::gd::GET_PLAYER_INDEX;
 const GET_VEHICLE_PED_IS_USING: u64 = crate::gd::GET_VEHICLE_PED_IS_USING;
@@ -317,6 +340,10 @@ pub const BOOST: u32 = 2;
 pub const REFUEL: u32 = 4;
 pub const FILTHY: u32 = 8;
 static ONCE: AtomicU32 = AtomicU32::new(0);
+
+pub fn keep_weapon(ped: [u64; 2], on: bool) {
+    ent(crate::gd::SET_PED_CONFIG_FLAG, ped, &[108, u64::from(on)]);
+}
 
 pub fn in_vehicle() -> bool {
     crate::scriptthread::call(|| {
@@ -449,28 +476,6 @@ fn nv_off() {
     let ours = NV_INDEX.swap(u64::MAX, Ordering::Relaxed);
     if native(crate::gd::GET_TIMECYCLE_MODIFIER_INDEX, &[]).is_some_and(|r| u64::from(r[0] as u32) == ours) {
         native(crate::gd::CLEAR_TIMECYCLE_MODIFIER, &[]);
-    }
-}
-
-// Remembers the gun every tick (cheap reads); puts it back only on the slow tick. Nothing is forgotten
-// on foot: the game holsters before the car counts as entered.
-fn keep_weapon(c: &Ctx, sticky: bool) {
-    if native(crate::gd::IS_PED_ARMED, &[c.ped[0], c.ped[1], 4]).is_some_and(|r| r[0] & 0xff != 0) {
-        let mut w = [0u64; 4];
-        let held = native(crate::gd::GET_CURRENT_PED_WEAPON, &[c.ped[0], c.ped[1], w.as_mut_ptr() as u64, 0, 0]).filter(|r| r[0] & 0xff != 0).map_or(0, |_| w[0] as u32);
-        if held != 0 {
-            HELD_WEAPON.store(held, Ordering::Relaxed);
-        }
-    } else if !native(IS_CUTSCENE_PLAYING, &[]).is_some_and(|r| r[0] & 0xff != 0) {
-        // Only with empty hands: a grenade or knife picked in the car stays.
-        let empty = !native(crate::gd::IS_PED_ARMED, &[c.ped[0], c.ped[1], 7]).is_some_and(|r| r[0] & 0xff != 0);
-        if empty && native(crate::gd::IS_PED_IN_ANY_VEHICLE, &[c.ped[0], c.ped[1], 0]).is_some_and(|r| r[0] & 0xff != 0) {
-            let held = HELD_WEAPON.load(Ordering::Relaxed);
-            // Skip a weapon the ped no longer carries (taken away, or another character now).
-            if sticky && held != 0 && native(crate::gd::HAS_PED_GOT_WEAPON, &[c.ped[0], c.ped[1], u64::from(held), 0xffff_ffff, 0]).is_some_and(|r| r[0] & 0xff != 0) {
-                native(crate::gd::SET_CURRENT_PED_WEAPON, &[c.ped[0], c.ped[1], u64::from(held), 1, 0, 0, 0, 4]);
-            }
-        }
     }
 }
 
@@ -626,11 +631,9 @@ pub fn weather_from_key(key: &str) {
     WEATHER_SEEN.store(0, Ordering::Relaxed);
 }
 
-pub fn gauge() -> Option<(f32, f32)> {
+pub fn gauge() -> Option<String> {
     let s = f32::from_bits(SPEED.load(Ordering::Relaxed));
-    let top = f32::from_bits(TOP_SPEED.load(Ordering::Relaxed)) * 3.6;
-    let fp = FIRST_PERSON_ON.load(Ordering::Relaxed) || GAME_FIRST_PERSON.load(Ordering::Relaxed);
-    (is_on(SPEEDO) && s.is_finite() && !fp).then(|| (s * 3.6, dial_top(top.max(s * 3.6))))
+    (is_on(SPEEDO) && s.is_finite()).then(|| speedo_text(s, SPEEDO_UNIT.load(Ordering::Relaxed)))
 }
 
 fn pos_fps(c: &Ctx) {
@@ -657,10 +660,6 @@ pub fn info_line() -> Option<String> {
         return None;
     }
     INFO.lock().unwrap().as_ref().map(|i| i.0.clone()).filter(|t| !t.is_empty())
-}
-
-fn dial_top(kmh: f32) -> f32 {
-    [160.0, 200.0, 260.0, 320.0, 400.0].into_iter().find(|&m| m >= kmh * 1.05).unwrap_or(400.0)
 }
 
 fn tank(v: [u64; 2]) -> Option<(f32, f32)> {
@@ -702,7 +701,6 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
             if native(IS_WEAPON_SELECTION_DISABLED, &[c.ped[0], c.ped[1], 0]).is_some_and(|r| r[0] & 0xff != 0) {
                 ent(ENABLE_WEAPON_SELECTION, c.ped, &[0]);
             }
-            native(DISABLE_PLAYER_FIRING, &[c.player, 0]);
             crate::weapons::keep_armed(c.ped);
         }
         CRIME if first => crate::wanted::CRIME_LOCK.store(crate::wanted::crime_tier(c.ped), Ordering::Relaxed),
@@ -785,15 +783,8 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
             ent(SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT, c.ped, &[0]);
         }
         SPEEDO => {
-            let car = c.veh.filter(|_| !dev_off(DEV_SPEEDO));
-            let v = car.and_then(|v| native(GET_ENTITY_SPEED, &v));
+            let v = c.veh.filter(|_| !dev_off(DEV_SPEEDO)).and_then(|v| native(GET_ENTITY_SPEED, &v));
             SPEED.store(v.map_or(f32::NAN, |r| f32::from_bits(r[0] as u32)).to_bits(), Ordering::Relaxed);
-            if let Some(car) = car {
-                if sticky {
-                    TOP_SPEED.store(native(GET_VEHICLE_ESTIMATED_MAX_SPEED, &car).map_or(0, |r| r[0] as u32), Ordering::Relaxed);
-                }
-                GAME_FIRST_PERSON.store(native(IS_FIRST_PERSON_CAMERA_ACTIVE, &[1, 0, 0]).is_some_and(|r| r[0] & 0xff != 0), Ordering::Relaxed);
-            }
         }
         POS_FPS => pos_fps(c),
         NEVER_DROWN if sticky => ent(crate::gd::SET_PED_CONFIG_FLAG, c.ped, &[DROWNS_IN_WATER, 0]),
@@ -814,7 +805,7 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
         KEEP_CLEAR => PED_DENSITY.iter().chain(&TRAFFIC_DENSITY).for_each(|&id| {
             native(id, &[f(0.0)]);
         }),
-        KEEP_WEAPON => keep_weapon(c, sticky),
+        KEEP_WEAPON if first => keep_weapon(c.ped, true || c.veh.is_some()),
         BLACKOUT if sticky => {
             native(crate::gd::DISABLE_LODLIGHTS, &[1]);
             native(crate::gd::DISABLE_VEHICLE_DISTANTLIGHTS, &[1]);
@@ -865,15 +856,16 @@ pub fn request_view(state: u32) {
         let get: unsafe extern "system" fn() -> u64 = std::mem::transmute(b + CAM_SETTINGS);
         let c = get();
         if c != 0 {
-            let req: unsafe extern "system" fn(u64, u32) = std::mem::transmute(b + P_37C310AD);
+            let req: unsafe extern "system" fn(u64, u32) = std::mem::transmute(b + crate::gd::P_37C310AD::HIDDEN.u64());
             req(c, state);
         }
     }
 }
 
-const P_5513CCF8: u64 = crate::gd::P_5513CCF8;
 const TC_UPDATE: u64 = crate::gd::TC_UPDATE;
-const P_277E06A5: u64 = crate::gd::P_277E06A5;
+fn p_277e06a5() -> u64 {
+    crate::gd::P_277E06A5::HIDDEN.u64()
+}
 fn p_728fc70c() -> [u8; 16] {
     crate::gd::P_728FC70C::HIDDEN.get()
 }
@@ -1037,7 +1029,7 @@ fn vignette(on: bool) {
     let list = picture_list(VIGNETTE.load(Ordering::Relaxed) as usize, pct);
     if VIGNETTE_AT.load(Ordering::SeqCst) == 0 && !VIGNETTE_FAILED.load(Ordering::Relaxed) && !crate::STOP.load(Ordering::Relaxed) {
         let b = crate::scriptthread::game_base();
-        let site = b + P_5513CCF8;
+        let site = b + crate::gd::P_5513CCF8::HIDDEN.u64();
         adopt_leftover(b, site);
         let ok = crate::mem::read::<[u8; 16]>(site) == Some(p_728fc70c())
             && crate::vmhook::patch_with(site, u64::from_le_bytes(p_728fc70c()[..8].try_into().unwrap()), |t, _| {
@@ -1079,7 +1071,7 @@ fn picture_stub(b: u64, t: u64, list: &[[u32; 4]; ENTRIES]) -> Vec<u8> {
     let mut c = vec![0x48, 0x83, 0xec, 0x28, 0x48, 0xb8];
     c.extend((b + TC_UPDATE).to_le_bytes());
     c.extend([0xff, 0xd0, 0x48, 0xb9]);
-    c.extend((b + P_277E06A5).to_le_bytes());
+    c.extend((b + p_277e06a5()).to_le_bytes());
     c.extend([0x48, 0xba]);
     c.extend((t + LIST as u64).to_le_bytes());
     c.extend([0x41, 0xb8]);
@@ -1114,7 +1106,6 @@ fn restore(i: usize, c: &Ctx) {
             ent(SET_PED_INFINITE_AMMO_CLIP, c.ped, &[0]);
         }
         RAGDOLL => ent(SET_PED_CAN_RAGDOLL, c.ped, &[1]),
-        KEEP_WEAPON => HELD_WEAPON.store(0, Ordering::Relaxed),
         FALL => {
             ent(SET_PED_FALL_DAMAGE_SCALE, c.ped, &[f(FALL_SCALE_DEFAULT)]);
             native(SET_PLAYER_DEFENSE_TYPE_MODIFIER, &[c.player, FALL_DAMAGE_TYPE, f(1.0)]);
@@ -1172,6 +1163,7 @@ fn restore(i: usize, c: &Ctx) {
         SEATBELT => ent(crate::gd::SET_PED_CONFIG_FLAG, c.ped, &[NO_WINDSCREEN_EXIT, 0]),
         NIGHT_VISION => nv_off(),
         BLACKOUT => lights_on(),
+        KEEP_WEAPON => keep_weapon(c.ped, false),
         FIRST_PERSON => {
             FIRST_PERSON_ON.store(false, Ordering::Relaxed);
             native(CLEAR_GAMEPLAY_CAM_SCRIPT_STATE, &[]);
@@ -1646,6 +1638,7 @@ fn cam_off() {
 
 #[cfg(test)]
 mod tests {
+
     #[test]
     #[cfg_attr(gd_withheld, ignore)]
     fn picture_stub_layout() {
@@ -1657,7 +1650,7 @@ mod tests {
         let q = |at: usize| u64::from_le_bytes(c[at..at + 8].try_into().unwrap());
         assert_eq!(c[..6], [0x48, 0x83, 0xec, 0x28, 0x48, 0xb8]);
         assert_eq!(q(6), b + crate::gd::TC_UPDATE);
-        assert_eq!(q(0x12), b + crate::gd::P_277E06A5);
+        assert_eq!(q(0x12), b + crate::gd::P_277E06A5::HIDDEN.u64());
         assert_eq!(q(0x1c), t + LIST as u64);
         assert_eq!(u32::from_le_bytes(c[0x26..0x2a].try_into().unwrap()) as usize, ENTRIES);
         assert_eq!(c[0x53..0x5c], [0x75, 0xd5, 0xb0, 0x01, 0x48, 0x83, 0xc4, 0x28, 0xc3]);

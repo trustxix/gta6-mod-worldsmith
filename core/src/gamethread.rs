@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-const SITE: u64 = crate::gd::P_40FEA25E;
 fn expect() -> u64 {
     crate::gd::P_F0F9F9F4::HIDDEN.u64()
 }
@@ -17,12 +16,12 @@ static AT: AtomicU64 = AtomicU64::new(0);
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 static OPEN: AtomicBool = AtomicBool::new(false);
 
-extern "system" fn on_tick() {
+pub extern "system" fn on_tick() {
     IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
-    if OPEN.load(Ordering::SeqCst) && crate::toggles::FIRST_PERSON_ON.load(Ordering::Relaxed) && crate::toggles::is_on(crate::toggles::FIRST_PERSON) {
+    if OPEN.load(Ordering::SeqCst) && crate::trainer() && crate::toggles::FIRST_PERSON_ON.load(Ordering::Relaxed) && crate::toggles::is_on(crate::toggles::FIRST_PERSON) {
         crate::guard("first person", || crate::toggles::request_view(2));
     }
-    if OPEN.load(Ordering::SeqCst) {
+    if OPEN.load(Ordering::SeqCst) && crate::trainer() {
         crate::guard("stop time", crate::speed::game_frame);
     }
     if OPEN.load(Ordering::SeqCst)
@@ -63,7 +62,7 @@ fn trampoline(back: u64) -> Vec<u8> {
 }
 
 pub fn install(g: &Game) {
-    let site = g.base + SITE;
+    let site = g.base + crate::gd::P_40FEA25E::HIDDEN.u64();
     if crate::vmhook::patch(site, expect(), trampoline, 3) {
         AT.store(site, Ordering::SeqCst);
         OPEN.store(true, Ordering::SeqCst);
@@ -97,5 +96,12 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
     QUEUE.lock().unwrap().push(Box::new(move || {
         let _ = tx.send(f());
     }));
-    rx.recv_timeout(Duration::from_secs(5)).ok()
+    let mut r = rx.recv_timeout(Duration::from_secs(5)).ok();
+    if r.is_none() {
+        crate::log!("gamethread: a call from {} got no game job in 5 s", std::panic::Location::caller());
+        if crate::conflicts::repair(AT.load(Ordering::SeqCst)) {
+            r = rx.recv_timeout(Duration::from_secs(5)).ok();
+        }
+    }
+    r
 }

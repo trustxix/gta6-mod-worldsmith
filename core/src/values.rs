@@ -57,6 +57,10 @@ pub const MENU_SCALE: usize = 40;
 pub const MENU_OPACITY: usize = 43;
 pub const SKY_MORE: usize = 44;
 pub const SPEED_VIGNETTE: usize = 47;
+pub const WALLET: usize = 48;
+pub const AUTOPILOT_SPEED: usize = 49;
+pub const RIDE_FARES: usize = 50;
+pub const FOCUS_REFILL: usize = 51;
 
 const fn plain(key: &'static str, label: &'static str, hint: &'static str, unit: &'static str, default: f32, tested: (f32, f32), limits: (f32, f32), whole: bool, step: f32, id: usize) -> Num {
     Num {
@@ -137,7 +141,7 @@ const fn jiggle(key: &'static str, label: &'static str, hint: &'static str, test
     }
 }
 
-pub const BUILTIN: [Num; 48] = [
+pub const BUILTIN: [Num; 52] = [
     Num {
         key: "fly",
         label: "Noclip / fly speed",
@@ -357,6 +361,95 @@ pub const BUILTIN: [Num; 48] = [
         set: |_, _, v| {
             crate::toggles::set_speed_vignette(v);
             Ok(())
+        },
+    },
+    Num {
+        key: "wallet_amount",
+        label: "Wallet amount ($)",
+        hint: "The cash Set wallet to this amount leaves in your wallet; the game's wallet holds $20,000 at most.",
+        unit: "",
+        default: 20_000.0,
+        tested: (0.0, 20_000.0),
+        limits: (0.0, 20_000.0),
+        whole: true,
+        step: 1_000.0,
+        game: false,
+        signed: false,
+        note: |_| String::new(),
+        id: 0,
+        get: |_| Some(crate::wallet::AMOUNT.get()),
+        set: |_, _, v| {
+            crate::wallet::AMOUNT.put(v.unwrap_or(BUILTIN[WALLET].default));
+            Ok(())
+        },
+    },
+    Num {
+        key: "autopilot_speed",
+        label: "Autopilot speed",
+        hint: "How fast the autopilot drives you; a change while it drives applies at once.",
+        unit: " m/s",
+        default: 30.0,
+        tested: (10.0, 120.0),
+        limits: (1.0, 200.0),
+        whole: true,
+        step: 5.0,
+        game: false,
+        signed: false,
+        note: |_| String::new(),
+        id: 0,
+        get: |_| Some(crate::car::AUTOPILOT_MPS.get()),
+        set: |g, _, v| {
+            crate::car::AUTOPILOT_MPS.put(v.unwrap_or(BUILTIN[AUTOPILOT_SPEED].default));
+            let _ = g;
+            Ok(())
+        },
+    },
+    Num {
+        key: "ride_fares",
+        label: "Ride fares",
+        hint: "What a ride of the ride app costs, as a percent of the game's fare: 0 is free. A fare already quoted keeps its price.",
+        unit: "%",
+        default: 100.0,
+        tested: (0.0, 200.0),
+        limits: (0.0, 200.0),
+        whole: true,
+        step: 10.0,
+        game: true,
+        signed: false,
+        note: |_| String::new(),
+        id: 0,
+        get: |_| {
+            None
+        },
+        set: |g, _, v| {
+            {
+                let _ = (g, v);
+                Ok(())
+            }
+        },
+    },
+    Num {
+        key: "focus_refill_speed",
+        label: "Focus refill speed",
+        hint: "How fast focus fills again by itself, as a percent of the game's speed; Focus refill is how far it fills.",
+        unit: "%",
+        default: 100.0,
+        tested: (50.0, 400.0),
+        limits: (50.0, 400.0),
+        whole: true,
+        step: 25.0,
+        game: true,
+        signed: false,
+        note: |_| String::new(),
+        id: 0,
+        get: |_| {
+            None
+        },
+        set: |g, _, v| {
+            {
+                let _ = (g, v);
+                Ok(())
+            }
         },
     },
 ];

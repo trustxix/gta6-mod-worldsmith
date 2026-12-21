@@ -13,37 +13,9 @@ asset, those files in a folder named worldsmith.
 import argparse, datetime, os, pathlib, shutil, subprocess, sys, zipfile
 
 ws = pathlib.Path(__file__).resolve().parents[1]
-LISTS = ['names.txt', 'names2.txt', 'vehicles.txt', 'props.txt', 'vehicle-names.txt', 'property-names.tsv',
+LISTS = ['names.txt', 'names2.txt', 'vehicles.txt', 'props.txt', 'property-names.tsv',
          'liveries.tsv', 'unique-variants.tsv', 'vehicle-presets.tsv', 'ped-models.tsv', 'weapon-models.txt',
          'wardrobe.txt', 'appearance.txt', 'emotes.tsv', 'weapon-presets.txt', 'vehicle-slots.tsv', 'prop-catalogue.tsv', 'ipl-names.tsv', 'animals.tsv', 'unique-vehicles.tsv', 'places.tsv']
-ap = argparse.ArgumentParser(description='Build the worldsmith release.')
-ap.add_argument('--data', type=pathlib.Path, default=ws / 'lists', help='folder holding the data lists (default: lists/)')
-ap.add_argument('out', nargs='?', type=pathlib.Path, default=ws.parent / 'dist')
-a = ap.parse_args()
-missing = [f for f in LISTS if not (a.data / f).is_file()]
-if missing:
-    sys.exit(f'{a.data}: missing {", ".join(missing)}')
-build = (ws / 'core' / 'data' / 'current').read_text(encoding='utf-8').strip()
-held = [l.split('\t')[1] for f in sorted((ws / 'core' / 'data' / build).glob('*.tsv'))
-        for l in f.read_text(encoding='utf-8').splitlines() if l.count('\t') >= 2 and l.split('\t')[2].startswith('-')]
-if held:
-    sys.exit(f'core/data/{build}: {len(held)} values withheld ({", ".join(held[:5])}...): a release needs the private file')
-out = a.out
-target = ws / 'target' / 'package'
-env = dict(os.environ, WORLDSMITH_DATA=str(a.data.resolve()), WORLDSMITH_VERSION=datetime.date.today().strftime('%Y.%m.%d'))
-
-def cargo(*args, **extra):
-    subprocess.run(['cargo', 'build', '--profile', 'dist', '--target-dir', str(target), *args], cwd=ws, check=True, env=dict(env, **extra))
-
-features = 'embed'
-test = subprocess.Popen(['cargo', 'test', '--profile', 'dist', '--target-dir', str(target) + '-test', '-p', 'worldsmith-core', '--no-default-features', '--features', features, 'roundtrip'], cwd=ws, env=env)
-stage = target / 'stage'
-stage.mkdir(parents=True, exist_ok=True)
-for out_name, extra in (('winmm.dll', ',winmm-proxy'), ('worldsmith.dll', '')):
-    cargo('-p', 'worldsmith', '--features', features + extra)
-    shutil.copy(target / 'dist' / 'worldsmith.dll', stage / out_name)
-if test.wait():
-    sys.exit('the lists roundtrip test failed: no release')
 
 def imports(dll):
     """Names of the DLLs a PE file imports statically (its import directory)."""
@@ -64,43 +36,73 @@ def imports(dll):
 SAFE = {'kernel32.dll', 'ntdll.dll', 'user32.dll', 'gdi32.dll', 'psapi.dll', 'ws2_32.dll',
         'bcryptprimitives.dll', 'advapi32.dll', 'bcrypt.dll', 'ole32.dll', 'shell32.dll',
         'hid.dll', 'cfgmgr32.dll'}
-for dll in (stage / 'worldsmith.dll', stage / 'winmm.dll'):
-    bad = [n for n in imports(dll) if n not in SAFE and not n.startswith('api-ms-win-')]
-    if bad:
-        sys.exit(f'{dll.name} imports {", ".join(bad)} statically: resolve it at runtime from System32 (tools/package.py SAFE)')
-def exports(dll):
-    """Names a PE file exports."""
-    import struct
-    b = dll.read_bytes()
-    pe = struct.unpack_from('<I', b, 0x3c)[0]
-    nsec, opt = struct.unpack_from('<H', b, pe + 6)[0], struct.unpack_from('<H', b, pe + 20)[0]
-    rva = struct.unpack_from('<I', b, pe + 24 + 112)[0]
-    secs = [struct.unpack_from('<IIII', b, pe + 24 + opt + 40 * i + 8) for i in range(nsec)]
-    off = lambda r: next(r - va + raw for vs, va, rs, raw in secs if va <= r < va + max(vs, rs))
-    e = off(rva)
-    n, names = struct.unpack_from('<I', b, e + 24)[0], struct.unpack_from('<I', b, e + 32)[0]
-    out = set()
-    for i in range(n):
-        s = off(struct.unpack_from('<I', b, off(names) + 4 * i)[0])
-        out.add(b[s:b.index(b'\0', s)].decode())
-    return out
 
-winmm_names = set((ws / 'loader' / 'winmm-exports.txt').read_text().split())
-lost = winmm_names - exports(stage / 'winmm.dll')
-if lost:
-    sys.exit(f'winmm.dll lacks {len(lost)} winmm exports, e.g. {sorted(lost)[:3]} (loader/build.rs)')
-if winmm_names & exports(stage / 'worldsmith.dll'):
-    sys.exit('worldsmith.dll exports winmm functions: only winmm.dll may (feature winmm-proxy)')
+def release_inputs(a):
+    """The release inputs every package needs: every list, no withheld value."""
+    missing = [f for f in LISTS if not (a.data / f).is_file()]
+    if missing:
+        sys.exit(f'{a.data}: missing {", ".join(missing)}')
+    build = (ws / 'core' / 'data' / 'current').read_text(encoding='utf-8').strip()
+    held = [l.split('\t')[1] for f in sorted((ws / 'core' / 'data' / build).glob('*.tsv'))
+            for l in f.read_text(encoding='utf-8').splitlines() if l.count('\t') >= 2 and l.split('\t')[2].startswith('-')]
+    if held:
+        sys.exit(f'core/data/{build}: {len(held)} values withheld ({", ".join(held[:5])}...): a release needs the private file')
 
-commit = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], cwd=ws, capture_output=True, text=True).stdout.strip()
-name = f'worldsmith-{datetime.date.today()}-{commit}'
-d = out / name
-shutil.rmtree(d, ignore_errors=True)
-d.mkdir(parents=True)
-shutil.copy(stage / 'worldsmith.dll', d / 'worldsmith.dll')
-shutil.copy(stage / 'winmm.dll', d / 'winmm.dll')
-shutil.copy(stage / 'worldsmith.dll', d / 'worldsmith.asi')
-(d / 'README.txt').write_text(r'''worldsmith - in-game trainer menu. worldsmith by worldsmithh.
+def trainer_release(a):
+    out = a.out
+    target = ws / 'target' / 'package'
+    env = dict(os.environ, WORLDSMITH_DATA=str(a.data.resolve()), WORLDSMITH_VERSION=datetime.date.today().strftime('%Y.%m.%d'))
+
+    def cargo(*args, **extra):
+        subprocess.run(['cargo', 'build', '--profile', 'dist', '--target-dir', str(target), *args], cwd=ws, check=True, env=dict(env, **extra))
+
+    features = 'embed'
+    test = subprocess.Popen(['cargo', 'test', '--profile', 'dist', '--target-dir', str(target) + '-test', '-p', 'worldsmith-core', '--no-default-features', '--features', features, 'roundtrip'], cwd=ws, env=env)
+    stage = target / 'stage'
+    stage.mkdir(parents=True, exist_ok=True)
+    for out_name, extra in (('winmm.dll', ',winmm-proxy'), ('worldsmith.dll', '')):
+        cargo('-p', 'worldsmith', '--features', features + extra)
+        shutil.copy(target / 'dist' / 'worldsmith.dll', stage / out_name)
+    if test.wait():
+        sys.exit('the lists roundtrip test failed: no release')
+
+    for dll in (stage / 'worldsmith.dll', stage / 'winmm.dll'):
+        bad = [n for n in imports(dll) if n not in SAFE and not n.startswith('api-ms-win-')]
+        if bad:
+            sys.exit(f'{dll.name} imports {", ".join(bad)} statically: resolve it at runtime from System32 (tools/package.py SAFE)')
+    def exports(dll):
+        """Names a PE file exports."""
+        import struct
+        b = dll.read_bytes()
+        pe = struct.unpack_from('<I', b, 0x3c)[0]
+        nsec, opt = struct.unpack_from('<H', b, pe + 6)[0], struct.unpack_from('<H', b, pe + 20)[0]
+        rva = struct.unpack_from('<I', b, pe + 24 + 112)[0]
+        secs = [struct.unpack_from('<IIII', b, pe + 24 + opt + 40 * i + 8) for i in range(nsec)]
+        off = lambda r: next(r - va + raw for vs, va, rs, raw in secs if va <= r < va + max(vs, rs))
+        e = off(rva)
+        n, names = struct.unpack_from('<I', b, e + 24)[0], struct.unpack_from('<I', b, e + 32)[0]
+        out = set()
+        for i in range(n):
+            s = off(struct.unpack_from('<I', b, off(names) + 4 * i)[0])
+            out.add(b[s:b.index(b'\0', s)].decode())
+        return out
+
+    winmm_names = set((ws / 'loader' / 'winmm-exports.txt').read_text().split())
+    lost = winmm_names - exports(stage / 'winmm.dll')
+    if lost:
+        sys.exit(f'winmm.dll lacks {len(lost)} winmm exports, e.g. {sorted(lost)[:3]} (loader/build.rs)')
+    if winmm_names & exports(stage / 'worldsmith.dll'):
+        sys.exit('worldsmith.dll exports winmm functions: only winmm.dll may (feature winmm-proxy)')
+
+    commit = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], cwd=ws, capture_output=True, text=True).stdout.strip()
+    name = f'worldsmith-{datetime.date.today()}-{commit}'
+    d = out / name
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    shutil.copy(stage / 'worldsmith.dll', d / 'worldsmith.dll')
+    shutil.copy(stage / 'winmm.dll', d / 'winmm.dll')
+    shutil.copy(stage / 'worldsmith.dll', d / 'worldsmith.asi')
+    (d / 'README.txt').write_text(r'''worldsmith - in-game trainer menu. worldsmith by worldsmithh.
 https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI (source, help, issues)
 Install guide for every launcher: https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install
 F8 does nothing? https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Troubleshooting
@@ -168,17 +170,28 @@ Credits: worldsmith by worldsmithh. Banner, logo and menu art by Cavs (who also 
 GCSC666 (first person hotkey, Simplified Chinese, ideas), sysrootix (Russian), KingAlcatraz (Italian), JUHA2399 (German). Controller input gate
 from Z-ROX plus5. Licence: GPL-3.0-or-later with the attribution term in NOTICE.md (LICENSE).
 ''')
-CRLF = '\r\n'
-for src, dst in (('install.cmd', 'Install.cmd'), ('uninstall.cmd', 'Uninstall.cmd')):
-    lines = (ws / 'tools' / src).read_text(encoding='utf-8').splitlines()
-    (d / dst).write_bytes((CRLF.join(lines) + CRLF).encode('ascii'))
-for f in ('NOTICE.md', 'LICENSE'):
-    src = ws.parent / 'worldsmith-public' / f
-    if src.is_file():
-        shutil.copy(src, d / f)
-zip_path = out / f'{name}.zip'
-with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:
-    for f in sorted(d.iterdir()):
-        if f.name != 'RELEASE-NOTES.md':
-            z.write(f, f'worldsmith/{f.name}')
-print(f'{d / "worldsmith.dll"} ({(d / "worldsmith.dll").stat().st_size // 1024} KB), {zip_path}')
+    CRLF = '\r\n'
+    for src, dst in (('install.cmd', 'Install.cmd'), ('uninstall.cmd', 'Uninstall.cmd')):
+        lines = (ws / 'tools' / src).read_text(encoding='utf-8').splitlines()
+        (d / dst).write_bytes((CRLF.join(lines) + CRLF).encode('ascii'))
+    for f in ('NOTICE.md', 'LICENSE'):
+        src = ws.parent / 'worldsmith-public' / f
+        if src.is_file():
+            shutil.copy(src, d / f)
+    zip_path = out / f'{name}.zip'
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(d.iterdir()):
+            if f.name != 'RELEASE-NOTES.md':
+                z.write(f, f'worldsmith/{f.name}')
+    print(f'{d / "worldsmith.dll"} ({(d / "worldsmith.dll").stat().st_size // 1024} KB), {zip_path}')
+
+def main():
+    ap = argparse.ArgumentParser(description='Build the worldsmith release.')
+    ap.add_argument('--data', type=pathlib.Path, default=ws / 'lists', help='folder holding the data lists (default: lists/)')
+    ap.add_argument('out', nargs='?', type=pathlib.Path, default=ws.parent / 'dist')
+    a = ap.parse_args()
+    release_inputs(a)
+    trainer_release(a)
+
+if __name__ == '__main__':
+    main()

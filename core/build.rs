@@ -12,13 +12,26 @@ fn gamedata() {
     let current = std::fs::read_to_string(data.join("current")).expect("core/data/current: the game build to compile for");
     let build = current.trim();
     let dir = data.join(build);
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|x| x == "tsv")).collect();
-    files.sort();
+    let tsvs = |dir: &std::path::Path| -> Vec<PathBuf> {
+        let mut f: Vec<PathBuf> = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|x| x == "tsv")).collect();
+        f.sort();
+        f
+    };
+    let mut files = tsvs(&dir);
+    println!("cargo:rerun-if-env-changed=WORLDSMITH_EXTRA_DATA");
+    if let Some(extra) = std::env::var_os("WORLDSMITH_EXTRA_DATA") {
+        let extra = PathBuf::from(extra).join(build);
+        println!("cargo:rerun-if-changed={}", extra.display());
+        let more = tsvs(&extra);
+        assert!(more.iter().all(|p| !p.file_name().unwrap().to_string_lossy().starts_with("public")), "{}: extra data is private only", extra.display());
+        files.extend(more);
+    }
     let mut out = format!("pub const BUILD: &str = {build:?};\n");
     let mut names = BTreeMap::new();
     let mut missing = Vec::new();
     let mut sigs = Vec::new();
     let mut hidden = Vec::new();
+    let mut addr_hidden = Vec::new();
     let key_file = core.join("../tools/private-names.key");
     println!("cargo:rerun-if-changed={}", key_file.display());
     let key = std::fs::read_to_string(&key_file).ok().map(|k| k.trim().to_string());
@@ -42,8 +55,9 @@ fn gamedata() {
             }
             if kind == "sig" {
                 if !value.starts_with('-') {
+                    let label = if fname.starts_with("public") { name.to_string() } else { opaque(key.as_deref(), name) };
                     let mut probes = Vec::new();
-                    for p in value.split_whitespace() {
+                    for (pi, p) in value.split_whitespace().enumerate() {
                         let (rva, hex) = p.split_once(':').unwrap_or_else(|| fail("a signature is <rva>:<hex>"));
                         let rva = u32::from_str_radix(rva.trim_start_matches("0x"), 16).unwrap_or_else(|_| fail(&format!("{rva:?} is not an rva")));
                         let (mut pat, mut mask) = (String::new(), String::new());
@@ -54,9 +68,10 @@ fn gamedata() {
                             write!(pat, "\\x{p:02x}").unwrap();
                             write!(mask, "\\x{m:02x}").unwrap();
                         }
-                        probes.push(format!("({rva:#x}, b\"{pat}\", b\"{mask}\")"));
+                        let salt = fnv1a64(&format!("{label}:{pi}")) as u32;
+                        let masked: Vec<String> = rva.to_le_bytes().iter().enumerate().map(|(i, b)| format!("{:#04x}", b ^ probe_key(sig_key, salt, i))).collect();
+                        probes.push(format!("(Hidden([{}], {salt:#x}), b\"{pat}\", b\"{mask}\")", masked.join(", ")));
                     }
-                    let label = if fname.starts_with("public") { name.to_string() } else { opaque(key.as_deref(), name) };
                     sigs.push(format!("({label:?}, &[{}])", probes.join(", ")));
                 }
                 continue;
@@ -88,6 +103,13 @@ fn gamedata() {
                         MISSING.into()
                     };
                     writeln!(out, "pub const {name}: u64 = {v};").unwrap();
+                    if kind == "addr" && !fname.starts_with("public") {
+                        let val: u64 = if withheld { 0x4000_0000_0000_0000 } else { num(value) };
+                        let salt = fnv1a64(name) as u32;
+                        let masked: Vec<String> = val.to_le_bytes().iter().enumerate().map(|(i, b)| format!("{:#04x}", b ^ probe_key(sig_key, salt, i))).collect();
+                        addr_hidden.push(format!("({name}::HIDDEN.u64(), {name})"));
+                        writeln!(out, "#[allow(non_snake_case)]\npub mod {name} {{\n    pub const HIDDEN: super::Hidden<8> = super::Hidden([{}], {salt:#x});\n}}", masked.join(", ")).unwrap();
+                    }
                 }
                 "bytes" => {
                     let bytes: Vec<String> = if withheld {
@@ -140,8 +162,9 @@ fn gamedata() {
     }
     off.sort();
     writeln!(out, "/// Keystream seed of the probes' bytes (`probe_key`).\npub const SIG_KEY: u64 = {sig_key:#x};").unwrap();
-    writeln!(out, "/// (RVA of the first byte, bytes masked with `probe_key`, mask: 0xff = must match).\npub type Probe = (u32, &'static [u8], &'static [u8]);\n/// Signatures of the game addresses at their known places (`sig` rows), by address name.\npub const SIGNATURES: &[(&str, &[Probe])] = &[{}];", sigs.join(",\n")).unwrap();
+    writeln!(out, "/// (RVA of the first byte as a masked `Hidden<4>`, bytes masked with `probe_key`, mask: 0xff = must match).\npub type Probe = (Hidden<4>, &'static [u8], &'static [u8]);\n/// Signatures of the game addresses at their known places (`sig` rows), by address name.\npub const SIGNATURES: &[(&str, &[Probe])] = &[{}];", sigs.join(",\n")).unwrap();
     writeln!(out, "/// Every private bytes row: (plain, unmasked), for the test that they match.\n#[cfg(test)]\npub fn hidden_pairs() -> Vec<(&'static [u8], Vec<u8>)> {{\n    vec![{}]\n}}", hidden.join(", ")).unwrap();
+    writeln!(out, "/// Every private addr row: (hidden-unmasked, plain), for the test that they match.\n#[cfg(test)]\npub fn hidden_addr_pairs() -> Vec<(u64, u64)> {{\n    vec![{}]\n}}", addr_hidden.join(", ")).unwrap();
     writeln!(out, "/// Names whose values this build does not have (the private file is not here).\npub const MISSING: &[&str] = &{missing:?};").unwrap();
     writeln!(out, "/// Modules that are off for want of game data.\npub const MODULES_OFF: &[&str] = &{off:?};").unwrap();
     println!("cargo:rustc-check-cfg=cfg(gd_withheld)");
@@ -240,7 +263,7 @@ fn embed_data() {
     }
     #[allow(unused_mut)]
     let mut names = vec![
-        "names.txt", "names2.txt", "vehicles.txt", "props.txt", "vehicle-names.txt",
+        "names.txt", "names2.txt", "vehicles.txt", "props.txt",
         "property-names.tsv", "liveries.tsv", "unique-variants.tsv", "vehicle-presets.tsv",
         "ped-models.tsv", "weapon-models.txt", "wardrobe.txt", "appearance.txt", "emotes.tsv", "weapon-presets.txt", "vehicle-slots.tsv", "prop-catalogue.tsv", "ipl-names.tsv", "animals.tsv", "unique-vehicles.tsv", "places.tsv",
     ];

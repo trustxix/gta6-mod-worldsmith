@@ -28,6 +28,9 @@ const SHAPE: u64 = 20 << 32;
 const GUARD_ROW: u64 = 21 << 32;
 const NO_GUARDS: u64 = 22 << 32;
 const CREATOR: u64 = 23 << 32;
+const GUN: u64 = 24 << 32;
+const MELEE: u64 = 25 << 32;
+const TO_GANG: u64 = 26 << 32;
 static CLOTHES_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub static RADIUS: F32 = F32::new(40.0);
@@ -160,7 +163,7 @@ pub fn rows(g: &Game, tag: usize) -> Vec<(u64, String)> {
             return vec![(NOSIGHT, String::new())];
         }
         let edit = if false { CREATOR } else { SHAPE };
-        return [edit, CLOTHES, PLAY, COPY, GIVE, HANDS, COWER, WANDER, RECRUIT].into_iter().map(|id| (id, String::new())).collect();
+        return [edit, CLOTHES, PLAY, COPY, GIVE, GUN, MELEE, HANDS, COWER, WANDER, RECRUIT, TO_GANG].into_iter().map(|id| (id, String::new())).collect();
     }
     if tag == GUARDS {
         *PICKED.lock().unwrap() = None;
@@ -203,6 +206,9 @@ pub fn label(id: u64, _: &str) -> String {
         SHAPE => format!("{}  \u{25b8}", tr("Body shape")),
         CREATOR => format!("{}  \u{25b8}", tr("Character creator")),
         RECRUIT => tr("Recruit as a bodyguard").into(),
+        GUN => format!("{}  \u{25b8}", tr("Gun")),
+        MELEE => format!("{}  \u{25b8}", tr("Melee")),
+        TO_GANG => tr("Add to the gang").into(),
         NOSIGHT => tr("Nobody in your sights").into(),
         _ => tr("Spawn a copy").into(),
     }
@@ -222,6 +228,9 @@ pub fn hint(id: u64) -> &'static str {
         SHAPE => "Every body control this character has, named or not",
         CREATOR => "Make your character: start from anyone, mix head pieces from any person, face, body and height; save it by name and put it on anyone",
         RECRUIT => "They join your bodyguards (not police)",
+        GUN => "A gun for them from the whole weapon list; a bodyguard keeps it as his own (As the squad: the squad's again)",
+        MELEE => "A melee weapon for them, carried beside their gun; a bodyguard keeps it as his own",
+        TO_GANG => "They join the gang opened last in People > Gangs (a new gang if none)",
         NOSIGHT => "Nobody adult in the middle of your view: turn the camera onto a person and open this again",
         _ => "The same person, in the same outfit, 3 m in front of you",
     })
@@ -270,6 +279,18 @@ fn picked(g: &Game) -> Option<Near> {
     ok.then_some(n)
 }
 
+pub fn weapon_row(id: u64) -> Option<bool> {
+    match id & !0xffff_ffff {
+        GUN => Some(false),
+        MELEE => Some(true),
+        _ => None,
+    }
+}
+
+pub fn near_people(g: &Game) -> Vec<u64> {
+    scan(g).into_iter().map(|n| n.ent).collect()
+}
+
 pub fn is_clothes(id: u64) -> bool {
     id & !0xffff_ffff == CLOTHES
 }
@@ -297,6 +318,7 @@ pub fn run(g: &Game, id: u64) -> String {
         WANDER => crate::people::order_one(g, n.ent, 10),
         GIVE => crate::people::arm_person(g, n.ent),
         RECRUIT => crate::people::recruit_one(g, n.ent),
+        TO_GANG => crate::gangs::add_person(g, n.ent),
         _ => {
             let base = g.base;
             let outfit = crate::scriptthread::call(move || crate::outfit::equipped(crate::scriptthread::handle_of(base, n.ent))).unwrap_or(0);
@@ -307,7 +329,7 @@ pub fn run(g: &Game, id: u64) -> String {
 
 #[cfg(test)]
 pub fn english() -> Vec<&'static str> {
-    let mut v: Vec<&str> = [ROW, EMPTY, PLAY, COPY, HANDS, COWER, WANDER, LOOK, GIVE, CLOTHES, RECRUIT, NOSIGHT, SHAPE].iter().map(|&id| hint(id)).collect();
+    let mut v: Vec<&str> = [ROW, EMPTY, PLAY, COPY, HANDS, COWER, WANDER, LOOK, GIVE, CLOTHES, RECRUIT, NOSIGHT, SHAPE, GUN, MELEE, TO_GANG].iter().map(|&id| hint(id)).collect();
     v.extend(["The person I look at", "Give a gun", "Recruit as a bodyguard", "Nobody in your sights"]);
     v.extend(["NPCs near me", "Nobody listed", "Play as this NPC", "Spawn a copy", "Hands up", "Cower", "Wander", "No NPC found within {r} m", "That NPC is gone"]);
     v.extend(["Woman, young", "Woman, middle-aged", "Woman, older", "Woman", "Man, young", "Man, middle-aged", "Man, older", "Man"]);

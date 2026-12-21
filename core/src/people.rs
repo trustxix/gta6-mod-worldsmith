@@ -407,6 +407,21 @@ fn let_go(ped: [u64; 2]) {
 }
 
 fn guard(ped: [u64; 2], me: [u64; 2]) {
+    fighter(ped, me);
+    let e = |id: u64, rest: &[u64]| {
+        let mut c = vec![ped[0], ped[1]];
+        c.extend_from_slice(rest);
+        native(id, &c);
+    };
+    native(crate::gd::_SET_BLOCK_EVENTS_FOR_BUDDY_PEDS, &[me[0], me[1], ped[0], ped[1], 1, 0]);
+    e(crate::gd::_PUSH_MOOD_ON_PED, &[0xE0D2_835F]);
+    let group = native(crate::gd::GET_PED_GROUP_INDEX, &me).map_or([0, 0], |r| [r[0], r[1]]);
+    native(crate::gd::_SET_ENABLE_GROUP_FOLLOW, &[group[0], group[1], 1]);
+    e(crate::gd::SET_PED_CAN_TELEPORT_TO_GROUP_LEADER, &[group[0], group[1], 1]);
+    e(crate::gd::_SET_ENABLE_BUDDY_MODE, &[1]);
+}
+
+fn fighter(ped: [u64; 2], _: [u64; 2]) {
     let e = |id: u64, rest: &[u64]| {
         let mut c = vec![ped[0], ped[1]];
         c.extend_from_slice(rest);
@@ -434,12 +449,6 @@ fn guard(ped: [u64; 2], me: [u64; 2]) {
     for seg in 0..4 {
         e(crate::gd::_SET_PED_HEALTH_SEGMENT_LOCKED, &[seg, 1]);
     }
-    native(crate::gd::_SET_BLOCK_EVENTS_FOR_BUDDY_PEDS, &[me[0], me[1], ped[0], ped[1], 1, 0]);
-    e(crate::gd::_PUSH_MOOD_ON_PED, &[0xE0D2_835F]);
-    let group = native(crate::gd::GET_PED_GROUP_INDEX, &me).map_or([0, 0], |r| [r[0], r[1]]);
-    native(crate::gd::_SET_ENABLE_GROUP_FOLLOW, &[group[0], group[1], 1]);
-    e(crate::gd::SET_PED_CAN_TELEPORT_TO_GROUP_LEADER, &[group[0], group[1], 1]);
-    e(crate::gd::_SET_ENABLE_BUDDY_MODE, &[1]);
     for enemy in ["rel_player_enemy", "hates_player"] {
         native(SET_RELATIONSHIP_BETWEEN_GROUPS, &[5, h("rel_player_ally"), h(enemy)]);
         native(SET_RELATIONSHIP_BETWEEN_GROUPS, &[5, h(enemy), h("rel_player_ally")]);
@@ -463,9 +472,17 @@ static COP_HATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 
 fn cop_hate(on: bool) {
     let r = if on { 5 } else { 3 };
-    native(SET_RELATIONSHIP_BETWEEN_GROUPS, &[r, h("rel_player_ally"), h("cop")]);
-    native(SET_RELATIONSHIP_BETWEEN_GROUPS, &[r, h("cop"), h("rel_player_ally")]);
+    for ally in [h("rel_player_ally"), h(crate::gangs::FRIENDS_GROUP)] {
+        native(SET_RELATIONSHIP_BETWEEN_GROUPS, &[r, ally, h("cop")]);
+        native(SET_RELATIONSHIP_BETWEEN_GROUPS, &[r, h("cop"), ally]);
+    }
     COP_HATE.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn cop_hate_again() {
+    if COP_HATE.load(Ordering::Relaxed) {
+        cop_hate(true);
+    }
 }
 
 pub static BISECT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(3 | 16);
@@ -570,7 +587,8 @@ pub fn reset_picks() {
     GUARD_COUNT.store(3, Ordering::Relaxed);
     SQUAD_MIX.store(0, Ordering::Relaxed);
     NEAR_ACT.store(0, Ordering::Relaxed);
-    GUARD_WEAPON.store(0, Ordering::Relaxed);
+    GUARD_GUN.store(0, Ordering::Relaxed);
+    GUARD_MELEE.store(0, Ordering::Relaxed);
 }
 
 pub fn cycle_squad() -> String {
@@ -663,33 +681,77 @@ pub fn squad_of(g: &Game, model: u64, name: &str) -> String {
 }
 
 fn squad(g: &Game, models: &[(u64, &str)]) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
-    let mut made = 0;
-    for &(model, name) in models {
-        let oldest = if group_full() { GUARDS.lock().unwrap().0.first().copied() } else { None };
-        if let Some(o) = oldest {
-            GUARDS.lock().unwrap().0.retain(|&h| h != o);
-            release_guard(o);
-        }
-        let i = guards().len();
-        let (xy, heading) = spot(p, i);
-        let z = crate::spawn::ground_z(g, xy[0], xy[1], p[2] + 3.0).map_or(p[2], |z| z + 1.0);
-        let Some((ped, thread)) = create(g, model, [xy[0], xy[1], z], heading, guard) else { continue };
-        log!("people: bodyguard {name} {ped:x?} (thread {thread})");
-        if !name.starts_with("cr") {
-            passenger_index(ped, thread, i);
-            crate::outfit::wear_outfit(g, ped, model, 0);
-            arm_guard(g, ped, i);
-            crate::outfit::new_guard(g, ped);
-        }
-        let mut gs = GUARDS.lock().unwrap();
-        gs.0.push(ped);
-        gs.1 = thread;
-        made += 1;
+    if crate::game::player_ped(g).is_err() {
+        return tr("No character is played").into();
     }
-    RIDE.lock().unwrap().game = Some(*g);
+    let made = models
+        .iter()
+        .filter(|&&(model, name)| {
+            let oldest = if group_full() { GUARDS.lock().unwrap().0.first().copied() } else { None };
+            if let Some(o) = oldest {
+                drop_guard(o);
+            }
+            add_guard(g, model, name, 0, 0, 0).is_some()
+        })
+        .count();
     format!("{} {made} ({}/{MAX_GUARDS})", tr("Bodyguards added:"), guards().len())
+}
+
+pub fn add_guard(g: &Game, model: u64, name: &str, outfit: u32, gun: u64, melee: u64) -> Option<[u64; 2]> {
+    let me = crate::game::player_ped(g).ok()?;
+    let p = crate::game::world_position(me)?;
+    let i = guards().len();
+    let (xy, heading) = spot(p, i);
+    let z = crate::spawn::ground_z(g, xy[0], xy[1], p[2] + 3.0).map_or(p[2], |z| z + 1.0);
+    let (ped, thread) = create(g, model, [xy[0], xy[1], z], heading, guard)?;
+    log!("people: bodyguard {name} {ped:x?} (thread {thread})");
+    if !name.starts_with("cr") {
+        passenger_index(ped, thread, i);
+        if outfit == 0 || !crate::outfit::wear_hash(g, ped, outfit) {
+            crate::outfit::wear_outfit(g, ped, model, 0);
+        }
+        set_own_arms(ped, gun, melee);
+        arm_guard(g, ped, i);
+        crate::outfit::new_guard(g, ped);
+    }
+    let mut gs = GUARDS.lock().unwrap();
+    gs.0.push(ped);
+    gs.1 = thread;
+    drop(gs);
+    RIDE.lock().unwrap().game = Some(*g);
+    Some(ped)
+}
+
+pub fn guard_room() -> usize {
+    let n = crate::scriptthread::call(|| group_members(native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]])).len());
+    MAX_GUARDS.saturating_sub(n.unwrap_or(0).max(guards().len()))
+}
+
+pub fn drop_guard(ped: [u64; 2]) {
+    GUARDS.lock().unwrap().0.retain(|&h| h != ped);
+    OWN_ARMS.lock().unwrap().retain(|a| a.0 != ped);
+    release_guard(ped);
+}
+
+pub fn add_ally(g: &Game, model: u64, outfit: u32, gun: u64, melee: u64, k: usize) -> Option<[u64; 2]> {
+    let me = crate::game::player_ped(g).ok()?;
+    let p = crate::game::world_position(me)?;
+    let (xy, heading) = spot(p, MAX_GUARDS + k);
+    let z = crate::spawn::ground_z(g, xy[0], xy[1], p[2] + 3.0).map_or(p[2], |z| z + 1.0);
+    let (ped, thread) = create(g, model, [xy[0], xy[1], z], heading, fighter)?;
+    if outfit == 0 || !crate::outfit::wear_hash(g, ped, outfit) {
+        crate::outfit::wear_outfit(g, ped, model, 0);
+    }
+    let or = |x: u64, squad: &std::sync::atomic::AtomicU64| if x != 0 { x } else { squad.load(Ordering::Relaxed) };
+    arm(g, ped, or(gun, &GUARD_GUN), or(melee, &GUARD_MELEE), k);
+    let off = crate::scriptthread::v3([(k % 4) as f32 * 2.0 - 3.0, -3.0 - (k / 4) as f32 * 2.0, 0.0]);
+    crate::scriptthread::call_in(thread, has_ped_task, std::time::Duration::from_secs(5), move || {
+        let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
+        native(crate::gd::TASK_FOLLOW_TO_OFFSET_OF_ENTITY, &[ped[0], ped[1], me[0], me[1], off[0], off[1], f(2.0), 0xffff_ffff, f(2.5), 1, 1, 0, 0, 0]);
+        native(SET_PED_KEEP_TASK, &[ped[0], ped[1], 1]);
+    });
+    log!("people: ally {model:016x} {ped:x?} follows");
+    Some(ped)
 }
 
 fn release_guard(ped: [u64; 2]) {
@@ -724,53 +786,116 @@ pub fn animal_guard(g: &Game, model: u64, name: &str) -> String {
     tr("{name} is at your side and attacks your enemies").replacen("{name}", name, 1)
 }
 
-pub static GUARD_WEAPON: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static GUARD_GUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static GUARD_MELEE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static OWN_ARMS: Mutex<Vec<([u64; 2], u64, u64)>> = Mutex::new(Vec::new());
+
+pub fn own_arms(ped: [u64; 2]) -> (u64, u64) {
+    OWN_ARMS.lock().unwrap().iter().find(|a| a.0 == ped).map_or((0, 0), |a| (a.1, a.2))
+}
+
+fn set_own_arms(ped: [u64; 2], gun: u64, melee: u64) {
+    let gs = guards();
+    let mut a = OWN_ARMS.lock().unwrap();
+    a.retain(|x| x.0 != ped && gs.contains(&x.0));
+    if gun != 0 || melee != 0 {
+        a.push((ped, gun, melee));
+    }
+}
 
 fn arm_guard(g: &Game, ped: [u64; 2], i: usize) {
-    let wp = GUARD_WEAPON.load(Ordering::Relaxed);
-    let (w, preset) = (wp as u32, (wp >> 32) as u32);
-    if w != 0 && (give_to(g, Some(ped), w, preset, 0).is_some_and(|r| r != 0) || give_to(g, Some(ped), w, preset, 2 << 32).is_some_and(|r| r != 0)) {
-        let rounds = crate::weapons::ROUNDS.get().max(250.0) as u32;
-        crate::scriptthread::call(move || {
-            native(SET_CURRENT_PED_WEAPON, &[ped[0], ped[1], u64::from(w), 1, 0, 0, 0, 4]);
-            if let Some(t) = native(GET_PED_AMMO_TYPE_FROM_WEAPON, &[ped[0], ped[1], u64::from(w)]).map(|r| r[0] & 0xffff_ffff).filter(|&t| t != 0) {
-                native(SET_PED_AMMO_BY_TYPE, &[ped[0], ped[1], t, u64::from(rounds), 0x4EB1_D11A]);
-            }
-        });
-        log!("people: guard {i} weapon {w:08x} preset {preset:08x}");
-        return;
-    }
-    let l = GUARD_LOADOUTS[i % GUARD_LOADOUTS.len()];
-    loadout(g, ped, l);
-    crate::scriptthread::call(move || draw(ped));
-    log!("people: guard {i} {l}");
+    let (own_gun, own_melee) = own_arms(ped);
+    let gun = if own_gun != 0 { own_gun } else { GUARD_GUN.load(Ordering::Relaxed) };
+    let melee = if own_melee != 0 { own_melee } else { GUARD_MELEE.load(Ordering::Relaxed) };
+    arm(g, ped, gun, melee, i);
 }
 
-pub fn guard_weapon_label() -> String {
-    static NAME: Mutex<(u32, String)> = Mutex::new((0, String::new()));
-    let w = GUARD_WEAPON.load(Ordering::Relaxed) as u32;
-    let name = if w == 0 {
-        tr("Mixed").to_string()
-    } else {
-        let mut n = NAME.lock().unwrap();
-        if n.0 != w {
-            *n = (w, crate::locate::find_game().map_or(format!("{w:08x}"), |g| crate::weapons::item_text(&g, w)));
-        }
-        n.1.clone()
+fn arm(g: &Game, ped: [u64; 2], gun: u64, melee: u64, i: usize) {
+    let give = |wp: u64, m: bool| {
+        let (w, preset) = (wp as u32, (wp >> 32) as u32);
+        give_to(g, Some(ped), w, preset, 0, m).is_some_and(|r| r != 0) || give_to(g, Some(ped), w, preset, 2 << 32, m).is_some_and(|r| r != 0)
     };
-    format!("{}: {name}", tr("Bodyguards' weapon"))
+    let gave = gun != 0 && given_landed(g, ped, || give(gun, false));
+    if !gave {
+        given_landed(g, ped, || loadout(g, ped, GUARD_LOADOUTS[i % GUARD_LOADOUTS.len()]));
+    }
+    let (w, rounds) = (gun as u32, crate::weapons::ROUNDS.get().max(250.0) as u32);
+    crate::scriptthread::call(move || {
+        if !gave {
+            return draw(ped);
+        }
+        native(SET_CURRENT_PED_WEAPON, &[ped[0], ped[1], u64::from(w), 1, 0, 0, 0, 4]);
+        if let Some(t) = native(GET_PED_AMMO_TYPE_FROM_WEAPON, &[ped[0], ped[1], u64::from(w)]).map(|r| r[0] & 0xffff_ffff).filter(|&t| t != 0) {
+            native(SET_PED_AMMO_BY_TYPE, &[ped[0], ped[1], t, u64::from(rounds), 0x4EB1_D11A]);
+        }
+    });
+    if melee != 0 && !give(melee, true) {
+        log!("people: melee {melee:x} refused for {ped:x?}");
+    }
+    log!("people: armed {ped:x?} gun {gun:x} (given {gave}) melee {melee:x}");
 }
 
-pub fn choose_guard_weapon(g: &Game, w: u32, preset: u32) -> String {
-    GUARD_WEAPON.store(if w == 0 { 0 } else { u64::from(w) | u64::from(preset) << 32 }, Ordering::Relaxed);
+fn given_landed(g: &Game, ped: [u64; 2], give: impl FnOnce() -> bool) -> bool {
+    let before = crate::outfit::entity_of(g, ped).map(|e| (e, crate::garage::mark(g, e), crate::garage::items(g, e).len()));
+    let ok = give();
+    if ok && let Some((e, since, n)) = before {
+        crate::garage::landed(g, e, since, std::time::Duration::from_secs(2), |now| (now.len() != n).then_some(()));
+    }
+    ok
+}
+
+pub fn weapon_name(wp: u64) -> String {
+    static NAMES: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+    let w = wp as u32;
+    let mut n = NAMES.lock().unwrap();
+    if let Some(x) = n.iter().find(|x| x.0 == w) {
+        return x.1.clone();
+    }
+    let name = crate::locate::find_game().and_then(|g| crate::weapons::item_names(&g, vec![w]).pop()).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{w:08x}"));
+    if n.len() >= 8 {
+        n.remove(0);
+    }
+    n.push((w, name.clone()));
+    name
+}
+
+pub fn guard_gun_label() -> String {
+    let w = GUARD_GUN.load(Ordering::Relaxed);
+    format!("{}: {}", tr("Bodyguards' gun"), if w == 0 { tr("Mixed").to_string() } else { weapon_name(w) })
+}
+
+pub fn guard_melee_label() -> String {
+    let w = GUARD_MELEE.load(Ordering::Relaxed);
+    format!("{}: {}", tr("Bodyguards' melee"), if w == 0 { tr("None").to_string() } else { weapon_name(w) })
+}
+
+pub fn choose_guard_weapon(g: &Game, wp: u64, melee: bool) -> String {
+    (if melee { &GUARD_MELEE } else { &GUARD_GUN }).store(wp, Ordering::Relaxed);
     let now = guards();
     for (i, &ped) in now.iter().enumerate() {
         if crate::scriptthread::call(move || native(DOES_ENTITY_EXIST, &ped).is_some_and(|r| r[0] & 0xff != 0)) == Some(true) {
             arm_guard(g, ped, i);
         }
     }
-    let label = guard_weapon_label();
+    let label = if melee { guard_melee_label() } else { guard_gun_label() };
     if now.is_empty() { label } else { format!("{label} ({})", tr("{n} guards armed").replacen("{n}", &now.len().to_string(), 1)) }
+}
+
+pub fn arm_one(g: &Game, ent: u64, wp: u64, melee: bool) -> String {
+    let Some((_, ped)) = live_people(g, vec![ent]).first().copied() else { return tr("That NPC is gone").into() };
+    let row = tr(if melee { "Melee" } else { "Gun" });
+    if let Some(i) = guards().iter().position(|&p| p == ped) {
+        let (gun, mel) = own_arms(ped);
+        if melee { set_own_arms(ped, gun, wp) } else { set_own_arms(ped, wp, mel) }
+        arm_guard(g, ped, i);
+        return format!("{row}: {}", if wp == 0 { tr("As the squad").to_string() } else { weapon_name(wp) });
+    }
+    if wp == 0 {
+        return tr("Not done").into();
+    }
+    let (r, held) = give_ped(g, ped, wp as u32, (wp >> 32) as u32, true, melee);
+    keep_armed(ped);
+    if held && r.is_some_and(|r| r != 0) { format!("{row}: {}", weapon_name(wp)) } else { tr("the game refused it").into() }
 }
 
 const GET_PED_MAX_HEALTH: u64 = crate::gd::GET_PED_MAX_HEALTH;
@@ -803,20 +928,18 @@ pub fn heal_guards() -> String {
     tr("{n} bodyguards healed").replacen("{n}", &n.to_string(), 1)
 }
 
-fn loadout(g: &Game, ped: [u64; 2], name: &str) {
+fn loadout(g: &Game, ped: [u64; 2], name: &str) -> bool {
     let l = h(name);
     let r = crate::scriptspawn::run_task(g, has_int_task, INT_TASK, GIVE_LOADOUT, move |token| vec![ped[0], ped[1], l, h("LoadOut"), 0, u64::from(token)]);
     log!("people: loadout {name} -> {:x?}", r.map(|x| x.0));
+    r.is_some()
 }
 
 fn draw_armed(ped: [u64; 2]) -> bool {
-    (0..20).any(|_| {
-        crate::nap(std::time::Duration::from_millis(100));
-        crate::scriptthread::call(move || {
-            draw(ped);
-            native(IS_PED_ARMED, &[ped[0], ped[1], 7]).is_some_and(|r| r[0] & 0xff != 0)
-        }) == Some(true)
-    })
+    crate::scriptthread::call(move || {
+        draw(ped);
+        native(IS_PED_ARMED, &[ped[0], ped[1], 7]).is_some_and(|r| r[0] & 0xff != 0)
+    }) == Some(true)
 }
 
 fn attack(ped: [u64; 2], target: [u64; 2], fl: u64) -> i32 {
@@ -833,7 +956,7 @@ pub fn enemy(g: &Game, ahead: f32) -> String {
     let (x, y) = (p[0] + fw[0] * ahead, p[1] + fw[1] * ahead);
     let z = crate::spawn::ground_z(g, x, y, p[2] + 3.0).map_or(p[2], |z| z + 1.0);
     let Some((ped, thread)) = create(g, model, [x, y, z], 0.0, hostile) else { return tr("no enemy").into() };
-    loadout(g, ped, "lo_mission_default_assault");
+    given_landed(g, ped, || loadout(g, ped, "lo_mission_default_assault"));
     let st = crate::scriptthread::call_in(thread, has_ped_task, std::time::Duration::from_secs(5), move || {
         let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
         attack(ped, me, 0)
@@ -854,52 +977,78 @@ fn hostile(ped: [u64; 2], _: [u64; 2]) {
 const ENEMY_RANGE: f32 = 50.0;
 
 pub fn spawn_enemies(g: &Game) -> String {
-    let Ok(me) = crate::game::player_ped(g) else { return tr("No character is played").into() };
-    let Some(p) = crate::game::world_position(me) else { return tr("No character is played").into() };
-    let (mut model, mut name) = match ped_model() {
+    let (model, name) = match ped_model() {
         Ok(m) => m,
         Err(e) => return e,
     };
     let n = COUNTS[COUNT.load(Ordering::Relaxed) % COUNTS.len()];
+    match enemies(g, &vec![(model, 0, 0, 0); n], 0) {
+        Ok((peds, local)) => {
+            let name = if local { tr("a local (law won't attack)").to_string() } else { name };
+            tr("{n} of {total} enemies ({name}) ~{range} m away").replacen("{n}", &peds.len().to_string(), 1).replacen("{total}", &n.to_string(), 1).replacen("{name}", &name, 1).replacen("{range}", &format!("{ENEMY_RANGE:.0}"), 1)
+        }
+        Err(Some(())) => tr("{name} is law (won't attack) and nobody around to copy").replacen("{name}", &name, 1),
+        Err(None) => tr("No character is played").into(),
+    }
+}
+
+pub fn enemies(g: &Game, list: &[(u64, u32, u64, u64)], group: u64) -> Result<(Vec<(usize, [u64; 2])>, bool), Option<()>> {
+    let me = crate::game::player_ped(g).map_err(|_| None)?;
+    let p = crate::game::world_position(me).ok_or(None)?;
+    let n = list.len();
     let turn = (crate::spawn::random() % 360) as f32;
+    let (mut law, mut local): (Vec<u64>, Option<u64>) = (Vec::new(), None);
     let mut peds = Vec::new();
-    for i in 0..n {
+    for (i, &(model, outfit, gun, melee)) in list.iter().enumerate() {
         let a = (turn + i as f32 * 360.0 / n as f32).to_radians();
         let r = ENEMY_RANGE + (crate::spawn::random() % 9) as f32 - 4.0;
         let (x, y) = (p[0] + r * a.cos(), p[1] + r * a.sin());
         let z = crate::spawn::ground_z(g, x, y, p[2] + 10.0).map_or(p[2], |z| z + 1.0);
         let heading = (p[1] - y).atan2(p[0] - x) - std::f32::consts::FRAC_PI_2;
-        let Some((ped, thread)) = create(g, model, [x, y, z], heading, hostile) else { continue };
-        if peds.is_empty() && crate::scriptthread::call(move || native(IS_PED_A_COP, &ped).is_some_and(|r| r[0] & 0xff != 0)) == Some(true) {
-            delete(ped);
-            let Some(k) = nearby_model(g, me, p) else { return tr("{name} is law (won't attack) and nobody around to copy").replacen("{name}", &name, 1) };
-            (model, name) = (k, tr("a local (law won't attack)").into());
-            let Some(made) = create(g, model, [x, y, z], heading, hostile) else { continue };
-            peds.push((made.0, made.1, i));
-            continue;
+        let stand_in = |local: &mut Option<u64>| -> Result<u64, Option<()>> {
+            if local.is_none() {
+                *local = Some(nearby_model(g, me, p).ok_or(Some(()))?);
+            }
+            Ok(local.unwrap_or(model))
+        };
+        let mut made = if law.contains(&model) { model } else { 0 };
+        if made != 0 {
+            made = stand_in(&mut local)?;
         }
-        peds.push((ped, thread, i));
+        let Some((mut ped, mut thread)) = create(g, if made != 0 { made } else { model }, [x, y, z], heading, hostile) else { continue };
+        if made == 0 && crate::scriptthread::call(move || native(IS_PED_A_COP, &ped).is_some_and(|r| r[0] & 0xff != 0)) == Some(true) {
+            delete(ped);
+            law.push(model);
+            made = stand_in(&mut local)?;
+            let Some(c) = create(g, made, [x, y, z], heading, hostile) else { continue };
+            (ped, thread) = c;
+        }
+        if made == 0 && outfit != 0 {
+            crate::outfit::wear_hash(g, ped, outfit);
+        }
+        if group != 0 {
+            crate::scriptthread::call_in(thread, has_ped_task, std::time::Duration::from_secs(5), move || native(SET_PED_RELATIONSHIP_GROUP_HASH, &[ped[0], ped[1], group]));
+        }
+        peds.push((ped, thread, i, gun, melee));
     }
-    for &(ped, _, i) in &peds {
-        loadout(g, ped, GUARD_LOADOUTS[i % GUARD_LOADOUTS.len()]);
-    }
-    for &(ped, thread, _) in &peds {
-        crate::scriptthread::call_in(thread, has_ped_task, std::time::Duration::from_secs(5), move || {
-            let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
-            attack(ped, me, 0);
-            native(SET_PED_KEEP_TASK, &[ped[0], ped[1], 1]);
-        });
-    }
-    for _ in 0..20 {
-        crate::nap(std::time::Duration::from_millis(100));
-        let list: Vec<[u64; 2]> = peds.iter().map(|x| x.0).collect();
-        crate::scriptthread::call(move || list.iter().for_each(|&ped| draw(ped)));
-    }
-    for &(ped, thread, _) in &peds {
-        crate::scriptthread::call_in(thread, has_ped_task, std::time::Duration::from_secs(5), move || let_go(ped));
-        log!("people: enemy {name} {ped:x?}");
-    }
-    tr("{n} of {total} enemies ({name}) ~{range} m away").replacen("{n}", &peds.len().to_string(), 1).replacen("{total}", &n.to_string(), 1).replacen("{name}", &name, 1).replacen("{range}", &format!("{ENEMY_RANGE:.0}"), 1)
+    let (g, job) = (*g, peds.clone());
+    crate::update::spawn(move || {
+        let exists = |ped: [u64; 2]| crate::scriptthread::call(move || native(DOES_ENTITY_EXIST, &ped).is_some_and(|r| r[0] & 0xff != 0)) == Some(true);
+        for (ped, thread, i, gun, melee) in job.into_iter().filter(|x| exists(x.0)) {
+            arm(&g, ped, gun, melee, i);
+            crate::scriptthread::call_in(thread, has_ped_task, std::time::Duration::from_secs(5), move || {
+                if native(DOES_ENTITY_EXIST, &ped).is_none_or(|r| r[0] & 0xff == 0) {
+                    return;
+                }
+                let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
+                attack(ped, me, 0);
+                native(SET_PED_KEEP_TASK, &[ped[0], ped[1], 1]);
+                let_go(ped);
+            });
+            log!("people: enemy {ped:x?}");
+        }
+    });
+    Ok((peds.into_iter().map(|x| (x.2, x.0)).collect(), local.is_some()))
 }
 
 pub fn fight(peds: Vec<[u64; 2]>, target: Option<[u64; 2]>) -> usize {
@@ -931,6 +1080,7 @@ pub fn delete(ped: [u64; 2]) -> String {
 
 pub fn dismiss(_g: &Game) -> String {
     let (list, _) = std::mem::take(&mut *GUARDS.lock().unwrap());
+    OWN_ARMS.lock().unwrap().clear();
     RIDE.lock().unwrap().cars.clear();
     crate::scriptthread::call(combat_end);
     let r = crate::scriptthread::call_in(0, has_ped_task, std::time::Duration::from_secs(5), move || {
@@ -979,6 +1129,7 @@ fn bury_dead() {
         return;
     }
     GUARDS.lock().unwrap().0.retain(|p| !dead.contains(p));
+    OWN_ARMS.lock().unwrap().retain(|a| !dead.contains(&a.0));
     let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
     for mut p in dead {
         native(crate::gd::_REMOVE_FOLLOWER_FROM_PED, &[me[0], me[1], p[0], p[1], 1, 1]);
@@ -988,24 +1139,25 @@ fn bury_dead() {
 }
 
 pub fn give_one(g: &Game, w: u32, preset: u32, last: u64) -> Option<u64> {
-    let r = give_to(g, None, w, preset, last);
+    let r = give_to(g, None, w, preset, last, false);
     r
 }
 
-fn give_to(g: &Game, ped: Option<[u64; 2]>, w: u32, preset: u32, last: u64) -> Option<u64> {
+fn give_to(g: &Game, ped: Option<[u64; 2]>, w: u32, preset: u32, last: u64, melee: bool) -> Option<u64> {
+    let melee = melee || crate::weapons::is_melee(g, w);
     let r = crate::scriptspawn::run_task(g, has_int_task, INT_TASK, GIVE_WEAPON, move |token| {
         let me = ped.unwrap_or_else(|| native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]));
-        vec![me[0], me[1], 0, 0, u64::from(w) | u64::from(preset) << 32, 0xffff_ffff_0000_0002, h("default") << 32, last, 0, u64::from(token)]
+        vec![me[0], me[1], 0, 0, u64::from(w) | u64::from(preset) << 32, 0xffff_ffff_0000_0000 | if melee { 1 } else { 2 }, h("default") << 32, last, 0, u64::from(token)]
     });
     log!("people: give {w:08x} preset {preset:08x} -> {:x?}", r.map(|x| x.0));
     r.map(|x| x.0[0])
 }
 
-pub fn give_ped(g: &Game, ped: [u64; 2], w: u32, preset: u32, mission: bool) -> (Option<u64>, bool) {
+pub fn give_ped(g: &Game, ped: [u64; 2], w: u32, preset: u32, mission: bool, melee: bool) -> (Option<u64>, bool) {
     if mission {
         crate::scriptthread::call(move || native(SET_ENTITY_AS_MISSION_ENTITY, &[ped[0], ped[1], 1, 0]));
     }
-    let r = give_to(g, Some(ped), w, preset, 2 << 32);
+    let r = give_to(g, Some(ped), w, preset, 2 << 32, melee);
     let held = crate::scriptthread::call(move || {
         native(SET_CURRENT_PED_WEAPON, &[ped[0], ped[1], u64::from(w), 1, 0, 0, 0, 4]);
         native(HAS_PED_GOT_WEAPON, &[ped[0], ped[1], u64::from(w), 0xffff_ffff, 0]).is_some_and(|r| r[0] & 0xff != 0)
@@ -1233,7 +1385,7 @@ pub fn order_probe(ped: [u64; 2], target: [u64; 2], fl: u64) -> String {
 
 pub fn guard_loadout(g: &Game, i: usize, name: &str) -> String {
     let Some(ped) = guards().get(i).copied() else { return tr("Nothing found").into() };
-    loadout(g, ped, name);
+    given_landed(g, ped, || loadout(g, ped, name));
     let armed = draw_armed(ped);
     let best = crate::scriptthread::call(move || native(GET_BEST_PED_WEAPON, &[ped[0], ped[1], 0, 1]).map_or(0, |r| r[0] as u32));
     format!("guard {i} {name}: armed {armed} best {best:08x?}")
@@ -1521,13 +1673,15 @@ pub fn step_saved_mode() -> String {
 static SAVED: Mutex<[Option<(u64, u32)>; SAVED_COUNT]> = Mutex::new([None; SAVED_COUNT]);
 
 pub fn saved_to_settings() -> String {
-    let w = GUARD_WEAPON.load(Ordering::Relaxed);
-    SAVED.lock().unwrap().iter().enumerate().filter_map(|(k, s)| s.map(|(m, o)| format!("person{}={m:x},{o:x}\n", k + 1))).chain((w != 0).then(|| format!("guards.weapon={w:x}\n"))).chain(GUARD_GOD.load(Ordering::Relaxed).then(|| "guards.invincible=1\n".to_string())).collect()
+    let (gun, melee) = (GUARD_GUN.load(Ordering::Relaxed), GUARD_MELEE.load(Ordering::Relaxed));
+    SAVED.lock().unwrap().iter().enumerate().filter_map(|(k, s)| s.map(|(m, o)| format!("person{}={m:x},{o:x}\n", k + 1))).chain((gun != 0).then(|| format!("guards.gun={gun:x}\n"))).chain((melee != 0).then(|| format!("guards.melee={melee:x}\n"))).chain(GUARD_GOD.load(Ordering::Relaxed).then(|| "guards.invincible=1\n".to_string())).collect()
 }
 
 pub fn saved_from_settings(get: &dyn Fn(&str) -> Option<String>) {
     GUARD_GOD.store(get("guards.invincible").is_some_and(|v| v.trim() == "1"), Ordering::Relaxed);
-    GUARD_WEAPON.store(get("guards.weapon").and_then(|v| u64::from_str_radix(v.trim(), 16).ok()).unwrap_or(0), Ordering::Relaxed);
+    let hex = |k: &str| get(k).and_then(|v| u64::from_str_radix(v.trim(), 16).ok());
+    GUARD_GUN.store(hex("guards.gun").or_else(|| hex("guards.weapon")).unwrap_or(0), Ordering::Relaxed);
+    GUARD_MELEE.store(hex("guards.melee").unwrap_or(0), Ordering::Relaxed);
     let mut s = SAVED.lock().unwrap();
     for (k, slot) in s.iter_mut().enumerate() {
         *slot = get(&format!("person{}", k + 1)).and_then(|v| parse_saved(&v));
@@ -1793,9 +1947,14 @@ pub fn arm_person(g: &Game, ent: u64) -> String {
         Some(w[0] as u32)
     })
     .flatten()
-    .filter(|&w| w != 0 && w != UNARMED)
+    .filter(|&w| w != 0 && w != UNARMED && !crate::weapons::is_melee(g, w))
     .unwrap_or(WEAPONS[0]);
-    let (r, held) = give_ped(g, ped, w, 0, true);
+    let (r, held) = give_ped(g, ped, w, 0, true, false);
+    keep_armed(ped);
+    if held && r.is_some_and(|r| r != 0) { tr("Given: they hold it now").into() } else { tr("the game refused it").into() }
+}
+
+fn keep_armed(ped: [u64; 2]) {
     let mut armed = ARMED.lock().unwrap();
     armed.retain(|&p| p != ped);
     armed.push(ped);
@@ -1803,7 +1962,6 @@ pub fn arm_person(g: &Game, ent: u64) -> String {
         let old = armed.remove(0);
         crate::scriptthread::call(move || let_go(old));
     }
-    if held && r.is_some_and(|r| r != 0) { tr("Given: they hold it now").into() } else { tr("the game refused it").into() }
 }
 
 static ARMED: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());

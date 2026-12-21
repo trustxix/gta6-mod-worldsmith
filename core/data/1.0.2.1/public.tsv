@@ -219,6 +219,7 @@ hash	ADD_CONTROL_REQUEST	0xfcf521abe199e7ef	VISE profiles/natives.1.0.2.1.json
 hash	ADD_DECAL_WITH_PARAMS	0xd5fd8059a5add7f7	VISE profiles/natives.1.0.2.1.json
 hash	ADD_EXPLOSION	0x6256dacf8290a709	VISE profiles/natives.1.0.2.1.json
 hash	ADD_INVENTORY_ITEM_TO_PED	0xcb938a84ada7aa53	VISE profiles/natives.1.0.2.1.json
+hash	ADD_RELATIONSHIP_GROUP	0xd6a6dbc9c781cf9a	VISE profiles/natives.1.0.2.1.json
 hash	ADD_STATE_REQUEST	0xd9ee36d7a7d55161	VISE profiles/natives.1.0.2.1.json
 hash	ADD_VEHICLE_CUSTOM_ITEM	0xf8d9720ab9633c40	VISE profiles/natives.1.0.2.1.json
 hash	APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS	0xaccb24c8ce258313	VISE profiles/natives.1.0.2.1.json
@@ -279,6 +280,7 @@ hash	GET_CLOSEST_VEHICLE	0xc9bae7e4ad0ba2fc	VISE profiles/natives.1.0.2.1.json
 hash	GET_CURRENT_PED_WEAPON	0x465fe2abc5781bb4	VISE profiles/natives.1.0.2.1.json
 hash	GET_CURRENT_PLAYER_ID	0x726ffb7950d1eb82	VISE profiles/natives.1.0.2.1.json
 hash	GET_DRIVER_OF_VEHICLE	0x9c8175d8d69c4a3e	VISE profiles/natives.1.0.2.1.json
+hash	GET_ENTITY_ATTACHED_TO_TOW_TRUCK	0xc0a55e5736330e13	VISE profiles/natives.1.0.2.1.json
 hash	GET_ENTITY_COORDS	0x6c660bb25792a0f9	VISE profiles/natives.1.0.2.1.json
 hash	GET_ENTITY_HEADING	0x91d0aaf83dcf226a	VISE profiles/natives.1.0.2.1.json
 hash	GET_ENTITY_HEALTH	0x158c3f087dc97878	VISE profiles/natives.1.0.2.1.json
@@ -365,6 +367,7 @@ hash	IS_PED_ARMED	0xf5c1568e3496f097	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_A_COP	0xcc532654bf7ae433	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_A_PLAYER	0x73934974edacb3cb	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_DEAD_OR_DYING	0x7736afc7cce82124	VISE profiles/natives.1.0.2.1.json
+hash	IS_PED_RAGDOLL	0xa7e3a4aab81b1688	openrage script names handlers.tsv
 hash	IS_PED_FLEEING	0xc7e07b7d44331ff4	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_HUMAN	0x566d8862467ff9e2	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_IN_ANY_VEHICLE	0xe2da35f466854298	VISE profiles/natives.1.0.2.1.json
@@ -400,6 +403,7 @@ hash	REMOVE_COLLECTION_ITEM	0x015459341c6a1f83	VISE profiles/natives.1.0.2.1.jso
 hash	REMOVE_CONTROL_REQUEST	0xb02b860c01d73770	VISE profiles/natives.1.0.2.1.json
 hash	REMOVE_DECALS_FROM_VEHICLE	0x28d1ea2eead34512	VISE profiles/natives.1.0.2.1.json
 hash	REMOVE_OUTFIT_KIT_FROM_PED	0xd91aa37e72b91618	VISE profiles/natives.1.0.2.1.json
+hash	REMOVE_RELATIONSHIP_GROUP	0x54c6c25d4945dbbb	VISE profiles/natives.1.0.2.1.json
 hash	REMOVE_VEHICLE_CUSTOM_ITEM	0xbaf45734dd937c4e	VISE profiles/natives.1.0.2.1.json
 hash	REMOVE_WEAPON_FROM_PED_BY_GUID	0x6e7eeb7aae3c48ea	VISE profiles/natives.1.0.2.1.json
 hash	RENDER_SCRIPT_CAMS	0x1b6bd1b0ccd7ee98	VISE profiles/natives.1.0.2.1.json
@@ -431,6 +435,7 @@ hash	SET_DISABLE_VEHICLE_PETROL_TANK_FIRES	0xe64fb50048f67954	VISE profiles/nati
 hash	SET_DRIVER_ABILITY	0xfbd03a3c4e6a0057	VISE profiles/natives.1.0.2.1.json
 hash	SET_DRIVER_AGGRESSIVENESS	0x35efb1c358ce09f7	VISE profiles/natives.1.0.2.1.json
 hash	SET_DRIVE_TASK_CRUISE_SPEED	0x82ce26f7a3647b42	VISE profiles/natives.1.0.2.1.json
+hash	SET_DRIVE_TASK_DRIVING_STYLE	0x827750982531e41c	vicehook sdk/inc/natives.h (corroborated)
 hash	SET_ENTITY_ALPHA	0xe2618458f20896d4	VISE profiles/natives.1.0.2.1.json
 hash	SET_ENTITY_AS_MISSION_ENTITY	0xf7d1a79123e63d77	VISE profiles/natives.1.0.2.1.json
 hash	SET_ENTITY_COLLISION	0xf6bac47309907df6	VISE profiles/natives.1.0.2.1.json
@@ -507,12 +512,14 @@ hash	SET_VEHICLE_ENGINE_ON	0x3465d18749b305eb	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_FIXED	0x562e51a9867eed7d	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_FORWARD_SPEED	0x60ed09180606d50b	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER	0x12c6863a44a5c057	VISE profiles/natives.1.0.2.1.json
+hash	SET_VEHICLE_HOTWIRE_B	0xef7185cf3b34c7c6	VISE plugins/vise-menu/src/natives.hpp; Kerosene research/vehicles/NOTES.md
 hash	SET_VEHICLE_HAS_UNBREAKABLE_LIGHTS	0xfd75fa0d36fc7aa1	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_INDICATOR_LIGHTS	0x1561a233a564614a	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_IS_STOLEN	0x200da36593cd037e	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_IS_WANTED	0x61dea2c9752a9062	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_LIGHTS	0x6ad351829d60f5f1	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_MUD_LEVEL	0x9b34cd75b2ea1b68	VISE profiles/natives.1.0.2.1.json
+hash	SET_VEHICLE_NEEDS_KEYS	0xe0ef4ffb6a7c23c7	VISE docs/re-shards/sweep-veh-obj-systems-1.0.2.1.md; Kerosene research/vehicles/NOTES.md
 hash	SET_VEHICLE_NEON_SIDES	0x10bb3cfc3250a9d5	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_ON_GROUND_PROPERLY	0xfe1f80ad8d9cccda	VISE profiles/natives.1.0.2.1.json
 hash	SET_VEHICLE_STRONG	0x36077fc254ceaaea	VISE profiles/natives.1.0.2.1.json
@@ -535,6 +542,7 @@ hash	TASK_COMBAT_HATED_TARGETS	0x5d642a687e7d4a9e	VISE profiles/natives.1.0.2.1.
 hash	TASK_COMBAT_PED	0xf8453b7b0e991b7b	VISE profiles/natives.1.0.2.1.json
 hash	TASK_ENTER_VEHICLE	0xb92f63573df1af55	VISE profiles/natives.1.0.2.1.json
 hash	TASK_FLEE_PED	0x9202831602bae8a5	VISE profiles/natives.1.0.2.1.json
+hash	TASK_FOLLOW_TO_OFFSET_OF_ENTITY	0xca847381cfb51bd1	VISE profiles/natives.1.0.2.1.json
 hash	TASK_LEAVE_ANY_VEHICLE	0xc090ddb8afb2ab20	VISE profiles/natives.1.0.2.1.json
 hash	TASK_STAND_STILL	0x126ce6a66e641ec1	VISE profiles/natives.1.0.2.1.json
 hash	TASK_START_SCENARIO_IN_PLACE_HASH	0xedd6eab0adb4abc9	VISE profiles/natives.1.0.2.1.json
@@ -685,3 +693,35 @@ hash	UNLOCK_IS_UNLOCKED	0x49fbf18a3b499f38	vicehook sdk/inc/natives.h
 hash	_ITEMDATABASE_GET_ACQUIRE_COSTS_COUNT	0x6d2fbebbfe02252c	vicehook sdk/inc/natives.h
 hash	_GET_PED_BRAWLING_STYLE	0xbba013ae1394a641	vicehook sdk/inc/natives.h
 hash	_SET_PED_BRAWLING_STYLE	0xd7732a927457c33b	vicehook sdk/inc/natives.h
+hash	GET_CLOCK_SECONDS	0x9d4a0f7f49efe541	VISE profiles/natives.1.0.2.1.json
+hash	_SET_ENCODED_DATE_TIME	0x484e801b01b4b2df	VISE profiles/natives.1.0.2.1.json
+hash	_ADD_TO_SECONDS_SINCE_BASE_YEAR	0x78887e27c51ac622	VISE profiles/natives.1.0.2.1.json
+hash	GET_ATTRIBUTE_RANK	0xd6fbf21f5b371dc1	VISE profiles/natives.1.0.2.1.json; VIper mods/examples/max-fitness-stats
+hash	_SET_CHARACTER_STAT_VALUE	0xc9441974e6fa0bd7	VISE profiles/natives.1.0.2.1.json; VIper mods/examples/max-fitness-stats
+hash	_GET_PLAYER_ID_FROM_PLAYER_CHARACTER_HASH	0x0cde8acb5d22736d	VISE profiles/natives.1.0.2.1.json; VIper mods/examples/max-fitness-stats
+hash	_SET_PED_MODE_TYPE	0xd1e1c64df6dea04f	VISE profiles/natives.1.0.2.1.json; worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs SET_STANCE
+hash	_GET_PED_MODE	0xc70d608404473fe8	VISE profiles/natives.1.0.2.1.json; worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs GET_STANCE
+hash	IS_PED_ON_FOOT	0x4c80a64dfe011982	VISE profiles/natives.1.0.2.1.json
+hash	IS_PED_USING_ACTION_MODE	0x2f7a08baff18cb97	VISE profiles/natives.1.0.2.1.json; worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs
+hash	IS_CONTROL_PRESSED	0x6a8da5b50c5de432	openrage script names handlers.tsv
+hash	INPUT_DUCK	0xdb096b85	the-title-hash-database (durtyfree, lynxnathan, openrage, tarekmania)
+num	STANCE_STANDING	0	worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs STANDING
+num	STANCE_PRONE	2	worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs PRONE
+off	MOTION_WANTED_STANCE	0x18	worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone_probe.rs wanted
+addr	MOTION_OF_ENTITY	0x4d9f7c0	worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone_probe.rs MOTION_LOOKUP
+addr	PRONE_ITEM_CHECK	0x77d0e0	worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs ITEM_CHECK
+bytes	PRONE_ITEM_CHECK_CODE	ba 26 00 00 00 45 31 c0	code at PRONE_ITEM_CHECK (worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs ITEM_CHECK_GAME)
+addr	PRONE_USE_CHECK	0xc7b0e8	worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs USE_CHECK + 8
+bytes	PRONE_USE_CHECK_CODE	59 ff 84 c0 75 40 4c 89	code at PRONE_USE_CHECK (worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs USE_CHECK_GAME)
+addr	PRONE_CROUCH_CALL	0x283e6b0	worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone_probe.rs CROUCH_BUTTON + 0x10
+bytes	PRONE_CROUCH_CALL_CODE	e8 9b 3e a2 fe 8b 05 85	code at PRONE_CROUCH_CALL (worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone_probe.rs CROUCH_BUTTON_CODE)
+num	STANCE_CROUCHING	1	worldsmith-prone-firing (Zyder, GPL-3.0) vise-plugin/src/prone.rs CROUCHING
+hash	GET_DISPLAY_NAME_FROM_VEHICLE_MODEL	0x18e48fd30685e9fa	VISE profiles/natives.1.0.2.1.json
+hash	_GET_MOD_KIT_ITEMS	0x16622dea083f0d14	VISE profiles/natives.1.0.2.1.json
+hash	_GET_MOD_SLOTS_FOR_VEHICLE	0x2e5604c482904422	VISE profiles/natives.1.0.2.1.json
+hash	_GET_POSSIBLE_PRESETS_FOR_VEHICLE	0xc16c62d9131b10a7	VISE profiles/natives.1.0.2.1.json
+hash	_GET_VEHICLE_MOD_ITEM_SLOT	0xac7e989ca0303b7a	VISE profiles/natives.1.0.2.1.json
+hash	_GET_SHOP_TYPES_FOR_MOD_ITEM	0xedf4bcce7422ed10	VISE profiles/natives.1.0.2.1.json
+bytes	TIMER_HANDLER_CODE	56 48 83 ec 20 83 79 10	code of the GET_FRAME_TIME and GET_GAME_TIMER handlers (VISE profiles/natives.1.0.2.1.json rva; vicehook src/core.cpp ticks on GET_GAME_TIMER)
+hash	GET_FRAME_TIME	0xeb31c3c7a18dfdd6	VISE profiles/natives.1.0.2.1.json
+hash	GET_GAME_TIMER	0x582c0998b0981713	VISE profiles/natives.1.0.2.1.json

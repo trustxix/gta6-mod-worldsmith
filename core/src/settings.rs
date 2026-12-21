@@ -24,7 +24,7 @@ static LAST: Mutex<String> = Mutex::new(String::new());
 fn current() -> String {
     let b = |f: &AtomicBool| u8::from(f.load(Ordering::Relaxed));
     let s = format!(
-        "toggles={:x}\npeople={}\ntraffic={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\ngraphics={}\nlang={}\nlang_chosen=1\nkeys=2\nkey_fp={:x}\npad_fp_combo={:x}\npad_act_combo={:x}\npad_open_combo={:x}\n",
+        "toggles={:x}\npeople={}\ntraffic={}\ngod={}\nammo={}\nstamina={}\nnever_wanted={}\nmenu_corner={}\nguards={}\nbody_physics={}\nbody_physics2={}\nkey_open={:x}\nkey_act={:x}\nvignette={}\ngraphics={}\nspeedo_unit={}\nspeedo_corner={}\nlang={}\nlang_chosen=1\nkeys=2\nkey_fp={:x}\npad_fp_combo={:x}\npad_act_combo={:x}\npad_open_combo={:x}\n",
         crate::toggles::bits() & !(1 << crate::toggles::FIRST_PERSON),
         crate::toggles::LEVEL[0].load(Ordering::Relaxed),
         crate::toggles::LEVEL[1].load(Ordering::Relaxed),
@@ -40,6 +40,8 @@ fn current() -> String {
         crate::menu::KEY_ACT.load(Ordering::Relaxed),
         crate::toggles::VIGNETTE.load(Ordering::Relaxed),
         (0..crate::toggles::GRAPHICS.len()).map(|k| crate::toggles::graphics_pct(k).to_string()).collect::<Vec<_>>().join(","),
+        crate::toggles::SPEEDO_UNIT.load(Ordering::Relaxed),
+        crate::toggles::SPEEDO_CORNER.load(Ordering::Relaxed),
         crate::lang::code(),
         crate::hotkey::KEY_FP.load(Ordering::Relaxed),
         crate::hotkey::PAD_FP.load(Ordering::Relaxed),
@@ -59,8 +61,11 @@ fn current() -> String {
         + &crate::vehicle::to_settings()
         + &crate::flycar::to_settings()
         + &crate::sky::to_settings()
+        + &crate::car::style_to_settings()
         + &crate::update::to_settings()
-        + &crate::auto::to_settings();
+        + &crate::auto::to_settings()
+        + &format!("key_prone={:x}\npad_prone_combo={:x}\n", crate::hotkey::KEY_PRONE.load(Ordering::Relaxed), crate::hotkey::PAD_PRONE.load(Ordering::Relaxed))
+        + &crate::prone::to_settings();
     s + &crate::hotkey::switch_lines()
 }
 
@@ -89,7 +94,10 @@ pub fn save() {
     let now = current();
     let mut last = LAST.lock().unwrap();
     if *last != now && let Some(p) = crate::log::beside("settings.txt") {
-        if crate::log::write(&p, &now).is_err() {
+        let keys: std::collections::HashSet<&str> = now.lines().filter_map(|l| l.split_once('=').map(|x| x.0)).collect();
+        let old = std::fs::read_to_string(&p).unwrap_or_default();
+        let kept: String = old.lines().filter(|l| l.split_once('=').is_some_and(|(k, _)| !keys.contains(k))).map(|l| format!("{l}\n")).collect();
+        if crate::log::write(&p, &(now.clone() + &kept)).is_err() {
             crate::log!("settings: could not write {}", p.display());
         }
         *last = now;
@@ -147,6 +155,7 @@ pub fn load(g: &Game) {
     crate::vehicle::from_settings(&text);
     crate::flycar::from_settings(&text);
     crate::sky::from_settings(&text);
+    crate::car::style_from_settings(get("autopilot_style"));
     crate::shape::from_settings(g, &text);
     crate::pose::from_settings(g, &text);
     for (p, key) in ["body_physics", "body_physics2"].into_iter().enumerate().filter(|_| get("value.jiggle_chest").is_none()) {
@@ -178,6 +187,15 @@ pub fn load(g: &Game) {
     if let Some(p) = get("pad_open_combo").and_then(|v| u32::from_str_radix(v, 16).ok()).filter(|p| crate::hotkey::OPEN_CHOICES.iter().any(|c| c.0 == *p) && crate::hotkey::open_free(*p)) {
         crate::hotkey::PAD_OPEN.store(p, Ordering::Relaxed);
     }
+    if let Some(k) = get("key_prone").and_then(|v| u16::from_str_radix(v, 16).ok()).filter(|&k| crate::menu::bindable(k) && !crate::menu::hotkey_of_ours(k)) {
+        crate::hotkey::KEY_PRONE.store(k, Ordering::Relaxed);
+    }
+    if let Some(p) = get("pad_prone_combo").and_then(|v| u32::from_str_radix(v, 16).ok()).filter(|p| crate::hotkey::PRONE_CHOICES.iter().any(|c| c.0 == *p) && crate::hotkey::open_free(*p) && *p != crate::hotkey::PAD_OPEN.load(Ordering::Relaxed)) {
+        crate::hotkey::PAD_PRONE.store(p, Ordering::Relaxed);
+    }
+    crate::prone::from_settings(&|k| get(k).map(str::to_string));
+    crate::toggles::SPEEDO_UNIT.store(get("speedo_unit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) % 3, Ordering::Relaxed);
+    crate::toggles::SPEEDO_CORNER.store(get("speedo_corner").and_then(|v| v.parse::<usize>().ok()).unwrap_or(3) % 4, Ordering::Relaxed);
     crate::menu::CORNER.store(get("menu_corner").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) % 4, Ordering::Relaxed);
     if let Ok(ped) = crate::game::player_ped(g) {
         for (k, f, set) in [("god", &crate::player::GOD, crate::player::set_god as fn(&Game, u64, bool)), ("ammo", &crate::player::AMMO, crate::player::set_ammo), ("stamina", &crate::player::STAMINA, crate::player::set_stamina)] {
@@ -203,6 +221,7 @@ pub fn reset_all(g: &Game) -> String {
     crate::vehicle::reset(g);
     crate::sky::reset(g);
     crate::flycar::reset();
+    crate::prone::set_weapons(true);
     for k in 0..2 {
         toggles::set_level(k, 0);
     }
