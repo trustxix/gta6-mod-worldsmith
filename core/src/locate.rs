@@ -66,7 +66,57 @@ fn identify(base: u64) -> Option<&'static Build> {
         (size, Some(cv)) => (size, cv),
         _ => return None,
     };
-    BUILDS.iter().find(|b| b.codeview_guid == guid && b.codeview_age == age && b.size_of_image == size)
+    BUILDS.iter().find(|b| {
+        b.codeview_guid == guid && b.codeview_age == age
+            && (b.size_of_image == size || lmb_image(base, b.size_of_image, size))
+    })
+}
+
+const SECTION_BYTES: usize = 40;
+const LMB_SECTIONS: [&[u8; 8]; 5] = [
+    b".nvbc\0\0\0", b".nvid\0\0\0", b".nvi\0\0\0\0", b".nvpd\0\0\0", b".nvsr\0\0\0",
+];
+const LMB_TAIL_BYTES: usize = SECTION_BYTES * LMB_SECTIONS.len();
+
+// LMB 0.9 appends five sections after the original image. Require the original
+// CodeView identity above and a contiguous conversion tail ending at SizeOfImage.
+fn lmb_image(base: u64, original: u32, size: u32) -> bool {
+    if size <= original || !mapped_name(base).eq_ignore_ascii_case("larp.exe") {
+        return false;
+    }
+    let Some(pe) = read::<u32>(base + 0x3c).map(|off| base + u64::from(off)) else { return false };
+    let (Some(count), Some(opt)) = (read::<u16>(pe + 6), read::<u16>(pe + 20)) else { return false };
+    let count = usize::from(count);
+    if count <= LMB_SECTIONS.len() || count > 96 {
+        return false;
+    }
+    let tail = pe + 24 + u64::from(opt) + ((count - LMB_SECTIONS.len()) * SECTION_BYTES) as u64;
+    read_bytes(tail, LMB_TAIL_BYTES).is_some_and(|headers| lmb_sections(&headers, original, size))
+}
+
+fn lmb_sections(headers: &[u8], mut next: u32, size: u32) -> bool {
+    if headers.len() != LMB_TAIL_BYTES {
+        return false;
+    }
+    for (section, name) in headers.chunks_exact(SECTION_BYTES).zip(LMB_SECTIONS) {
+        let len = u32::from_le_bytes(section[8..12].try_into().unwrap());
+        let start = u32::from_le_bytes(section[12..16].try_into().unwrap());
+        if &section[..8] != name || start != next || len == 0 {
+            return false;
+        }
+        let Some(end) = start.checked_add(len).and_then(|n| n.checked_next_multiple_of(4096)) else { return false };
+        next = end;
+    }
+    next == size
+}
+
+impl Game {
+    pub(crate) fn is_lmb(&self) -> bool {
+        pe_identity(self.base).is_some_and(|(size, cv)| {
+            cv == Some((self.build.codeview_guid, self.build.codeview_age))
+                && lmb_image(self.base, self.build.size_of_image, size)
+        })
+    }
 }
 
 fn forced_unknown() -> bool {
@@ -194,24 +244,75 @@ pub fn find_game() -> Option<Game> {
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
     use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW};
     use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
 
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    fn mapped_exe() -> Option<u64> {
-        let exe = std::env::var_os("WORLDSMITH_GAME_EXE")?;
+    #[test]
+    fn lmb_tail_must_cover_exactly_the_extension() {
+        let mut headers = [0u8; 200];
+        for (i, name) in [".nvbc", ".nvid", ".nvi", ".nvpd", ".nvsr"].iter().enumerate() {
+            let h = &mut headers[i * 40..][..40];
+            h[..name.len()].copy_from_slice(name.as_bytes());
+            h[8] = 1;
+            h[12..16].copy_from_slice(&((i as u32 + 1) * 4096).to_le_bytes());
+        }
+        assert!(super::lmb_sections(&headers, 4096, 6 * 4096));
+        assert!(!super::lmb_sections(&headers, 4096, 7 * 4096));
+        assert!(!super::lmb_sections(&headers[..160], 4096, 6 * 4096));
+        // Corrupt the name, its padding, a virtual size, and a section start.
+        for index in [0, 7, 48, 92] {
+            headers[index] ^= 1;
+            assert!(!super::lmb_sections(&headers, 4096, 6 * 4096));
+            headers[index] ^= 1;
+        }
+        headers[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(!super::lmb_sections(&headers, 4096, 6 * 4096));
+    }
+
+    struct MappedImage(HMODULE);
+
+    impl MappedImage {
+        fn base(&self) -> u64 {
+            self.0 as u64 & !3
+        }
+    }
+
+    impl Drop for MappedImage {
+        fn drop(&mut self) {
+            // FreeLibrary needs the original tagged handle.
+            unsafe { FreeLibrary(self.0) };
+        }
+    }
+
+    fn map_image(variable: &str) -> Option<MappedImage> {
+        let exe = std::env::var_os(variable)?;
         let wide: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(exe.as_os_str()).chain([0]).collect();
         let h = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_AS_IMAGE_RESOURCE) };
         assert!(!h.is_null(), "could not map the exe");
-        Some(h as u64 & !3)
+        Some(MappedImage(h))
+    }
+
+    #[test]
+    fn identifies_lmb_conversion_without_running_it() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(image) = map_image("WORLDSMITH_LMB_EXE") else { return };
+        let base = image.base();
+        let build = super::identify(base).expect("supported LMB conversion");
+        assert!((super::Game { base, build }).is_lmb());
+        assert!(!super::runs(base));
     }
 
     #[test]
     fn identifies_mapped_game_image() {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(base) = mapped_exe() else { return };
-        assert_eq!(super::identify(base).map(|b| b.name), Some("1.0.2.1"));
+        let Some(image) = map_image("WORLDSMITH_GAME_EXE") else { return };
+        let base = image.base();
+        let build = super::identify(base).unwrap();
+        assert_eq!(build.name, "1.0.2.1");
+        assert!(!(super::Game { base, build }).is_lmb());
         assert_eq!(super::identify(base + 0x1_0000).map(|b| b.name), None);
         assert!(!super::runs(base));
         assert!(super::find_game().is_none());
@@ -220,7 +321,15 @@ mod tests {
     #[test]
     fn patched_image_by_signatures() {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(base) = mapped_exe() else { return };
+        let Some(image) = map_image("WORLDSMITH_GAME_EXE") else { return };
+        let base = image.base();
+        // Public builds omit the probes. The fallback must reject an empty set.
+        if super::SIGNATURES.is_empty() {
+            assert_eq!(super::check(base), Err("(no signatures in this build)"));
+            let (size, cv) = super::pe_identity(base).unwrap();
+            assert!(super::patched(base, size, cv).is_none());
+            return;
+        }
         let t = std::time::Instant::now();
         assert_eq!(super::check(base), Ok(super::SIGNATURES.len()));
         eprintln!("signature check, first (pages from disk): {:.3} ms", t.elapsed().as_secs_f64() * 1000.0);
