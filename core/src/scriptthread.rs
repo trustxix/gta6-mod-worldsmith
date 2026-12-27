@@ -286,10 +286,17 @@ fn handlers(base: u64) -> &'static HashMap<u64, u64> {
     })
 }
 
+fn point_order(lmb: bool) -> [usize; 3] {
+    if lmb { [2, 1, 0] } else { [0, 1, 2] }
+}
+
 pub fn install(g: &Game) {
     GAME_BASE.store(g.base, Ordering::SeqCst);
     let h = handlers(g.base);
-    for (k, &(id, expect, cover)) in POINTS.iter().enumerate() {
+    // LMB redirects PLAYER_PED_ID. Prefer the game timer over the frame
+    // timer so the worker can dispatch jobs once the world loads.
+    for k in point_order(g.is_lmb()) {
+        let (id, expect, cover) = POINTS[k];
         let Some(&site) = h.get(&id) else { continue };
         let prologue = expect.to_le_bytes();
         if crate::vmhook::patch(site, expect, |back| trampoline(&prologue[..cover], back), cover - 5) {
@@ -430,6 +437,13 @@ pub const IS_PED_SITTING_IN_ANY_VEHICLE: u64 = crate::gd::IS_PED_SITTING_IN_ANY_
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_lmb_prefers_the_game_timer() {
+        assert_eq!(super::point_order(false), [0, 1, 2]);
+        assert_eq!(super::point_order(true).map(|i| super::POINTS[i].0),
+            [crate::gd::GET_GAME_TIMER, crate::gd::GET_FRAME_TIME, super::PLAYER_PED_ID]);
+    }
+
     #[test]
     fn handlers_found_past_detours() {
         use windows_sys::Win32::Foundation::FreeLibrary;
