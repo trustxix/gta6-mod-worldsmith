@@ -73,13 +73,16 @@ fn identify(base: u64) -> Option<&'static Build> {
 }
 
 const SECTION_BYTES: usize = 40;
+
+// LMB's converter adds these PE sections. Match only its full five-section layout.
+// https://github.com/larp-more-better/larp-more-better (its converter's verify.rs)
 const LMB_SECTIONS: [&[u8; 8]; 5] = [
     b".nvbc\0\0\0", b".nvid\0\0\0", b".nvi\0\0\0\0", b".nvpd\0\0\0", b".nvsr\0\0\0",
 ];
 const LMB_TAIL_BYTES: usize = SECTION_BYTES * LMB_SECTIONS.len();
 
-// LMB 0.9 appends five sections after the original image. Require the original
-// CodeView identity above and a contiguous conversion tail ending at SizeOfImage.
+// After matching the original CodeView identity, require contiguous sections
+// from the original image boundary to SizeOfImage.
 fn lmb_image(base: u64, original: u32, size: u32) -> bool {
     if size <= original || !mapped_name(base).eq_ignore_ascii_case("larp.exe") {
         return false;
