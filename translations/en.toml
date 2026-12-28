@@ -11,6 +11,8 @@ language = "English"
 # A Windows font for scripts Segoe UI lacks, e.g. "Microsoft YaHei UI" (Chinese), "Yu Gothic UI" (Japanese),
 # "Malgun Gothic" (Korean). Leave it out for Latin, Cyrillic or Greek.
 # font = ""
+# A right-to-left language (Arabic, Persian, Hebrew...) sets rtl = true: the menu is mirrored and its text is read right to left.
+rtl = false
 
 [strings]
 "(camera)" = "(camera)"

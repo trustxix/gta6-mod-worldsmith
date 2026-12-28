@@ -4072,8 +4072,8 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         } else {
             draw("art by Cavs", rect_raw(0, head - s(19), w - s(5), head), 0x3a0a2a, f_credit, DT_RIGHT);
             draw("art by Cavs", rect_raw(0, head - s(20), w - s(6), head - s(1)), 0xffffff, f_credit, DT_RIGHT);
-            text("WorldSmith Trainer", rect(s(6), head - s(19), w, head), 0x3a0a2a, f_credit, DT_LEFT);
-            text("WorldSmith Trainer", rect(s(5), head - s(20), w, head - s(1)), 0xffffff, f_credit, DT_LEFT);
+            draw("WorldSmith Trainer", rect_raw(s(6), head - s(19), w, head), 0x3a0a2a, f_credit, DT_LEFT);
+            draw("WorldSmith Trainer", rect_raw(s(5), head - s(20), w, head - s(1)), 0xffffff, f_credit, DT_LEFT);
         }
         text(&title.to_uppercase(), rect(pad, head, w - pad - s(70), head + bar), CYAN, f_bar, DT_LEFT);
         text(&format!("{} / {}", (sel + 1).min(total), total), rect(pad, head, w - pad, head + bar), DIM, f_bar, DT_RIGHT);
@@ -4241,7 +4241,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
             }
             _ => format!("{}   \u{2191}\u{2193} {}   Enter {}   Esc {}", tr("Type to search"), tr("Move"), tr("Run"), tr("Cancel")),
         };
-        draw(&keys, rect(0, head + bar + rows_h + s(2), w, head + bar + rows_h + s(32)), DIM, f_foot, DT_CENTER);
+        text(&keys, rect(0, head + bar + rows_h + s(2), w, head + bar + rows_h + s(32)), DIM, f_foot, DT_CENTER);
         let foot = rect(0, head + bar + rows_h + s(28), w, panel_h - s(4));
         match newer {
             Some(tag) => text(&format!("\u{2605}  {}: {tag}  \u{b7}  git.gtahub.st  \u{2605}", tr("Update available")), foot, mix(ORANGE, 0xfff0a0, p), f_foot, DT_CENTER),
