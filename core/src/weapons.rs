@@ -911,7 +911,7 @@ pub fn remove() {
 
 pub fn reset() {
     remove();
-    for s in [&NO_SPREAD, &NO_WEAR, &TELEPORT, &NUKE] {
+    for s in [&NO_SPREAD, &NO_WEAR, &TELEPORT, &NUKE, &SILENT] {
         s.store(false, Ordering::Relaxed);
     }
     FUN.store(0, Ordering::Relaxed);
@@ -919,7 +919,7 @@ pub fn reset() {
 
 pub fn to_settings() -> String {
     let saved = SAVED.lock().unwrap().iter().map(|(w, r, v)| if *v == 0 { format!("{w:08x}:{r}") } else { format!("{w:08x}:{r}:{v:08x}") }).collect::<Vec<_>>().join(",");
-    format!("weapons.saved={saved}\nweapons.no_spread={}\nweapons.no_wear={}\nweapons.fun={}\n", u8::from(NO_SPREAD.load(Ordering::Relaxed)), u8::from(NO_WEAR.load(Ordering::Relaxed)), FUN.load(Ordering::Relaxed))
+    format!("weapons.saved={saved}\nweapons.no_spread={}\nweapons.no_wear={}\nweapons.fun={}\nweapons.silent={}\n", u8::from(NO_SPREAD.load(Ordering::Relaxed)), u8::from(NO_WEAR.load(Ordering::Relaxed)), FUN.load(Ordering::Relaxed), u8::from(SILENT.load(Ordering::Relaxed)))
 }
 
 pub fn from_settings(text: &str) {
@@ -934,6 +934,7 @@ pub fn from_settings(text: &str) {
         .collect();
     NO_SPREAD.store(get("weapons.no_spread") == Some("1"), Ordering::Relaxed);
     NO_WEAR.store(get("weapons.no_wear") == Some("1"), Ordering::Relaxed);
+    SILENT.store(get("weapons.silent") == Some("1"), Ordering::Relaxed);
     FUN.store(get("weapons.fun").and_then(|v| v.parse().ok()).filter(|&k| k < FUN_KINDS.len()).unwrap_or(0), Ordering::Relaxed);
 }
 

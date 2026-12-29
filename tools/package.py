@@ -51,7 +51,7 @@ def release_inputs(a):
 def trainer_release(a):
     out = a.out
     target = ws / 'target' / 'package'
-    env = dict(os.environ, WORLDSMITH_DATA=str(a.data.resolve()), WORLDSMITH_VERSION=datetime.date.today().strftime('%Y.%m.%d'))
+    env = dict(os.environ, WORLDSMITH_DATA=str(a.data.resolve()), WORLDSMITH_VERSION=a.version)
     env = pathless(env, ws)
 
     def cargo(*args, **extra):
@@ -193,6 +193,7 @@ def main():
     ap = argparse.ArgumentParser(description='Build the worldsmith release.')
     ap.add_argument('--data', type=pathlib.Path, default=ws / 'lists', help='folder holding the data lists (default: lists/)')
     ap.add_argument('out', nargs='?', type=pathlib.Path, default=ws.parent / 'dist')
+    ap.add_argument('--version', default=datetime.date.today().strftime('%Y.%m.%d'), help='e.g. 2026.12.29.4 (default: today)')
     a = ap.parse_args()
     release_inputs(a)
     trainer_release(a)

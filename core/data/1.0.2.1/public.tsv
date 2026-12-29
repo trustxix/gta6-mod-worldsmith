@@ -144,6 +144,11 @@ addr	WORLD_QUEUE_ADD	0xa7e7e0	VIper crates/viper-layout/src/game.rs
 addr	WRITE_BUTTON	0x439eeb0	VIper mods/examples/kbm/src/kbm.rs
 addr	WRITE_LEFT_STICK	0x1fec90	VIper mods/examples/kbm/src/kbm.rs
 addr	WRITE_TRIGGER	0x439eef0	VIper mods/examples/kbm/src/kbm.rs
+addr	PAD_UPDATE	0x7a4150	TrustNo1/Darner native/crates/darner-input/src/engine.rs (the function it replaces)
+bytes	PAD_UPDATE_CODE	41 57 41 56 41 55 41 54	code at PAD_UPDATE (TrustNo1/Darner native/crates/darner-input/src/engine.rs)
+bytes	WRITE_BUTTON_CODE	b8 01 00 00 00 c4 e2 69	code at WRITE_BUTTON
+bytes	WRITE_TRIGGER_CODE	56 57 48 83 ec 28 c5 f8	code at WRITE_TRIGGER
+bytes	WRITE_LEFT_STICK_CODE	56 48 83 ec 60 c5 78 29	code at WRITE_LEFT_STICK
 off	CONTAINER_ENTRY_ITEM	16	VIper crates/viper-layout/src/game.rs inventory::CONTAINER (doc)
 off	CONTAINER_ENTRY_SIZE	24	VIper crates/viper-layout/src/game.rs inventory::CONTAINER (doc)
 off	CONTAINER_GROUPS	0x68	VIper crates/viper-layout/src/game.rs inventory::MAP_GROUPS

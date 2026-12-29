@@ -40,6 +40,47 @@ const SITES: [(u64, u64, Kind); 17] = [
     (crate::gd::PAD_WRITE_SITE_17, WRITE_LEFT_STICK, Kind::Stick),
 ];
 
+const ENTRIES: [(u64, [u8; 8], usize, Kind); 3] = [
+    (WRITE_BUTTON, crate::gd::WRITE_BUTTON_CODE, 5, Kind::Button),
+    (WRITE_TRIGGER, crate::gd::WRITE_TRIGGER_CODE, 6, Kind::Trigger),
+    (WRITE_LEFT_STICK, crate::gd::WRITE_LEFT_STICK_CODE, 5, Kind::Stick),
+];
+static AT_ENTRIES: AtomicBool = AtomicBool::new(false);
+
+fn update_replaced(base: u64) -> bool {
+    read::<u64>(base + crate::gd::PAD_UPDATE) != Some(u64::from_le_bytes(crate::gd::PAD_UPDATE_CODE))
+}
+
+fn engage_entries(base: u64, deadline: u64) -> bool {
+    if AT_ENTRIES.load(Ordering::Relaxed) {
+        return true;
+    }
+    for (i, &(f, code, cover, kind)) in ENTRIES.iter().enumerate() {
+        let expect = u64::from_le_bytes(code);
+        if !crate::vmhook::patch_with(base + f, expect, |_, back| entry_stub(kind, deadline, &code[..cover], back), cover - 5) {
+            for &(f, code, _, _) in &ENTRIES[..i] {
+                unsafe { crate::vmhook::store_code(base + f, u64::from_le_bytes(code)) };
+            }
+            return false;
+        }
+    }
+    AT_ENTRIES.store(true, Ordering::Relaxed);
+    true
+}
+
+fn entry_stub(kind: Kind, deadline: u64, covered: &[u8], back: u64) -> Vec<u8> {
+    let mut c: Vec<u8> = vec![0x41, 0x53, 0x48, 0xa1];
+    c.extend(CLOCK.to_le_bytes());
+    c.extend([0x49, 0xbb]);
+    c.extend(deadline.to_le_bytes());
+    c.extend([0x49, 0x3b, 0x03, 0x41, 0x5b]);
+    c.extend(kind.zero());
+    c.extend(covered);
+    c.extend([0xff, 0x25, 0, 0, 0, 0]);
+    c.extend(back.to_le_bytes());
+    c
+}
+
 const CLOCK: u64 = 0x7ffe_0008;
 const SECOND: u64 = 10_000_000;
 const STUB: u64 = 0x40;
@@ -94,17 +135,23 @@ fn clock() -> u64 {
     unsafe { std::ptr::read_volatile(CLOCK as *const u64) }
 }
 
+impl Kind {
+    fn zero(self) -> &'static [u8] {
+        match self {
+            Kind::Button => &[0x73, 0x03, 0x45, 0x31, 0xc0],
+            Kind::Trigger => &[0x73, 0x04, 0xc5, 0xe8, 0x57, 0xd2],
+            Kind::Stick => &[0x73, 0x08, 0xc5, 0xf0, 0x57, 0xc9, 0xc5, 0xe8, 0x57, 0xd2],
+        }
+    }
+}
+
 fn stub(kind: Kind, at: u64, deadline: u64, to: u64) -> Vec<u8> {
     let mut c: Vec<u8> = vec![0x48, 0xa1];
     c.extend(CLOCK.to_le_bytes());
     c.extend([0x48, 0x3b, 0x05]);
     let next = at + c.len() as u64 + 4;
     c.extend(((deadline as i64 - next as i64) as i32).to_le_bytes());
-    match kind {
-        Kind::Button => c.extend([0x73, 0x03, 0x45, 0x31, 0xc0]),
-        Kind::Trigger => c.extend([0x73, 0x04, 0xc5, 0xe8, 0x57, 0xd2]),
-        Kind::Stick => c.extend([0x73, 0x08, 0xc5, 0xf0, 0x57, 0xc9, 0xc5, 0xe8, 0x57, 0xd2]),
-    }
+    c.extend(kind.zero());
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
     c.extend(to.to_le_bytes());
     c
@@ -154,6 +201,14 @@ fn engage() {
     }
     push_deadline();
     let t = Instant::now();
+    if update_replaced(base) {
+        if !engage_entries(base, page) {
+            FAILED.store(true, Ordering::Relaxed);
+            return log!("pad: the launcher reads the pad itself and its way in is not as expected; the game keeps the controller while the menu is open");
+        }
+        ENGAGED.store(true, Ordering::Relaxed);
+        return log!("pad: input gate in, for a launcher that reads the pad itself ({} ms)", t.elapsed().as_millis());
+    }
     set_calls(SITES.iter().enumerate().map(|(i, (s, _, _))| (base + s, page + FIRST + i as u64 * STUB)));
     ENGAGED.store(true, Ordering::Relaxed);
     log!("pad: input gate in ({} ms)", t.elapsed().as_millis());
@@ -165,6 +220,9 @@ fn release() {
     }
     let (base, page) = (BASE.load(Ordering::Relaxed), PAGE.load(Ordering::Relaxed));
     unsafe { std::ptr::write_volatile(page as *mut u64, 0) };
+    if AT_ENTRIES.load(Ordering::Relaxed) {
+        return;
+    }
     set_calls(SITES.iter().enumerate().filter(|(i, (s, _, _))| call_target(base + s) == Some(page + FIRST + *i as u64 * STUB)).map(|(_, (s, f, _))| (base + s, base + f)));
 }
 
@@ -197,6 +255,12 @@ pub fn stop() {
     }
     ACTIVE.store(false, Ordering::Relaxed);
     release();
+    if AT_ENTRIES.swap(false, Ordering::Relaxed) {
+        let base = BASE.load(Ordering::Relaxed);
+        for (f, code, _, _) in ENTRIES {
+            unsafe { crate::vmhook::store_code(base + f, u64::from_le_bytes(code)) };
+        }
+    }
     if HOLD.swap(false, Ordering::Relaxed) {
         crate::hide::menu_hold(false);
     }
@@ -298,6 +362,11 @@ mod tests {
             assert!(c.len() as u64 <= super::STUB);
             assert_eq!(&c[..2], &[0x48, 0xa1]);
             assert_eq!(&c[c.len() - 14..c.len() - 8], &[0xff, 0x25, 0, 0, 0, 0]);
+        }
+        for (_, code, cover, kind) in super::ENTRIES {
+            let c = super::entry_stub(kind, 0x1000_0000, &code[..cover], 0x1400_0000);
+            assert_eq!(&c[c.len() - 14 - cover..c.len() - 14], &code[..cover]);
+            assert_eq!((c[0..2].to_vec(), c[25..27].to_vec()), (vec![0x41, 0x53], vec![0x41, 0x5b]));
         }
     }
 }
