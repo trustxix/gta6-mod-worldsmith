@@ -530,6 +530,8 @@ pub fn toggle_spread(g: &Game) -> String {
 
 pub static TELEPORT: AtomicBool = AtomicBool::new(false);
 pub static NUKE: AtomicBool = AtomicBool::new(false);
+pub static SILENT: AtomicBool = AtomicBool::new(false);
+static SILENT_NEXT: AtomicU64 = AtomicU64::new(0);
 pub static FUN: AtomicUsize = AtomicUsize::new(0);
 pub const FUN_KINDS: [(&str, u64); 8] = [("Off", 0), ("Fire", 2), ("Explosion", 0), ("Water", 10), ("Firework", 21), ("Airstrike", AIRSTRIKE), ("Delete people", DELETE), ("Vehicle cannon", CANNON)];
 const AIRSTRIKE: u64 = u64::MAX;
@@ -556,6 +558,62 @@ static NEXT_FUN: AtomicU64 = AtomicU64::new(0);
 fn now_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+pub fn silent_label() -> String {
+    format!("{}: {}", tr("Silent aim"), if SILENT.load(Ordering::Relaxed) { tr("on") } else { tr("off") })
+}
+
+pub fn toggle_silent() -> String {
+    SILENT.fetch_xor(true, Ordering::Relaxed);
+    silent_label()
+}
+
+fn silent_shot(g: &Game) {
+    const SILENT_REACH: f32 = 160.0;
+    const SILENT_CONE: f32 = 0.14;
+    let head = u64::from(crate::garage::joaat("skel_head"));
+    let (Some((from, dir)), Ok(mine)) = (crate::esp::view(g), crate::game::player_ped(g)) else { return };
+    let guards = crate::people::guards();
+    let off = move |q: [f32; 3]| {
+        let d = [q[0] - from[0], q[1] - from[1], q[2] - from[2]];
+        let along = d[0] * dir[0] + d[1] * dir[1] + d[2] * dir[2];
+        (along > 1.0).then(|| ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - along * along).max(0.0).sqrt() / along, along))
+    };
+    let mut near: Vec<(f32, u64)> = crate::people::peds_near(g, mine, from, SILENT_REACH)
+        .into_iter()
+        .filter_map(|e| Some((off(crate::game::world_position(e)?)?.0, e)))
+        .filter(|x| x.0 < SILENT_CONE)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (base, seen) = (g.base, near.len());
+    let hit = crate::scriptthread::call(move || {
+        let p = me()?;
+        let mate = crate::swap::partner_ped().map(|x| x.1);
+        let mut w = [0u64; 4];
+        native(GET_CURRENT_PED_WEAPON, &[p[0], p[1], w.as_mut_ptr() as u64, 0, 0]);
+        for (_, e) in near.into_iter().take(6) {
+            let h = crate::scriptthread::handle_of(base, e);
+            let yes = |id: u64, rest: &[u64]| native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
+            if h[0] == 0 || Some(h) == mate || guards.contains(&h) || !yes(crate::gd::IS_PED_HUMAN, &[]) || yes(crate::gd::IS_PED_DEAD_OR_DYING, &[1]) {
+                continue;
+            }
+            let bone = native(crate::gd::GET_ENTITY_BONE_INDEX_BY_NAME, &[h[0], h[1], head])?[0] & 0xffff_ffff;
+            if bone == 0xffff_ffff {
+                continue;
+            }
+            let at = crate::scriptthread::to_v3(&native(crate::gd::GET_WORLD_POSITION_OF_ENTITY_BONE, &[h[0], h[1], bone])?);
+            let Some((_, len)) = off(at) else { continue };
+            if probe(p, from, at).is_some_and(|x| x.1 != h) {
+                continue;
+            }
+            let step = |k: f32| crate::scriptthread::v3([0, 1, 2].map(|i| at[i] + (at[i] - from[i]) / len * k));
+            let (a, b) = (step(-0.15), step(0.18));
+            return native(crate::gd::SHOOT_SINGLE_BULLET_BETWEEN_COORDS, &[a[0], a[1], b[0], b[1], 500, 1, w[0], p[0], p[1], 1, f(-1.0), 0]);
+        }
+        None
+    });
+    crate::dlog!("weapons: silent aim: {seen} near the line, hit {hit:x?}");
 }
 
 pub fn toggle_teleport() -> String {
@@ -665,6 +723,11 @@ fn seat_in(p: [u64; 2], v: [u64; 2]) -> Seat {
 }
 
 fn on_shot(g: &Game) {
+    if SILENT.load(Ordering::Relaxed) && now_ms() >= SILENT_NEXT.load(Ordering::Relaxed) {
+        SILENT_NEXT.store(now_ms() + 60, Ordering::Relaxed);
+        silent_shot(g);
+        SILENT_NEXT.store(now_ms() + 60, Ordering::Relaxed);
+    }
     let (tp, nuke, fun, wear) = (TELEPORT.load(Ordering::Relaxed), NUKE.load(Ordering::Relaxed), FUN.load(Ordering::Relaxed), NO_WEAR.load(Ordering::Relaxed));
     if !(tp || nuke || fun != 0 || wear) {
         return;

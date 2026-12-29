@@ -37,7 +37,7 @@ exit /b 0
 
 rem :known <registry key>: every launcher named there that is still where it was.
 :known
-for /f "tokens=*" %%L in ('reg query "%~1" 2^>nul ^| findstr /i /c:"\darner.exe" /c:"\larp.exe" /c:"\larp-launcher.exe" /c:"\vodka.exe" /c:"\bandaid.exe"') do (
+for /f "tokens=*" %%L in ('reg query "%~1" 2^>nul ^| findstr /i /c:"\darner.exe" /c:"\larp.exe" /c:"\larp-launcher.exe" /c:"\vodka.exe" /c:"\bandaid.exe" /c:"\jaxe.exe" /c:"\jaxe Launcher.exe"') do (
   set "KL=%%L"
   set "KL=!KL:.FriendlyAppName=!"
   set "KL=!KL:    REG_SZ=|!"
@@ -50,6 +50,8 @@ if "%~1"=="" exit /b 0
 if exist "%~1\darner-native.exe" exit /b 0
 if exist "%~1\darner.exe" call :into "%~1"
 if exist "%~1\larp-launcher.exe" call :into "%~1"
+if exist "%~1\jaxe.exe" call :into "%~1"
+if exist "%~1\bin\jaxe.exe" call :into "%~1\bin"
 if exist "%~1\larp.exe" call :into "%~1"
 if exist "%~1\bin\larp.exe" call :into "%~1\bin"
 if exist "%~1\bandaid.exe" call :into "%~1"

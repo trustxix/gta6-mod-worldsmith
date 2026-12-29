@@ -213,7 +213,7 @@ set "ED="
 set "MODSD="
 set "LDRD="
 set "KNOWN="
-for %%E in (darner larp bandaid vodka) do if not defined ED (
+for %%E in (darner larp bandaid vodka jaxe) do if not defined ED (
   if exist "!BASE!\%%E.exe" set "ED=!BASE!"& set "KNOWN=%%E"
   if exist "!BASE!\bin\%%E.exe" set "ED=!BASE!\bin"& set "KNOWN=%%E"
 )
@@ -229,6 +229,7 @@ if defined KNOWN (
   if "!KNOWN!"=="bandaid" set "LN=bandaid"
   if "!KNOWN!"=="vodka" set "LN=VODKA"
   if "!KNOWN!"=="darner" set "LN=Darner"
+  if "!KNOWN!"=="jaxe" set "LN=Jaxe"
   if exist "!BASE!\larp-launcher.exe" set "LN=Larp More Better"
   call :addopt K "!ED!" "Install to !LN!: !ED!"
 )
@@ -304,7 +305,7 @@ exit /b 0
 
 rem :known <registry key>: every launcher named there that is still where it was.
 :known
-for /f "tokens=*" %%L in ('reg query "%~1" 2^>nul ^| findstr /i /c:"\darner.exe" /c:"\larp.exe" /c:"\larp-launcher.exe" /c:"\vodka.exe" /c:"\bandaid.exe"') do (
+for /f "tokens=*" %%L in ('reg query "%~1" 2^>nul ^| findstr /i /c:"\darner.exe" /c:"\larp.exe" /c:"\larp-launcher.exe" /c:"\vodka.exe" /c:"\bandaid.exe" /c:"\jaxe.exe" /c:"\jaxe Launcher.exe"') do (
   set "KL=%%L"
   set "KL=!KL:.FriendlyAppName=!"
   set "KL=!KL:    REG_SZ=|!"
@@ -323,7 +324,7 @@ if exist "!F!\larp-launcher.exe" if not exist "!F!\larp.exe" if not exist "!F!\b
   set "CNFHIT=1"
   call :addexe "!F!" "!F!"
 )
-for %%E in (darner.exe larp.exe bandaid.exe vodka.exe) do (
+for %%E in (darner.exe larp.exe bandaid.exe vodka.exe jaxe.exe) do (
   if exist "!F!\%%E" (
     set "CNFHIT=1"
     call :addexe "!F!" "!F!"
@@ -360,6 +361,7 @@ if exist "%~1\vodka.exe" set "LN=VODKA"
 if exist "%~1\larp-launcher.exe" set "LN=Larp More Better"
 if exist "%~1\..\larp-launcher.exe" set "LN=Larp More Better"
 if exist "%~1\darner.exe" set "LN=Darner"& set "HAVEDARNER=1"
+if exist "%~1\jaxe.exe" set "LN=Jaxe"
 set "K=!E!"
 set /a E+=1
 set "ET!E!=X"
@@ -413,6 +415,8 @@ rem Larp More Better loads mods\ beside its larp.exe; a new install has no such 
 if exist "%B%\larp-launcher.exe" set "LN=Larp More Better"
 if exist "%B%\..\larp-launcher.exe" set "LN=Larp More Better"
 if "!LN!"=="Larp More Better" if not exist "%B%\mods\" mkdir "%B%\mods" 2>nul
+rem Jaxe loads mods\ beside jaxe.exe and one folder up, when its launcher has Mods ^(mods folder^) on.
+if exist "%B%\jaxe.exe" (set "LN=Jaxe"& if not exist "%B%\mods\" if not exist "%B%\..\mods\" mkdir "%B%\mods" 2>nul)
 if exist "%B%\darner.exe" (
   call :intodarner
   exit /b 0
@@ -431,6 +435,7 @@ if "!LN!"=="VODKA" set "AS=asi"
 if defined M (
   call :place "!M!" !AS!
   if errorlevel 1 ( echo   [^^!] Could not copy into !M! ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] !LM! mods folder:  !M!\!WSNAME!& set /a COUNT+=1 )
+  if "!LN!"=="Jaxe" echo        In the Jaxe launcher turn on Mods ^> Mods ^(mods folder^).
   exit /b 0
 )
 rem A community winmm proxy loader (e.g. VI-DLL-Loader) makes a DLL_Loader\ folder beside the exe

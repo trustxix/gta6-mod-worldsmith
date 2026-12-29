@@ -49,7 +49,7 @@ Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › E
 2. **Your launcher isn't listed?** Choose *Choose a folder manually...* and pick your launcher's folder (the one with its `.exe`), or drag that folder onto `Install.cmd`. A second list then offers how to install there, best guess first (`mods` folder, `DLL_Loader\dlls`, or `winmm.dll` beside the exe).
 3. **Still nothing?** By hand: a `mods` folder beside the exe gets `worldsmith.dll`; a `DLL_Loader` folder gets it in `DLL_Loader\dlls`; neither: `winmm.dll` goes next to the exe (never over one that is already there). Loaded = F8 opens the menu and `%LOCALAPPDATA%\worldsmith\worldsmith.log` exists. Details: **[Install](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install)**, **[Other launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers)**, **[bandaid](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Running-on-bandaid)**.
 
-**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, Larp More Better, VODKA, Whiplash, Larp, LarpNeo, LarpAMD, LarpCity, LarpXMEM, CNF Larp, GIMZZY larp, bandaid, VIctory forks, Dilih, Shadder...).
+**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, Larp More Better, VODKA, Jaxe, Whiplash, Larp, LarpNeo, LarpAMD, LarpCity, LarpXMEM, CNF Larp, GIMZZY larp, bandaid, VIctory forks, Dilih, Shadder...).
 
 **ViceHook?** worldsmith is not a ViceHook plugin and does not need it: it runs on its own and works beside ViceHook. You can also let ViceHook load it as `worldsmith.asi`; use one copy only. **[Running with ViceHook](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install#running-with-vicehook)**
 
@@ -168,7 +168,7 @@ uses that `winmm.dll`.
 
 ## New in this update
 
-- **Your wishes**: tyre size and width, **Hop**, **Windows stay up**, **Club radio everywhere**, **No restricted areas**, **Sit where I look**, loadouts that keep unique variants.
+- **Your wishes**: tyre size and width, **Hop**, **Windows stay up**, **Club radio everywhere**, **No restricted areas**, **Sit where I look**, **Carry a person**, **Unlock doors**, **Find an armoured truck**, **Silent aim**, loadouts that keep unique variants.
 - **Larp More Better 0.9 and the newest Darner** work, Body shape and the Character creator included. `Install.cmd` finds both.
 - **Fill consumables**: Zombix, Adrenaline and the rest in one press; **Bigger pockets**: up to 99 of each thing.
 - **Fighting style** (Jason, Lucia's martial arts, jiu-jitsu, bouncer), **Face expression**, **Bring back to life**, a **second menu key**.

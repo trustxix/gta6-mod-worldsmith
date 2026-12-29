@@ -113,7 +113,7 @@ F8 does nothing? https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Troub
 Back up your saves first (Darner: F1 > PAGE > TOOLS > EXPORT SAVE). Single player only.
 
 WHICH LAUNCHER DO YOU START THE GAME WITH?
-  Darner (darner.exe), Larp More Better (larp-launcher.exe), VIctory / VIctory-NVIDIA / ReVictory and other
+  Darner (darner.exe), Larp More Better (larp-launcher.exe), Jaxe (jaxe Launcher.exe), VIctory / VIctory-NVIDIA / ReVictory and other
   forks (victory.exe), Larp (larp.exe from its own installer)  ->  A
   CNF Larp and other larp builds started with their own .cmd start script (LarpCity, larp-amd, ...), VODKA  ->  B
   VODKA by hand: copy worldsmith.asi into the mods folder beside vodka.exe (make the folder if it is missing). That's all.
@@ -129,6 +129,7 @@ A. Darner, Larp More Better, VIctory and its forks, Larp: Install.cmd
    - older Darner: %LOCALAPPDATA%\darner\mods\, and from v2026.12.08 on also the line DARNER_MODS=1 in
      %LOCALAPPDATA%\darner\darner-settings.txt;
    - Larp More Better: mods beside its larp.exe (v0.9: beside larp-launcher.exe; v0.8: in its bin folder);
+   - Jaxe: the mods folder beside jaxe.exe or one above; in its launcher turn on Mods > Mods (mods folder);
    - VIctory: %LOCALAPPDATA%\victory\mods\ (ReVictory: %LOCALAPPDATA%\revictory\mods\); Larp: %LOCALAPPDATA%\larp\mods\.
 
 B. CNF Larp and other larp builds (no %LOCALAPPDATA% mods folder)
