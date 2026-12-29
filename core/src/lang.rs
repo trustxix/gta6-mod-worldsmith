@@ -62,7 +62,6 @@ pub fn font(default: &'static str) -> &'static str {
     cur().map(|l| l.font).filter(|f| !f.is_empty()).unwrap_or(default)
 }
 
-/// True for a right-to-left language (`rtl = true` in its translation file): the menu is mirrored and its text read right to left.
 pub fn rtl() -> bool {
     cur().is_some_and(|l| l.rtl)
 }
@@ -75,6 +74,10 @@ pub fn code() -> &'static str {
     cur().map_or("en", |l| l.code)
 }
 
+pub const fn later_tr(s: &'static str) -> &'static str {
+    s
+}
+
 pub fn set_code(code: &str) {
     CUR.store(LANGS.iter().position(|l| l.code.eq_ignore_ascii_case(code)).map_or(0, |k| k + 1), Ordering::Relaxed);
 }
@@ -84,6 +87,22 @@ pub fn detect() -> &'static str {
     let code = pick(&prefs, &LANGS.iter().map(|l| l.code).collect::<Vec<_>>());
     crate::log!("language: {code} from the Windows display languages {prefs:?} (change it in Menu > Language)");
     code
+}
+
+pub fn picked() -> String {
+    crate::log::beside("settings.txt").and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| picked_in(&t)).unwrap_or_else(|| detect().into())
+}
+
+fn picked_in(text: &str) -> Option<String> {
+    let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::trim);
+    get("lang").filter(|c| !c.is_empty() && get("lang_chosen") == Some("1")).map(Into::into)
+}
+
+#[test]
+fn the_trainers_picked_language_wins() {
+    assert_eq!(picked_in("a=1\r\nlang=tr\r\nlang_chosen=1\r\n").as_deref(), Some("tr"));
+    assert_eq!(picked_in("lang=en\n"), None, "never picked: Windows decides");
+    assert_eq!(picked_in("language=de\nlang_chosen=1"), None);
 }
 
 fn preferred_ui_languages() -> Vec<String> {

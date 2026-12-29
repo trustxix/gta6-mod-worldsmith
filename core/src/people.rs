@@ -1214,7 +1214,8 @@ pub fn give_weapons(g: &Game) -> String {
     tr("{owned}/{total} weapons, ammo full").replacen("{owned}", &owned.to_string(), 1).replacen("{total}", &WEAPONS.len().to_string(), 1)
 }
 
-pub const NEAR_ACTIONS: [&str; 11] = ["Freeze", "Invincible", "Flee", "Calm", "Angry", "Release", "Take clothes off", "Put clothes back", "Hands up", "Cower", "Wander"];
+pub const NEAR_ACTIONS: [&str; 12] = ["Freeze", "Invincible", "Flee", "Calm", "Angry", "Release", "Take clothes off", "Put clothes back", "Hands up", "Cower", "Wander", "Bring back to life"];
+const REVIVE: usize = 11;
 pub static NEAR_ACT: AtomicUsize = AtomicUsize::new(0);
 const NEAR_RADIUS: f32 = 30.0;
 const FREEZE_ENTITY_POSITION: u64 = crate::gd::FREEZE_ENTITY_POSITION;
@@ -1256,7 +1257,7 @@ pub fn act_on_nearby(g: &Game) -> String {
         for e in peds {
             let ped = crate::scriptthread::handle_of(base, e);
             let yes = |id: u64, rest: &[u64]| native(id, &[&ped[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
-            if ped[0] == 0 || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) || !yes(IS_PED_HUMAN, &[]) {
+            if ped[0] == 0 || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) != (act == REVIVE) || !yes(IS_PED_HUMAN, &[]) {
                 continue;
             }
             let c = |id: u64, rest: &[u64]| {
@@ -1286,6 +1287,15 @@ pub fn act_on_nearby(g: &Game) -> String {
                     c(SET_PED_KEEP_TASK, &[1]);
                 }
                 8..=10 => order_ped(ped, me, act),
+                REVIVE => {
+                    let max = native(crate::gd::GET_PED_MAX_HEALTH, &ped).map_or(200, |r| r[0] & 0xffff_ffff);
+                    c(crate::gd::RESURRECT_PED, &[]);
+                    if yes(crate::gd::WAS_PED_KNOCKED_OUT, &[]) {
+                        c(crate::gd::_REMOVE_KNOCKED_OUT_STATE, &[]);
+                    }
+                    c(crate::gd::SET_ENTITY_HEALTH, &[max, 0, 0, 1, 1]);
+                    c(crate::gd::CLEAR_PED_TASKS_IMMEDIATELY, &[0, 1]);
+                }
                 _ => {
                     c(FREEZE_ENTITY_POSITION, &[0]);
                     c(SET_ENTITY_INVINCIBLE, &[0]);

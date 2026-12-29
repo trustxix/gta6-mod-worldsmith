@@ -56,7 +56,7 @@ pub fn give(g: &Game, k: usize, remove: bool) -> String {
 }
 
 pub fn no_key(g: &Game) -> String {
-    let Some(v) = crate::spawn::nearest_vehicle(g, 3.0) else { return tr("get in or next to a car first").into() };
+    let Some((v, _)) = crate::spawn::player_vehicle(g, 3.0) else { return tr("get in or next to a car first").into() };
     let base = g.base;
     let done = crate::scriptthread::call(move || {
         use crate::scriptthread::native;

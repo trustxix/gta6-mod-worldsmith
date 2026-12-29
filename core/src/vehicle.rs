@@ -41,7 +41,7 @@ pub fn install(g: &Game) {
 }
 
 fn my_car(g: &Game) -> Option<u64> {
-    crate::toggles::in_vehicle().then(|| crate::spawn::nearest_vehicle(g, 3.0)).flatten()
+    crate::spawn::seated_vehicle(g)
 }
 
 fn on_change(g: &Game) {

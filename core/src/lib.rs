@@ -15,6 +15,10 @@ pub fn guard<R: Default>(what: &'static str, f: impl FnOnce() -> R) -> R {
     })
 }
 
+pub(crate) fn hold<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 mod animal;
 mod auto;
 pub mod build;
@@ -30,7 +34,8 @@ mod speed;
 mod sky;
 pub mod hide;
 pub mod unstick;
-mod update;
+pub mod update;
+pub use menu::open_link;
 mod emote;
 pub mod events;
 pub mod conflicts;
@@ -71,12 +76,14 @@ pub mod spawn;
 mod swap;
 mod tools;
 mod toggles;
+pub use toggles::in_vehicle;
 mod values;
 mod vehicle;
 pub mod vmhook;
 pub mod wallet;
 mod wanted;
 mod weapons;
+pub use weapons::item_names;
 mod world;
 
 use std::path::PathBuf;
@@ -178,6 +185,7 @@ pub unsafe extern "C" fn ws_start(dir: *const u16) -> i32 {
 pub extern "C" fn ws_stop() {
     STOP.store(true, Ordering::Relaxed);
     settings::wake();
+    events::wake();
     values::stop();
     update::stop();
     let t = std::time::Instant::now();
@@ -205,6 +213,7 @@ pub extern "C" fn ws_stop() {
     outfit::release_kits();
     outfit::forget();
     shape::remove();
+    scriptspawn::remove();
     scriptthread::remove();
     gamethread::remove();
     jiggle::remove();
@@ -237,7 +246,9 @@ pub fn join_threads(g: &locate::Game) {
 }
 
 pub fn shared_stop() {
+    hide::keys_off();
     events::remove();
+    scriptspawn::remove();
     scriptthread::remove();
     gamethread::remove();
 }

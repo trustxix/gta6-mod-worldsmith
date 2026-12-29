@@ -677,6 +677,11 @@ pub fn fuel() -> Option<String> {
     .flatten()
 }
 
+fn belt(ped: [u64; 2], on: bool) {
+    ent(crate::gd::SET_PED_CONFIG_FLAG, ped, &[NO_WINDSCREEN_EXIT, u64::from(on)]);
+    ent(crate::gd::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE, ped, &[u64::from(on)]);
+}
+
 pub fn bits() -> u128 {
     ON.load(Ordering::Relaxed)
 }
@@ -793,7 +798,7 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
         }
         ONE_HIT if sticky => damage(c.ped, 100.0),
         INVISIBLE_CAR if sticky => hide_car(c.veh),
-        SEATBELT if sticky => ent(crate::gd::SET_PED_CONFIG_FLAG, c.ped, &[NO_WINDSCREEN_EXIT, 1]),
+        SEATBELT if sticky => belt(c.ped, true),
         NIGHT_VISION if sticky => {
             let now = native(crate::gd::GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(-1, |r| r[0] as u32 as i32);
             if now < 0 {
@@ -1160,7 +1165,7 @@ fn restore(i: usize, c: &Ctx) {
         ONE_HIT => damage(c.ped, if is_on(MORE_DAMAGE) { crate::weapons::DAMAGE_MULT.get().clamp(0.1, 100.0) } else { 1.0 }),
         MORE_DAMAGE if !is_on(ONE_HIT) => damage(c.ped, 1.0),
         INVISIBLE_CAR => show_hidden_car(),
-        SEATBELT => ent(crate::gd::SET_PED_CONFIG_FLAG, c.ped, &[NO_WINDSCREEN_EXIT, 0]),
+        SEATBELT => belt(c.ped, false),
         NIGHT_VISION => nv_off(),
         BLACKOUT => lights_on(),
         KEEP_WEAPON => keep_weapon(c.ped, false),
@@ -1453,7 +1458,7 @@ pub fn shutdown() {
     if is_on(SEE_THROUGH) {
         crate::scriptthread::call(|| native(PLAYER_PED_ID, &[]).map(|p| native(RESET_ENTITY_ALPHA, &[p[0], p[1]])));
     }
-    let (drown, vision, dmg, belt) = (is_on(NEVER_DROWN), is_on(THERMAL), is_on(ONE_HIT) || is_on(MORE_DAMAGE), is_on(SEATBELT));
+    let (drown, vision, dmg, belted) = (is_on(NEVER_DROWN), is_on(THERMAL), is_on(ONE_HIT) || is_on(MORE_DAMAGE), is_on(SEATBELT));
     if is_on(NIGHT_VISION) {
         crate::scriptthread::call(nv_off);
     }
@@ -1465,14 +1470,14 @@ pub fn shutdown() {
         crate::scriptthread::call(lights_on);
     }
     crate::scriptthread::call(crate::weapons::carry_drop);
-    if drown || vision || dmg || belt {
+    if drown || vision || dmg || belted {
         crate::scriptthread::call(move || {
             let p = native(PLAYER_PED_ID, &[]).map(|p| [p[0], p[1]])?;
             if drown {
                 ent(crate::gd::SET_PED_CONFIG_FLAG, p, &[DROWNS_IN_WATER, 1]);
             }
-            if belt {
-                ent(crate::gd::SET_PED_CONFIG_FLAG, p, &[NO_WINDSCREEN_EXIT, 0]);
+            if belted {
+                belt(p, false);
             }
             if vision {
                 native(crate::gd::_SET_THERMAL_VISION_ACTIVE, &[0]);

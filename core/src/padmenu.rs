@@ -63,10 +63,26 @@ pub fn hold_for_keys() {
 
 const KEY_HOLD: u64 = SECOND * 6 / 10;
 
+static KEPT: AtomicBool = AtomicBool::new(false);
+
+pub fn keep(base: u64, on: bool) {
+    if base != 0 {
+        BASE.store(base, Ordering::Relaxed);
+    }
+    KEPT.store(on, Ordering::Relaxed);
+    if on {
+        FAILED.store(false, Ordering::Relaxed);
+        engage();
+    } else if !ACTIVE.load(Ordering::Relaxed) && !KEYS.load(Ordering::Relaxed) {
+        release();
+    }
+}
+
 fn hold(ticks: u64) {
     let page = PAGE.load(Ordering::Relaxed);
     if page != 0 {
-        unsafe { std::ptr::write_volatile(page as *mut u64, clock() + ticks) };
+        let until = if KEPT.load(Ordering::Relaxed) { u64::MAX } else { clock() + ticks };
+        unsafe { std::ptr::write_volatile(page as *mut u64, until) };
     }
 }
 
@@ -235,6 +251,9 @@ fn run() {
             continue;
         }
         if !active() {
+            if KEPT.load(Ordering::Relaxed) {
+                continue;
+            }
             if ENGAGED.load(Ordering::Relaxed) && (now >= grace_until || held == 0) {
                 release();
             } else if ENGAGED.load(Ordering::Relaxed) {

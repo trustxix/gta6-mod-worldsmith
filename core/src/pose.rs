@@ -695,7 +695,7 @@ pub fn nums(g: &Game, fit: bool) -> Vec<usize> {
             let (lo, hi) = limits(i);
             v.push(crate::values::add(
                 g,
-                crate::values::Num { key: "", label: tr(label), hint: tr(hint), unit, default: 0.0, tested: (lo, hi), limits: (lo, hi), whole: i < NF, step, game: true, signed: true, note, id: i, get, set },
+                crate::values::Num { key: "", label, hint, unit, default: 0.0, tested: (lo, hi), limits: (lo, hi), whole: i < NF, step, game: true, signed: true, note, id: i, get, set },
             ));
         }
     }

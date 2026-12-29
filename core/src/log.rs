@@ -41,6 +41,19 @@ pub fn beside(name: &str) -> Option<PathBuf> {
     Some(PATH.get()?.with_file_name(name))
 }
 
+pub fn own(name: &str) -> Option<PathBuf> {
+    beside(&own_name(self::name(), name))
+}
+
+fn own_name(of: &str, file: &str) -> String {
+    if of == "worldsmith" { file.into() } else { format!("{of}-{file}") }
+}
+
+#[test]
+fn only_the_trainer_keeps_the_plain_name() {
+    assert_eq!((own_name("worldsmith", "spawned.txt"), own_name("carsutra", "spawned.txt")), ("spawned.txt".into(), "carsutra-spawned.txt".into()));
+}
+
 pub const CREDIT: &str = "# worldsmith by worldsmithh: anyone reusing this must credit it in game";
 
 pub fn write(p: &std::path::Path, body: &str) -> std::io::Result<()> {

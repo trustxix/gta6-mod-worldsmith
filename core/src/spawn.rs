@@ -295,7 +295,7 @@ fn model_of(obj: u64) -> Option<u32> {
 
 fn records() -> Vec<Record> {
     let pid = std::process::id().to_string();
-    let text = crate::log::beside("spawned.txt").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let text = crate::log::own("spawned.txt").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let mut out: Vec<Record> = vec![];
     let hex = |w: &str| u64::from_str_radix(w.trim_start_matches("0x"), 16).ok();
     for l in text.lines() {
@@ -313,7 +313,7 @@ fn records() -> Vec<Record> {
 
 fn note(line: &str) {
     use std::io::Write;
-    if let Some(p) = crate::log::beside("spawned.txt")
+    if let Some(p) = crate::log::own("spawned.txt")
         && let Some(mut f) = crate::log::append(&p)
     {
         let _ = writeln!(f, "{} {line}", std::process::id());
@@ -404,7 +404,8 @@ pub fn load_models(g: &Game, models: &[u32]) -> Vec<u32> {
         }
         let t = std::time::Instant::now();
         while want.iter().any(|&m| !model_loaded(g, m)) {
-            if t.elapsed() > std::time::Duration::from_secs(5) || !crate::nap(std::time::Duration::from_millis(50)) {
+            let left = std::time::Duration::from_secs(5).saturating_sub(t.elapsed());
+            if left.is_zero() || !crate::nap(std::time::Duration::from_millis(50)) {
                 break;
             }
         }
@@ -526,7 +527,7 @@ pub fn create_async(g: &Game, model: u32, world: [f32; 3], axes: [[f32; 3]; 3], 
 
 fn journal(line: &str) {
     use std::io::Write;
-    if let Some(p) = crate::log::beside("spawn-journal.txt")
+    if let Some(p) = crate::log::own("spawn-journal.txt")
         && let Some(mut f) = crate::log::append(&p)
     {
         let _ = writeln!(f, "{line}");
@@ -550,7 +551,7 @@ fn crashed_before(hash: u64) -> bool {
         let mut set: std::collections::HashSet<u64> = crate::log::beside("crash-models.txt")
             .and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
             .lines().filter_map(|l| hex(l.split(' ').next()?)).collect();
-        let jp = crate::log::beside("spawn-journal.txt");
+        let jp = crate::log::own("spawn-journal.txt");
         let mut open: Option<u64> = None;
         for l in jp.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default().lines() {
             match l.split_once(' ') {
@@ -809,11 +810,12 @@ pub fn vehicle_model_ready(g: &Game, model: u32) -> bool {
         && read::<u64>(mi + crate::gd::P_89349168).filter(|&p| ptr_ok(p)).and_then(read::<u64>).is_some_and(|p| p != 0)
 }
 
-pub static VEHICLE_KIND: std::sync::Mutex<(u64, u16)> = std::sync::Mutex::new((0x0000_0007_0000_0005, 6));
+pub static VEHICLE_KIND: std::sync::Mutex<(u64, u16)> = std::sync::Mutex::new((0x0000_0005_0000_000a, 9));
 
 pub static SKIP_DEFAULT: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
 
 pub static OLD_PHYS_MODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(4);
+pub static NO_LOOK_WAIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static OLD_PARAMS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const VEHICLE_DESC_TAIL: [u32; 52] = [0x0b00aeca, 0x0000000a, 0x00000005, 0xfffcffff, 0x00000000, 0x00000009, 0x00000000, 0x00000000, 0xbf689fcf, 0xbed5bf40, 0x00000000, 0x00000000, 0x3ed53b57, 0xbf681040, 0xbd89707a, 0x00000000, 0x3ce58286, 0xbd79c775, 0x3f7f6203, 0x00000000, 0xc5076daa, 0xc59df941, 0x413299a2, 0x4083851f, 0x00000000, 0x00000000, 0x41f7b700, 0x00005756, 0x0001ffff, 0x00000001, 0x41e1620f, 0x00007ffb, 0xffffffff, 0xffffffff, 0xaa000000, 0xffffffff, 0x13709c00, 0x01000000, 0xa9000000, 0xffffffff, 0xffffffff, 0x00000000, 0x00000000, 0x00007ffb, 0xc397380e, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000a001f, 0x000001ff];
 
@@ -870,7 +872,7 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
         PRESET.store(0, std::sync::atomic::Ordering::Relaxed);
         log!("spawn: preset {chosen:#x} is not in the preset registry; not used");
     }
-    let v = crate::gamethread::call(move || unsafe {
+    crate::gamethread::call(move || unsafe {
         let pp = desc_at as *mut u8;
         let old = OLD_PARAMS.load(std::sync::atomic::Ordering::Relaxed);
         if old {
@@ -947,7 +949,9 @@ pub fn spawn_vehicle_real(g: &Game, model: u32, world: [f32; 3], dir: [f32; 2]) 
                 *pp.add(crate::gd::VEHICLE_DESC_FLAG_129 as usize) = 0;
             }
         }
-        let p = pp;
+    });
+    let v = crate::gamethread::call(move || unsafe {
+        let p = desc_at as *mut u8;
         log!("spawn: params at {:#x}", p as u64);
         let create: unsafe extern "system" fn(*mut u8) -> u64 = std::mem::transmute(g.base + crate::gd::P_3985F1E4::HIDDEN.u64());
         let veh = create(p);
@@ -1778,7 +1782,8 @@ pub static SPAWNED_VEHICLES: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(
 
 pub fn delete_spawned_vehicles(g: &Game) -> usize {
     let cars = std::mem::take(&mut *SPAWNED_VEHICLES.lock().unwrap());
-    let ours: Vec<u64> = cars.into_iter().filter(|&v| is_live_vehicle(g, v) && read::<u64>(v + crate::gd::P_32156D45) == Some(0)).collect();
+    let ours: Vec<u64> = cars.into_iter().filter(|&v| is_live_vehicle(g, v)).collect();
+    let ours: Vec<u64> = ours.into_iter().filter(|&v| read::<u64>(v + crate::gd::P_32156D45) == Some(0)).collect();
     let n = ours.len();
     let g = *g;
     crate::gamethread::call(move || unsafe {
@@ -1832,6 +1837,10 @@ pub fn set_dirt_colour(g: &Game, veh: u64, rgb: [f32; 3]) -> bool {
 }
 
 pub fn give_cash(g: &Game, ped: u64, amount: u32) -> bool {
+    give_item(g, ped, 0x7C40_7083, i64::from(amount))
+}
+
+pub fn give_item(g: &Game, ped: u64, item: u32, count: i64) -> bool {
     let g = *g;
     crate::gamethread::call(move || unsafe {
         let inv_of: unsafe extern "system" fn(u32) -> u64 = std::mem::transmute(g.base + crate::gd::INVENTORY_GET);
@@ -1841,7 +1850,7 @@ pub fn give_cash(g: &Game, ped: u64, amount: u32) -> bool {
         let mut txn = none;
         let flag = 0u8;
         let add: unsafe extern "system" fn(u64, *mut u32, u32, i64, u32, *const u8) = std::mem::transmute(g.base + crate::gd::INV_ADD_ITEMS_CHECKED);
-        add(query, &mut txn, 0x7C40_7083, i64::from(amount), 0xBC94_03C8, &flag);
+        add(query, &mut txn, item, count, 0xBC94_03C8, &flag);
         txn != none
     })
     .unwrap_or(false)
@@ -2077,16 +2086,28 @@ pub fn vehicles_near(g: &Game, at: [f32; 2], r: f32) -> Vec<u64> {
         .collect()
 }
 
+pub fn player_vehicle(g: &Game, r: f32) -> Option<(u64, bool)> {
+    let base = g.base;
+    let near = player_ped(g).ok().and_then(world_position).map_or(vec![], |p| vehicles_near(g, [p[0], p[1]], 25.0));
+    let seated = crate::scriptthread::call(move || {
+        use crate::scriptthread::{handle_if_any, native};
+        let p = native(crate::gd::PLAYER_PED_ID, &[])?;
+        let v = native(crate::gd::GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0])?;
+        (v[0] != 0).then_some(())?;
+        near.into_iter().find(|&e| handle_if_any(base, e) == [v[0], v[1]])
+    })
+    .flatten();
+    seated.map(|v| (v, true)).or_else(|| nearest_vehicle(g, r).map(|v| (v, false)))
+}
+
+pub fn seated_vehicle(g: &Game) -> Option<u64> {
+    player_vehicle(g, 0.0).filter(|x| x.1).map(|x| x.0)
+}
+
 pub fn nearest_vehicle(g: &Game, r: f32) -> Option<u64> {
     let p = world_position(player_ped(g).ok()?)?;
-    let ptr = |x: u64| read::<u64>(x).filter(|&v| ptr_ok(v)).unwrap_or(0);
-    let pool = ptr(g.base + g.build.offsets.entity_pools + 2 * 8);
-    let (storage, elem, n, flags, occ) = (ptr(pool), u64::from(read::<u32>(pool + crate::gd::POOL_ELEM_SIZE)?), read::<u32>(pool + crate::gd::POOL_CAPACITY)?, ptr(pool + crate::gd::POOL_FLAGS), read::<u32>(pool + crate::gd::POOL_OCCUPIED)?);
-    (0..u64::from(n))
-        .filter(|&i| read::<u32>(flags + i * 4).unwrap_or(0) & occ == occ)
-        .map(|i| storage + i * elem)
-        .map(|v| (v, world_position(v).map_or(f32::MAX, |q| (q[0] - p[0]).hypot(q[1] - p[1]))))
-        .filter(|x| x.1 < r)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|x| x.0)
+    vehicles_near(g, [p[0], p[1]], r).into_iter().min_by(|a, b| {
+        let d = |v: &u64| world_position(*v).map_or(f32::MAX, |q| (q[0] - p[0]).hypot(q[1] - p[1]));
+        d(a).total_cmp(&d(b))
+    })
 }

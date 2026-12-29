@@ -64,6 +64,7 @@ fn current() -> String {
         + &crate::car::style_to_settings()
         + &crate::update::to_settings()
         + &crate::auto::to_settings()
+        + &format!("key_open2={:x}\n", crate::menu::KEY_OPEN2.load(Ordering::Relaxed))
         + &format!("key_prone={:x}\npad_prone_combo={:x}\n", crate::hotkey::KEY_PRONE.load(Ordering::Relaxed), crate::hotkey::PAD_PRONE.load(Ordering::Relaxed))
         + &crate::prone::to_settings();
     s + &crate::hotkey::switch_lines()
@@ -194,6 +195,8 @@ pub fn load(g: &Game) {
         crate::hotkey::PAD_PRONE.store(p, Ordering::Relaxed);
     }
     crate::prone::from_settings(&|k| get(k).map(str::to_string));
+    crate::menu::KEY_OPEN2.store(0, Ordering::Relaxed);
+    crate::menu::set_open2(get("key_open2").and_then(|v| u16::from_str_radix(v, 16).ok()));
     crate::toggles::SPEEDO_UNIT.store(get("speedo_unit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) % 3, Ordering::Relaxed);
     crate::toggles::SPEEDO_CORNER.store(get("speedo_corner").and_then(|v| v.parse::<usize>().ok()).unwrap_or(3) % 4, Ordering::Relaxed);
     crate::menu::CORNER.store(get("menu_corner").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) % 4, Ordering::Relaxed);

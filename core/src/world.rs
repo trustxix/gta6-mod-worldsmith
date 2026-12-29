@@ -83,7 +83,7 @@ const CLEAR_RADIUS: f32 = 60.0;
 const CLEAR_CARS: usize = 30;
 const CLEAR_PEDS: usize = 10;
 
-fn pool(g: &Game, k: u64) -> Vec<u64> {
+pub(crate) fn pool(g: &Game, k: u64) -> Vec<u64> {
     let ptr = |x: u64| read::<u64>(x).filter(|&v| ptr_ok(v)).unwrap_or(0);
     let pool = ptr(g.base + g.build.offsets.entity_pools + k * 8);
     let (storage, elem, n, flags, occ) = (ptr(pool), u64::from(read::<u32>(pool + crate::gd::POOL_ELEM_SIZE).unwrap_or(0)), read::<u32>(pool + crate::gd::POOL_CAPACITY).unwrap_or(0), ptr(pool + crate::gd::POOL_FLAGS), read::<u32>(pool + crate::gd::POOL_OCC_MASK).unwrap_or(0));
@@ -657,7 +657,7 @@ pub fn chaos_cars() -> usize {
 }
 
 const BEAUFORT: [(i32, &str); 6] = [(-1, "Auto"), (0, "Glassy calm"), (3, "Gentle"), (6, "Rough"), (9, "Storm"), (12, "Hurricane")];
-const FLOOD: [f32; 5] = [0.0, 2.0, 5.0, 10.0, 25.0];
+const FLOOD: [f32; 8] = [0.0, 2.0, 5.0, 10.0, 25.0, -2.0, -5.0, -10.0];
 static WAVE_PICK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static FLOOD_PICK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 

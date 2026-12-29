@@ -18,6 +18,9 @@ call :cnf "%~dp0."
 call :cnf "%~dp0.."
 rem and every Larp folder Install.cmd set up (it remembers them)
 if exist "%LOCALAPPDATA%\worldsmith\larp-folders.txt" for /f "usebackq delims=" %%L in ("%LOCALAPPDATA%\worldsmith\larp-folders.txt") do call :cnf "%%L"
+rem and the launchers started on this PC before, as Install.cmd finds them (read only)
+call :known "HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache"
+call :known "HKCU\Software\Microsoft\DirectX\UserGpuPreferences"
 if "!FOUND!"=="0" echo   worldsmith is not installed.
 echo.
 echo   Settings kept in %LOCALAPPDATA%\worldsmith ^(delete that folder to remove them too^).
@@ -32,8 +35,21 @@ del /f "!H!\mods\worldsmith.dll" >nul 2>nul
 if exist "!H!\mods\worldsmith.dll" (echo   [^^!] Could not remove !H!\mods\worldsmith.dll ^(game still running?^)) else (echo   [OK] Removed !H!\mods\worldsmith.dll& set /a FOUND+=1)
 exit /b 0
 
+rem :known <registry key>: every launcher named there that is still where it was.
+:known
+for /f "tokens=*" %%L in ('reg query "%~1" 2^>nul ^| findstr /i /c:"\darner.exe" /c:"\larp.exe" /c:"\larp-launcher.exe" /c:"\vodka.exe" /c:"\bandaid.exe"') do (
+  set "KL=%%L"
+  set "KL=!KL:.FriendlyAppName=!"
+  set "KL=!KL:    REG_SZ=|!"
+  for /f "delims=|" %%P in ("!KL!") do if exist "%%~P" call :cnf "%%~dpP."
+)
+exit /b 0
+
 :cnf
 if "%~1"=="" exit /b 0
+if exist "%~1\darner-native.exe" exit /b 0
+if exist "%~1\darner.exe" call :into "%~1"
+if exist "%~1\larp-launcher.exe" call :into "%~1"
 if exist "%~1\larp.exe" call :into "%~1"
 if exist "%~1\bin\larp.exe" call :into "%~1\bin"
 if exist "%~1\bandaid.exe" call :into "%~1"
@@ -65,7 +81,12 @@ if exist "%B%\DLL_Loader\dlls\worldsmith.dll" (
     if exist "%B%\DLL_Loader\dlls\worldsmith.dll" (echo   [^^!] Could not remove %B%\DLL_Loader\dlls\worldsmith.dll ^(game running?^)) else (echo   [OK] Removed %B%\DLL_Loader\dlls\worldsmith.dll& set /a FOUND+=1)
   )
 )
-rem Our own winmm proxy: only remove a winmm.dll that is worldsmith's, never another loader's.
+rem Our own winmm proxy: only remove a winmm.dll that is worldsmith's, never another loader's. CarSutra's winmm.dll stays:
+rem beside it ours is worldsmith.dll.
+if exist "%B%\winmm.dll" findstr /m /c:"carsutra_core" "%B%\winmm.dll" >nul 2>nul && (
+  call :rmours "%B%\worldsmith.dll"
+  exit /b 0
+)
 if exist "%B%\winmm.dll" (
   call :isours "%B%\winmm.dll"
   if not errorlevel 1 (

@@ -210,18 +210,22 @@ pub(crate) fn transfer(at: u64, b: &[u8], read: impl Fn(u64) -> Option<u64>) -> 
     None
 }
 
+fn own_size(size: u32) -> u64 {
+    u64::from(size.min(crate::build::BUILDS[0].size_of_image))
+}
+
 fn image_of(site: u64) -> (u64, u64) {
     use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
     let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
     let base = if unsafe { VirtualQuery(site as *const _, &mut mbi, size_of::<MEMORY_BASIC_INFORMATION>()) } != 0 { mbi.AllocationBase as u64 } else { 0 };
     let size = (read::<u16>(base) == Some(0x5a4d)).then(|| read::<u32>(base + 0x3c).and_then(|pe| read::<u32>(base + u64::from(pe) + 0x18 + 56))).flatten();
     match size {
-        Some(n) => (base, base + u64::from(n)),
+        Some(n) => (base, base + own_size(n)),
         None => (base, (mbi.BaseAddress as u64).saturating_add(mbi.RegionSize as u64)),
     }
 }
 
-fn replay_tail(c: &[u8], replay: &[u8]) -> Option<usize> {
+pub(crate) fn replay_tail(c: &[u8], replay: &[u8]) -> Option<usize> {
     let k = c.len().checked_sub(14 + replay.len())?;
     (c[k..k + replay.len()] == *replay && c[k + replay.len()..c.len() - 8] == [0xff, 0x25, 0, 0, 0, 0]).then_some(k)
 }
@@ -631,6 +635,13 @@ mod tests {
         assert_eq!(u64::from_le_bytes(code[14..22].try_into().unwrap()), site + 7);
         assert!(unsafe { store_code(site, u64::from_le_bytes(EXPECT)) });
         assert_eq!(at(site), EXPECT);
+    }
+
+    #[test]
+    #[cfg_attr(gd_withheld, ignore)]
+    fn a_converters_sections_are_not_the_games() {
+        let game = crate::build::BUILDS[0].size_of_image;
+        assert_eq!([game + 0x4d_8000, game, 0x9000].map(super::own_size), [game, game, 0x9000].map(u64::from));
     }
 
     #[test]

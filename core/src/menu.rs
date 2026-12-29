@@ -15,6 +15,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub(crate) static KEY_OPEN: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0x77);
 pub(crate) static KEY_ACT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0x7a);
+pub(crate) static KEY_OPEN2: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(KEY_OPEN2_DEFAULT);
+const KEY_OPEN2_DEFAULT: u16 = 0xdc;
+
+pub(crate) fn set_open2(saved: Option<u16>) {
+    KEY_OPEN2.store(0, Ordering::Relaxed);
+    let k = saved.unwrap_or(KEY_OPEN2_DEFAULT);
+    let row_key = false;
+    if bindable(k) && !hotkey_of_ours(k) && !row_key {
+        KEY_OPEN2.store(k, Ordering::Relaxed);
+    }
+}
 pub(crate) static SCALE: crate::values::F32 = crate::values::F32::new(1.0);
 pub(crate) static OPACITY: crate::values::F32 = crate::values::F32::new(100.0);
 static LAST_ALPHA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(255);
@@ -44,16 +55,26 @@ pub(crate) fn hotkey_of_ours(vk: u16) -> bool {
 }
 
 fn bound(vk: u16) -> bool {
-    vk != 0 && (vk == KEY_OPEN.load(Ordering::Relaxed) || vk == KEY_ACT.load(Ordering::Relaxed) || key_used(vk))
+    vk != 0 && (vk == KEY_OPEN.load(Ordering::Relaxed) || vk == KEY_OPEN2.load(Ordering::Relaxed) || vk == KEY_ACT.load(Ordering::Relaxed) || key_used(vk))
 }
 
 fn capture(slot: usize) -> String {
     CAPTURE.store(slot, Ordering::Relaxed);
-    tr("Press the key you want (Esc keeps the old one)").into()
+    if can_be_off(slot) { tr("Press the key you want (Esc or Delete: no key)") } else { tr("Press the key you want (Esc keeps the old one)") }.into()
+}
+
+fn can_be_off(slot: usize) -> bool {
+    matches!(slot, 4 | 6)
 }
 
 fn bind_key(vk: u16) -> String {
     let slot = CAPTURE.load(Ordering::Relaxed);
+    if can_be_off(slot) && matches!(vk, 0x1b | 0x2e) {
+        let (own, name) = if slot == 4 { (&crate::hotkey::KEY_FP, tr("First person key")) } else { (&KEY_OPEN2, tr("Second menu key")) };
+        own.store(0, Ordering::Relaxed);
+        CAPTURE.store(0, Ordering::Relaxed);
+        return format!("{name}: {}", tr("Off"));
+    }
     if vk == 0x1b {
         CAPTURE.store(0, Ordering::Relaxed);
         return tr("Key unchanged").into();
@@ -63,8 +84,8 @@ fn bind_key(vk: u16) -> String {
         return tr("{key} moves the menu: press another key").replacen("{key}", &name, 1);
     }
     let quick = &std::sync::atomic::AtomicU16::new(0);
-    let keys = [&KEY_OPEN, &KEY_ACT, quick, &crate::hotkey::KEY_FP, &crate::hotkey::KEY_PRONE];
-    let Some(own) = keys.get(slot.wrapping_sub(1)).filter(|_| slot != 4) else { return String::new() };
+    let keys = [&KEY_OPEN, &KEY_ACT, quick, &crate::hotkey::KEY_FP, &crate::hotkey::KEY_PRONE, &KEY_OPEN2];
+    let Some(own) = keys.get(slot.wrapping_sub(1)) else { return String::new() };
     let row_key = false;
     if row_key || keys.iter().any(|k| !std::ptr::eq(*k, *own) && k.load(Ordering::Relaxed) == vk) {
         return tr("{key} is taken: press another key").replacen("{key}", &name, 1);
@@ -75,7 +96,9 @@ fn bind_key(vk: u16) -> String {
     format!("{}: {name}", match slot {
         1 => tr("Open the menu"),
         2 => tr("Act on a prompt"),
+        4 => tr("First person key"),
         5 => tr("Prone key"),
+        6 => tr("Second menu key"),
         _ => tr("Quick menu key"),
     })
 }
@@ -408,7 +431,7 @@ fn row_name(m: &Menu, i: usize) -> String {
 }
 
 const SECTIONS: [(&str, &str, &[usize]); 45] = [
-    ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, 290, TOGGLE + 3, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 29, 51, TOGGLE + 16, SUB + STATS, SUB + PRONE, SUB + 27]),
+    ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, 290, TOGGLE + 3, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 29, 51, 470, 471, TOGGLE + 16, 448, 449, SUB + STATS, SUB + PRONE, SUB + 27]),
     ("Weapons", "Pick any weapon, give all, ammo, bullets, weapons anywhere, carry all, no spread, loadout, care", &[190, 49, 27, TOGGLE, 292, 293, 199, SUB + 13, TOGGLE + 24, 192, 191, 197, 198, 200, 342, 361, 362, 194, 195, SUB + 32]),
     ("Vehicles", "My vehicles, customise, tuning, looks, controls; spawn, air spawn, spawn on the road, get in, bring, lock, remove", &[SUB + 14, 202, SUB + 15, SUB + 16, SUB + 17, 2, 203, 296, 277, 10, 204, 3, 40, 372, 4, 11, SUB + 33]),
     ("Character & body", "Switch character, play as someone else or an animal, your clothes, body, dances and emotes", &[76, SUB + 20, SUB + 19, SUB + 18, 181, 334]),
@@ -432,7 +455,7 @@ const SECTIONS: [(&str, &str, &[usize]); 45] = [
     ("Traffic", "Remove people, remove traffic, no trains, boats or random police, aggressive, kill near, clear area", &[TOGGLE + 5, TOGGLE + 6, 223, 224, 225, TOGGLE + 34, 73, 75, 319]),
     ("Spawn", "Props and buildings", &[0, 1]),
     ("Money", "Cash, bank, wallet & bank status, no wallet limit, lock cash, empty the bank", &[85, 13, NUMBER + crate::values::WALLET, 382, TOGGLE + 30, 315, 35, 86, NUMBER + crate::values::RIDE_FARES]),
-    ("Keys", "Rebind the menu keys", &[92, 275, 93, 99, 8, 442, 443, SUB + 40, ROW_KEYS]),
+    ("Keys", "Rebind the menu keys", &[92, 446, 275, 93, 445, 99, 8, 442, 443, SUB + 40, ROW_KEYS]),
     ("Game speed", "Slow motion, stop time, reset; the speed itself is in World values", &[148, 149, 150, 410]),
     ("Graphics", "Vignette, depth of field, motion blur, colour filter, white balance, chromatic aberration, tint", &[TOGGLE + 43, NUMBER + crate::values::SPEED_VIGNETTE, 151, 152, 153, 154, 155, 156, 157, 158, 159]),
     ("Player values", "Noclip and fly speed, to the hundredth", &[NUMBER + crate::values::FLY, NUMBER + crate::values::RUN_SPEED]),
@@ -471,7 +494,7 @@ const HIDDEN: &[usize] = &[
     SUB + 14, 71, 22, 34, 20, 21, 32, 72, 208, 209,
     SUB + 30, 94, 95, 96, 97, 406, 407,
     SUB + STATS, 400, 401, 402, 403, 404, 405, NUMBER + crate::values::FOCUS_REFILL,
-    444, 450,
+    444, 448, 449, 450, 470, 471,
     AUTO, AUTO + 1, AUTO + 2, AUTO + 3, AUTO + crate::auto::RESTRIP,
     SUB + QUICK_SECTION, QUICK_OPEN, QUICK_KEY, QUICK_PAD, QUICK_CLEAR, ROW_KEYS,
     230, 231, 247, NUMBER + crate::values::TRAIN_REACH, NUMBER + crate::values::SPEED_VIGNETTE, NUMBER + crate::values::SKY_MORE, NUMBER + crate::values::SKY_MORE + 1, NUMBER + crate::values::SKY_MORE + 2, 339, 337, 334, 246, 93, 8, 161, TOGGLE + 42, 155, 310, SUB + KEEP_SECTION, 363, 364, 365, 366, 367, 368, 328, 329, 330, 332, 333, 342, 360, 361, 362, 369, 370, 371,
@@ -1334,6 +1357,8 @@ fn row_label(m: &Menu, r: &Row) -> String {
             440 => tr("Lie down / get up").into(),
             441 => crate::prone::weapons_label(),
             442 => format!("{}: {}", tr("Prone key"), match crate::hotkey::KEY_PRONE.load(Ordering::Relaxed) { 0 => tr("Off").to_string(), k => key_name(k) }),
+            445 => format!("{}: {}", tr("First person key"), match crate::hotkey::KEY_FP.load(Ordering::Relaxed) { 0 => tr("Off").to_string(), k => key_name(k) }),
+            446 => format!("{}: {}", tr("Second menu key"), match KEY_OPEN2.load(Ordering::Relaxed) { 0 => tr("Off").to_string(), k => key_name(k) }),
             443 => format!("{}: {}", tr("Prone on controller"), crate::hotkey::prone_label(crate::hotkey::prone_choice())),
             CONFLICTS => match crate::conflicts::lines().len() {
                 0 => format!("{}: {}", tr("Mod conflicts"), tr("None")),
@@ -1600,6 +1625,8 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         440 => crate::prone::toggle(),
         441 => crate::prone::toggle_weapons(),
         442 => capture(5),
+        445 => capture(4),
+        446 => capture(6),
         443 => format!("{}: {}", tr("Prone on controller"), crate::hotkey::step_prone(true)),
         CONFLICTS => {
             static AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1612,7 +1639,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             }
         }
         k @ TOGGLE.. => format!("{} {}", tr(crate::toggles::NAMES[k - TOGGLE]), if crate::toggles::toggle(k - TOGGLE) { tr("on") } else { tr("off") }),
-        40 => match crate::spawn::nearest_vehicle(g, 3.0) {
+        40 => match crate::spawn::player_vehicle(g, 3.0).map(|x| x.0) {
             Some(v) => {
                 let base = g.base;
                 let r = crate::scriptthread::call(move || {
@@ -1700,7 +1727,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             format!("{}: {}", tr("Menu"), tr(CORNERS[c]))
         }
         3 => bring_nearest_vehicle(g, ped, p, f),
-        23 => crate::wanted::clear_all(),
+        23 => crate::wanted::clear_all(g),
         24 => {
             let n = crate::wanted::level(g, ped).unwrap_or(0) + 1;
             if !crate::wanted::set_level(g, ped, n) {
@@ -1728,7 +1755,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             format!("{} {}", tr(ROOT[i]), if on { tr("on") } else { tr("off") })
         }
         29 => if crate::player::heal(g, ped) { tr("healed").into() } else { tr("Not done").into() },
-        30 => match crate::spawn::nearest_vehicle(g, 3.0) {
+        30 => match crate::spawn::player_vehicle(g, 3.0).map(|x| x.0) {
             Some(v) if crate::player::fix_car(g, v) => tr("car repaired").into(),
             _ => tr("get in or next to a car first").into(),
         },
@@ -1793,14 +1820,14 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             Err(e) => e,
         },
         14 => {
-            let v = crate::spawn::nearest_vehicle(g, 3.0).unwrap_or_else(|| crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed));
+            let v = crate::spawn::player_vehicle(g, 3.0).map(|x| x.0).unwrap_or_else(|| crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed));
             if v == 0 {
                 return tr("no vehicle").into();
             }
             crate::spawn::set_paint(g, v, None).map_or(tr("Not done").into(), |h| format!("{} {h:#x}", tr("paint")))
         }
         15 => {
-            let v = crate::spawn::nearest_vehicle(g, 3.0).unwrap_or_else(|| crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed));
+            let v = crate::spawn::player_vehicle(g, 3.0).map(|x| x.0).unwrap_or_else(|| crate::spawn::LAST_VEHICLE.load(std::sync::atomic::Ordering::Relaxed));
             if v == 0 {
                 return tr("no vehicle").into();
             }
@@ -2020,7 +2047,7 @@ fn mix(a: u32, b: u32, f: f32) -> u32 {
     c(16) | c(8) | c(0)
 }
 
-fn open_link(url: &str) -> String {
+pub fn open_link(url: &str) -> String {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
     type ShellExecute = unsafe extern "system" fn(HWND, *const u16, *const u16, *const u16, *const u16, i32) -> isize;
     let w = |t: &str| t.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
@@ -2304,7 +2331,9 @@ pub fn tick(g: &Game) {
 }
 
 fn tick_inner(g: &Game) {
-    let now = [crate::pressed_or_tapped(KEY_OPEN.load(Ordering::Relaxed)), false, false, false, false, false];
+    let second = KEY_OPEN2.load(Ordering::Relaxed);
+    let second = second != 0 && crate::pressed_or_tapped(second) && !TYPING.load(Ordering::Relaxed);
+    let now = [crate::pressed_or_tapped(KEY_OPEN.load(Ordering::Relaxed)) || second, false, false, false, false, false];
     let dropped = DROPPED.swap(0, Ordering::Relaxed);
     if dropped > 0 {
         log!("menu: {dropped} key presses dropped (queue full)");
@@ -3453,7 +3482,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             280 => "Onto the closest road the game knows (within 300 m)",
             294 => "Enter: the stars to hold, off, 1 up to the game's maximum now; the police keep coming, and losing them does not lower it",
             290 => "You can stay under water as long as you like (saved)",
-            311 => "You stay in your seat in a crash instead of flying through the windscreen; a very hard crash (about 200 km/h) still throws you out (saved)",
+            311 => "You stay in your seat in a crash instead of flying through the windscreen, and on your motorcycle when you hit something; a very hard crash (about 200 km/h) still throws you out (saved)",
             314 => "Aim the camera at a person, a prop or an empty vehicle up to 30 m away: Enter picks it up and holds it before you, Enter again throws it where the camera looks",
             312 => "The plate of the vehicle you sit in reads what you type: up to 8 letters, digits and spaces; it stays with the car",
             295 => "The car you sit in is not drawn, you and its passengers still are; it shows again when you leave it or switch this off (saved)",
@@ -3466,7 +3495,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             306 => "ESP: an arrow at the edge of the screen toward each person off screen (saved)",
             299 => "Your bodyguards come back to you and follow again",
             307 => "The sea's waves: Auto (the weather decides), glassy calm, gentle, rough, storm, hurricane; Enter picks the next. Back to Auto when worldsmith stops",
-            308 => "Raises the sea by 2, 5, 10 or 25 metres, then back to its level; not saved, and back to normal when worldsmith stops",
+            308 => "Raises the sea by 2, 5, 10 or 25 metres or lowers it by 2, 5 or 10, then back to its level; not saved, and back to normal when worldsmith stops",
             310 => "Race catch-up (rubber-banding): Game keeps the opponents' speed help when they fall behind you and the slow-down when they lead; Off removes both so a race is the cars alone. Applies to the race framework's opponents only, not chases or getaways; takes effect as each opponent's help is next updated (saved)",
             309 => "One switch: stop time (the free camera), hide me, police ignore me, everyone ignores me; off puts each back as it was",
             300 => "Your bodyguards stand where they are and do not come to you; they still fight what attacks them",
@@ -3512,6 +3541,8 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             440 => "The game's own prone: lie down, crawl with the stick, press again to get up; also on its own key or controller buttons",
             441 => "The game stands you up when you hold a gun lying down; this stops that, so the usual aim, fire and reload buttons work while prone (saved)",
             442 => "Enter, then press any key: it lies you down and gets you up (saved)",
+            445 => "Enter, then press any key: it flips first person (saved)",
+            446 => "Enter, then press any key: it opens and closes the menu (saved)",
             443 => "Left / Right: the buttons that flip prone on the controller (saved); each still does its own thing in the game",
             CONFLICTS => "What other mods or programs did to worldsmith this session, and what worldsmith did about it; Enter shows the next one",
             450 => "Left / Right: more trunk room for your own car you sit in and every car with the same trunk, the game's sizes; Game gives the game's size back, and what lies in the extra room stays",
@@ -3944,7 +3975,6 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
         let mut alpha: Vec<(RECT, u8)> = Vec::new();
         let rtl = crate::lang::rtl();
         let rect_raw = |l: i32, t: i32, r: i32, b: i32| RECT { left: l, top: t, right: r, bottom: b };
-        // In a right-to-left language every rectangle of the panel is mirrored.
         let rect = |l: i32, t: i32, r: i32, b: i32| if rtl { RECT { left: w - r, top: t, right: w - l, bottom: b } } else { RECT { left: l, top: t, right: r, bottom: b } };
         let fill = |px: &mut [u32], r: &RECT, c: u32, c2: u32| {
             let span = (r.right - r.left).max(1) as f32;
@@ -4004,7 +4034,6 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                         (false, true) => 0x8a2a5e,
                         (false, false) => 0x3a2a4c,
                     };
-                    // The notches keep their order (Right still raises the value); only the whole bar moves to the mirrored side.
                     let shift = if rtl { w - 2 * bx - s(SLIDER_BAR) } else { 0 };
                     let nr = rect_raw(x0 + shift, y + (rh - hgt) / 2, x1 + shift, y + (rh + hgt) / 2);
                     fill(px, &nr, c, c);
@@ -4278,13 +4307,10 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
     }
 }
 
-/// True when the text holds letters of a right-to-left script (Arabic, Persian, Hebrew...).
 fn has_rtl(s: &str) -> bool {
     s.chars().any(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
 }
 
-/// The DrawText flags for a mirrored (right-to-left) menu: left and right swap, and text in a right-to-left script is read right to left.
-/// Numbers, keys and other Latin-only text keep their own left-to-right order.
 fn rtl_fmt(s: &str, fmt: u32) -> u32 {
     let align = match fmt & (DT_CENTER | DT_RIGHT) {
         a if a == DT_RIGHT => DT_LEFT,
@@ -4294,7 +4320,6 @@ fn rtl_fmt(s: &str, fmt: u32) -> u32 {
     (fmt & !(DT_CENTER | DT_RIGHT)) | align | if has_rtl(s) { DT_RTLREADING } else { 0 }
 }
 
-/// Windows font character set: Arabic for a right-to-left language, so its letters are shaped and ordered correctly.
 fn charset() -> u32 {
     if crate::lang::rtl() { 178 } else { DEFAULT_CHARSET as u32 }
 }
@@ -4937,6 +4962,26 @@ other=1
         assert_eq!(bind_key(0x1b), "Key unchanged");
         assert_eq!((KEY_OPEN.load(Ordering::Relaxed), CAPTURE.load(Ordering::Relaxed)), (0x24, 0));
         KEY_OPEN.store(old.0, Ordering::Relaxed);
+
+        let fp = crate::hotkey::KEY_FP.load(Ordering::Relaxed);
+        set_open2(None);
+        assert!(KEY_OPEN2.load(Ordering::Relaxed) == 0xdc && super::hotkey_of_ours(0xdc));
+        set_open2(Some(old.0));
+        assert_eq!(KEY_OPEN2.load(Ordering::Relaxed), 0, "the first menu key is not the second too");
+        capture(6);
+        assert!(bind_key(fp).contains("taken"));
+        bind_key(0x2d);
+        assert_eq!(KEY_OPEN2.load(Ordering::Relaxed), 0x2d);
+        capture(4);
+        bind_key(0x78);
+        assert_eq!(crate::hotkey::KEY_FP.load(Ordering::Relaxed), 0x78);
+        capture(4);
+        bind_key(0x2e);
+        capture(6);
+        bind_key(0x1b);
+        assert_eq!((crate::hotkey::KEY_FP.load(Ordering::Relaxed), KEY_OPEN2.load(Ordering::Relaxed), CAPTURE.load(Ordering::Relaxed)), (0, 0, 0));
+        crate::hotkey::KEY_FP.store(fp, Ordering::Relaxed);
+        set_open2(None);
     }
 
     #[test]
@@ -5011,7 +5056,7 @@ other=1
             v.extend(crate::auto::NAMES);
             v.extend(crate::conflicts::english());
             v.extend(["Autopilot style", "Cautious", "Normal", "Fast", "wallet: ${n}", "Genitals", "Mixed", "Mixed (each guard his own)", "Auto", "Glassy calm", "Gentle", "Rough", "Storm", "Hurricane", "Race catch-up", "Off", "Game"]);
-            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, CREDITS, 277, 278, 279, 280, 281, 282, 283, 284, 285, 287, 288, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 333, 335, 337, 338, 339, 340, 342, 369, 370, 371, 372, 363, 364, 365, 366, 367, 368, 380, 381, 382, 383, ROW_KEYS, UPDATES, VERSION_ROW, CHECK_NOW, HUB, 350, 351, 352, 353, 355, 356, 360, 361, 362, 410, 415, 390, 391, 400, 401, 402, 403, 404, 405, 406, 407, 440, 441, 442, 443, 444, 450, CONFLICTS]).map(Row::Action));
+            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, CREDITS, 277, 278, 279, 280, 281, 282, 283, 284, 285, 287, 288, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 333, 335, 337, 338, 339, 340, 342, 369, 370, 371, 372, 363, 364, 365, 366, 367, 368, 380, 381, 382, 383, ROW_KEYS, UPDATES, VERSION_ROW, CHECK_NOW, HUB, 350, 351, 352, 353, 355, 356, 360, 361, 362, 410, 415, 390, 391, 400, 401, 402, 403, 404, 405, 406, 407, 440, 441, 442, 443, 445, 446, 444, 447, 448, 449, 450, 470, 471, CONFLICTS]).map(Row::Action));
             for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Pick(0, 0), Row::Pick(0, 1)]) {
                 v.push(help_en(&m, &r));
             }
@@ -5026,7 +5071,7 @@ other=1
             let src: String = text.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| [l, "
 "]).collect();
             for (i, _) in src.match_indices("tr(\"") {
-                if src[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                if !src[..i].ends_with("later_") && src[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
                     continue;
                 }
                 let (mut s, mut it) = (String::new(), src[i + 4..].chars());
@@ -5063,7 +5108,7 @@ other=1
     #[test]
     fn our_hotkeys_are_kept_from_the_game() {
         let _t = keys_turn();
-        for vk in [0x77, 0x7a, 0x7b] {
+        for vk in [0x77, 0xdc, 0x7a, 0x7b] {
             assert!(super::hotkey_of_ours(vk), "{vk:#x}");
         }
         for vk in [0, 0x41, 0x74, 0x75, 0x76, 0x79] {

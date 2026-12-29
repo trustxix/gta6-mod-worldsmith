@@ -18,6 +18,8 @@ enum Only {
     Edx(u32),
     #[allow(dead_code)]
     RsiWanted(u8),
+    #[allow(dead_code)]
+    RcxDword(u32, u32),
 }
 
 const WANT: u64 = 0x88;
@@ -169,7 +171,12 @@ pub fn off(event: Event, f: Listener) {
     }
 }
 
+static REMOVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn install(g: &Game, event: Event) -> Option<Hook> {
+    if REMOVED.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
     let &(_, rva, expect, cover, only) = SOURCES.iter().chain(OURS).find(|s| s.0 == event)?;
     let expect = expect();
     let site = g.base + rva();
@@ -187,6 +194,11 @@ fn install(g: &Game, event: Event) -> Option<Hook> {
                 let next = t + c.len() as u64 + 4;
                 c.extend(((flag + (WANT - 0x80)) as i64 - next as i64).to_le_bytes()[..4].iter());
                 c.extend([0x39, 0x46, at, 0x58]);
+            }
+            Some(Only::RcxDword(off, v)) => {
+                c.extend([0x81, 0xb9]);
+                c.extend(off.to_le_bytes());
+                c.extend(v.to_le_bytes());
             }
             None => {}
         }
@@ -219,7 +231,7 @@ pub fn mark(fired: &[Event]) {
         return;
     }
     {
-        let mut f = FIRED.lock().unwrap();
+        let mut f = crate::hold(&FIRED);
         for &e in fired {
             match f.iter_mut().find(|x| x.0 == e) {
                 Some(x) => x.1 += 1,
@@ -227,13 +239,18 @@ pub fn mark(fired: &[Event]) {
             }
         }
     }
-    let mut p = PENDING.lock().unwrap();
+    let mut p = crate::hold(&PENDING);
     for &e in fired {
         if !p.contains(&e) {
             p.push(e);
         }
     }
     drop(p);
+    RANG.notify_all();
+}
+
+pub fn wake() {
+    let _f = FIRED.lock().unwrap();
     RANG.notify_all();
 }
 
@@ -252,9 +269,12 @@ pub fn dispatch(g: &Game) {
 }
 
 pub fn remove() {
-    for h in HOOKS.lock().unwrap().drain(..) {
+    let mut hooks = HOOKS.lock().unwrap();
+    REMOVED.store(true, std::sync::atomic::Ordering::SeqCst);
+    for h in hooks.drain(..) {
         unsafe { crate::vmhook::store_code(h.site, h.expect) };
     }
+    drop(hooks);
     LISTENERS.lock().unwrap().clear();
     PENDING.lock().unwrap().clear();
     RANG.notify_all();

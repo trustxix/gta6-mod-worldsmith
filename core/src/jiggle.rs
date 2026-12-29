@@ -265,7 +265,7 @@ fn kind(n: &[u8], ctx: u64) -> Option<u8> {
     Some(classify(list.chunks_exact(2).map(|c| u32::from(u16::from_le_bytes([c[0], c[1]]))), sec, butt))
 }
 
-fn bone_index(s: u64, hash: u32) -> Option<Option<u32>> {
+pub(crate) fn bone_index(s: u64, hash: u32) -> Option<Option<u32>> {
     if !ptr_ok(s) {
         return None;
     }

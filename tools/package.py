@@ -10,7 +10,7 @@ Writes <out>/worldsmith-<date>-<commit>/ (worldsmith.dll, winmm.dll for CNF Larp
 Uninstall.cmd, README.txt, NOTICE.md, LICENSE) and <out>/worldsmith-<date>-<commit>.zip: the release
 asset, those files in a folder named worldsmith.
 """
-import argparse, datetime, os, pathlib, shutil, subprocess, sys, zipfile
+import argparse, datetime, os, pathlib, re, shutil, subprocess, sys, tomllib, zipfile
 
 ws = pathlib.Path(__file__).resolve().parents[1]
 LISTS = ['names.txt', 'names2.txt', 'vehicles.txt', 'props.txt', 'property-names.tsv',
@@ -52,6 +52,7 @@ def trainer_release(a):
     out = a.out
     target = ws / 'target' / 'package'
     env = dict(os.environ, WORLDSMITH_DATA=str(a.data.resolve()), WORLDSMITH_VERSION=datetime.date.today().strftime('%Y.%m.%d'))
+    env = pathless(env, ws)
 
     def cargo(*args, **extra):
         subprocess.run(['cargo', 'build', '--profile', 'dist', '--target-dir', str(target), *args], cwd=ws, check=True, env=dict(env, **extra))
@@ -67,6 +68,8 @@ def trainer_release(a):
         sys.exit('the lists roundtrip test failed: no release')
 
     for dll in (stage / 'worldsmith.dll', stage / 'winmm.dll'):
+        if who := personal(dll.read_bytes()):
+            sys.exit(f'{dll.name} names this PC\'s user ({", ".join(who[:3])}): see pathless()')
         bad = [n for n in imports(dll) if n not in SAFE and not n.startswith('api-ms-win-')]
         if bad:
             sys.exit(f'{dll.name} imports {", ".join(bad)} statically: resolve it at runtime from System32 (tools/package.py SAFE)')
@@ -110,23 +113,23 @@ F8 does nothing? https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Troub
 Back up your saves first (Darner: F1 > PAGE > TOOLS > EXPORT SAVE). Single player only.
 
 WHICH LAUNCHER DO YOU START THE GAME WITH?
-  Darner (darner.exe), VIctory / VIctory-NVIDIA / ReVictory and other forks (victory.exe),
-  Larp (larp.exe from its own installer)  ->  A
+  Darner (darner.exe), Larp More Better (larp-launcher.exe), VIctory / VIctory-NVIDIA / ReVictory and other
+  forks (victory.exe), Larp (larp.exe from its own installer)  ->  A
   CNF Larp and other larp builds started with their own .cmd start script (LarpCity, larp-amd, ...), VODKA  ->  B
   VODKA by hand: copy worldsmith.asi into the mods folder beside vodka.exe (make the folder if it is missing). That's all.
 
-A. Darner, VIctory and its forks, Larp: Install.cmd
-  1. Close the game. Darner v2026.12.08 or newer: start it once first (its first start resets
-     its settings file once), then close it.
-  2. Double-click Install.cmd. It finds your launcher, creates its mods folder and copies
-     worldsmith.dll in ([OK] for each one). For Darner it also turns mods on (the line
-     DARNER_MODS=1 in darner-settings.txt, needed by Darner v2026.12.08 and newer).
+A. Darner, Larp More Better, VIctory and its forks, Larp: Install.cmd
+  1. Close the game.
+  2. Double-click Install.cmd. It lists the launchers it finds; pick yours with the arrow keys + Enter. Not in the
+     list? "Choose a folder manually..." and pick the folder with darner.exe or larp-launcher.exe.
   3. Start the game and press F8 (controller: RB + D-pad left).
-  Installed before the new Darner's first start and F8 does nothing? Run Install.cmd again.
   Update: run Install.cmd of the new version. Remove: Uninstall.cmd.
-  By hand: copy worldsmith.dll into %LOCALAPPDATA%\darner\mods\, %LOCALAPPDATA%\victory\mods\
-  (ReVictory: %LOCALAPPDATA%\revictory\mods\) or %LOCALAPPDATA%\larp\mods\ (create mods if missing).
-  Darner v2026.12.08 or newer: also the line DARNER_MODS=1 in %LOCALAPPDATA%\darner\darner-settings.txt.
+  By hand: copy worldsmith.dll into the mods folder (make it if it is missing):
+   - Darner v2026.12.25 or newer: mods beside darner.exe;
+   - older Darner: %LOCALAPPDATA%\darner\mods\, and from v2026.12.08 on also the line DARNER_MODS=1 in
+     %LOCALAPPDATA%\darner\darner-settings.txt;
+   - Larp More Better: mods beside its larp.exe (v0.9: beside larp-launcher.exe; v0.8: in its bin folder);
+   - VIctory: %LOCALAPPDATA%\victory\mods\ (ReVictory: %LOCALAPPDATA%\revictory\mods\); Larp: %LOCALAPPDATA%\larp\mods\.
 
 B. CNF Larp and other larp builds (no %LOCALAPPDATA% mods folder)
   Run Install.cmd: it lists every launcher it finds (CNF Larp, LarpCity, bandaid, VODKA ...); pick one with the

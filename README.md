@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD-latest-e5533d?style=for-the-badge" alt="Download"></a>
   <a href="https://fluxer.gg/e7FK0YRM"><img src="https://img.shields.io/badge/COMMUNITY-FLUXER-4641D9?style=for-the-badge" alt="Join the community on Fluxer"></a>
-  <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LARP%20%C2%B7%20CNF%20LARP%20%C2%B7%20VODKA-17a398?style=for-the-badge" alt="Darner, Larp, CNF Larp and VODKA"></a>
+  <a href="https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers"><img src="https://img.shields.io/badge/WORKS%20WITH-DARNER%20%C2%B7%20LMB%20%C2%B7%20LARP%20%C2%B7%20VODKA-17a398?style=for-the-badge" alt="Darner, Larp More Better, Larp and VODKA"></a>
   <img src="https://img.shields.io/badge/MENU-F8-f2b134?style=for-the-badge&labelColor=16130f" alt="F8">
   <img src="https://img.shields.io/badge/ONE-DLL-3d7be5?style=for-the-badge" alt="One DLL">
 </p>
@@ -45,11 +45,11 @@ Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › E
 
 **Any launcher, including future ones, in three steps:**
 
-1. Put **`worldsmith.dll`** and **`Install.cmd`** in one folder (for example Downloads) and run `Install.cmd`. It searches for every launcher it knows and lists them: **pick where to install with the arrow keys** and press Enter (one line per launcher, *Install to all found*, *Choose a folder manually...*, *Cancel*). It prints `[OK]` and the path of every file it placed. Then press **F8** in the game.
+1. Put **`worldsmith.dll`** and **`Install.cmd`** in one folder (for example Downloads) and run `Install.cmd`. It searches for every launcher it knows, also the ones you started before from any folder, and lists them: **pick where to install with the arrow keys** and press Enter (one line per launcher, *Install to all found*, *Choose a folder manually...*, *Cancel*). It prints `[OK]` and the path of every file it placed. Then press **F8** in the game.
 2. **Your launcher isn't listed?** Choose *Choose a folder manually...* and pick your launcher's folder (the one with its `.exe`), or drag that folder onto `Install.cmd`. A second list then offers how to install there, best guess first (`mods` folder, `DLL_Loader\dlls`, or `winmm.dll` beside the exe).
 3. **Still nothing?** By hand: a `mods` folder beside the exe gets `worldsmith.dll`; a `DLL_Loader` folder gets it in `DLL_Loader\dlls`; neither: `winmm.dll` goes next to the exe (never over one that is already there). Loaded = F8 opens the menu and `%LOCALAPPDATA%\worldsmith\worldsmith.log` exists. Details: **[Install](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install)**, **[Other launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Other-launchers)**, **[bandaid](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Running-on-bandaid)**.
 
-**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, VODKA, Whiplash, Larp, LarpNeo, LarpAMD, LarpCity, LarpXMEM, CNF Larp, GIMZZY larp, bandaid, VIctory forks, Dilih, Shadder...).
+**Does worldsmith work with my launcher?** See the **[list of launchers](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Launchers)** (Darner, Larp More Better, VODKA, Whiplash, Larp, LarpNeo, LarpAMD, LarpCity, LarpXMEM, CNF Larp, GIMZZY larp, bandaid, VIctory forks, Dilih, Shadder...).
 
 **ViceHook?** worldsmith is not a ViceHook plugin and does not need it: it runs on its own and works beside ViceHook. You can also let ViceHook load it as `worldsmith.asi`; use one copy only. **[Running with ViceHook](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Install#running-with-vicehook)**
 
@@ -62,6 +62,7 @@ Before you start, **back up your saves** (in Darner: F1 › PAGE › TOOLS › E
 | Your launcher | How you start the game | Install with |
 |---|---|---|
 | **Darner** | `darner.exe` | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
+| **Larp More Better** (LMB) | `larp-launcher.exe` | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
 | Forks of these launchers | `victory.exe` | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
 | **Larp** | `larp.exe`, installed by its own installer | [A. `Install.cmd`](#a-darner-its-forks-and-larp-installcmd) |
 | **CNF Larp** and other larp builds (LarpCity, larp-amd, ...) | the launcher's `.cmd` start script | [B. `Install.cmd` lists it (or pick its folder)](#b-cnf-larp-and-other-larp-builds) |
@@ -83,15 +84,12 @@ they come along.
 copies the mod in, and tells you where it went:
 
 ```
-  [OK] Installed for darner:  C:\Users\you\AppData\Local\darner\mods\worldsmith.dll
+  [OK] Darner:  D:\Games\Darner\mods\worldsmith.dll
   Done. Start the game and press F8 to open the menu.
 ```
 
-> **Darner v2026.12.08 or newer:** start the new Darner **once** before you run `Install.cmd`.
-> This Darner loads mods only with the line `DARNER_MODS=1` in its `darner-settings.txt`, which
-> `Install.cmd` adds. But its first start resets that file once (your old file is kept as
-> `darner-settings.txt.before-v3`) and removes the line. Installed first? Run `Install.cmd` again
-> after that first start. Older Darners load the mod either way.
+> **Darner moved its mods folder:** since v2026.12.25 it is beside `darner.exe`. If `Install.cmd` doesn't list
+> your Darner, choose *Choose a folder manually...* and pick the folder with `darner.exe`.
 
 **3. Start the game and press F8** (controller: **RB + D-pad left**). The menu opens at the top left. The first time, a banner at the top names the key until you open the menu once.
 
@@ -106,7 +104,9 @@ address bar). **No `mods` folder yet? Just create it.**
 
 | Launcher | Folder |
 |---|---|
-| Darner | `%LOCALAPPDATA%\darner\mods\`; v2026.12.08 or newer also needs the line `DARNER_MODS=1` in `%LOCALAPPDATA%\darner\darner-settings.txt` (after its first start) |
+| Darner v2026.12.25 or newer | `mods` beside `darner.exe` |
+| Darner before v2026.12.25 | `%LOCALAPPDATA%\darner\mods\`; from v2026.12.08 on also the line `DARNER_MODS=1` in `%LOCALAPPDATA%\darner\darner-settings.txt` |
+| Larp More Better | `mods` beside its `larp.exe` (v0.9: beside `larp-launcher.exe`; v0.8: in its `bin` folder) |
 | Forks of Darner | `%LOCALAPPDATA%\victory\mods\` (ReVictory: `%LOCALAPPDATA%\revictory\mods\`) |
 | Larp | `%LOCALAPPDATA%\larp\mods\` |
 
@@ -152,6 +152,8 @@ uses that `winmm.dll`.
 
 | What you see | What to do |
 |---|---|
+| F8 opens something else, or another program takes it | Press the second menu key, **\\** (the backslash key; its sign differs by keyboard), then pick the keys you like in *Menu › Keys*. |
+| F8 does nothing on Larp More Better 0.9 or the newest Darner | Update to worldsmith v2026.12.29 or newer and run its `Install.cmd`: the newest Darner loads mods beside `darner.exe`. CarSutra installed too? Update it to v2026.12.29 or newer. |
 | F8 does nothing (A) | Make sure the DLL is in the `mods` folder of the launcher you actually start, then restart the game. |
 | F8 does nothing (larp builds) | Run `Install.cmd` again, pick your launcher in its list (or *Choose a folder manually...*) and check it printed `[OK]`. On Linux, set `WINEDLLOVERRIDES="winmm=n,b"`. |
 | `Install.cmd` says a `winmm.dll` *is already there* | Another mod loader uses that name. Put `worldsmith.dll` in that loader's own mods folder instead. |
@@ -166,13 +168,12 @@ uses that `winmm.dll`.
 
 ## New in this update
 
-- **Works beside other mods**: if another mod takes worldsmith's keys, writes over code it uses or loads a second copy of the game, worldsmith takes its place back by itself and names the file on screen; **Menu > Mod conflicts** lists them. F8 works next to ViceHook and Kerosene again.
-- **Lie down** anywhere, with weapons while lying; double-press crouch to lie down.
-- **Keep weapon out in vehicles** (by asdhjk12378wej) and **search finds people and animals** (by sweet).
-- **Trunk size** of your car; **Lock money**, **Ride fares**, Focus refill speed, faster health regen; a small **speedometer** readout; story tools early.
-- **Vehicles**: every look the game has for each car, straight from the game.
-- **Tiếng Việt** by nhutaudio68.
-- **Fixes**: white window with HDR (#38), Keep vehicle repaired on every hit, controller menu delay, Weapons anywhere in clubs and The Vault (#42, #1) and throwing (#20), wetness that stays, Take clothes off per character and for every piece of clothing, removed tattoos (#31), stuck scratches, Fix my character resets everything.
+- **Larp More Better 0.9 and the newest Darner** work, Body shape and the Character creator included. `Install.cmd` finds both.
+- **Fill consumables**: Zombix, Adrenaline and the rest in one press; **Bigger pockets**: up to 99 of each thing.
+- **Fighting style** (Jason, Lucia's martial arts, jiu-jitsu, bouncer), **Face expression**, **Bring back to life**, a **second menu key**.
+- **العربية** by ABUSHMR, **فارسی** by taa692863 (the menu reads right to left), **Polski** by ennooo.
+- **Fixes**: the freeze after about 100 spawned vehicles, spawned vehicles without doors, trunk or ramp (#45), police that kept fighting after Clear wanted, swapped people without a head, No reload that stopped (#54), saved looks (#53), Keep vehicle repaired after a restart.
+
 
 ---
 
@@ -278,13 +279,16 @@ its own overlay and matched to the game's own screen math, so the boxes sit exac
 | Key | |
 |---|---|
 | **F8** | open / close the menu |
+| **\\** | the same, a second key for when F8 is taken (the backslash key: its sign differs by keyboard, *Menu › Keys › Second menu key* shows yours) |
 | **↑ ↓** | move |
 | **→ / Enter** | open, run, switch |
 | **← / Backspace** | back |
 | **F11** | do what the prompt suggests |
 | **F12** | first person on / off |
 
-Numpad works too (8 / 2 / 4 / 6 move, 5 open or run, 0 back). Your settings are saved between sessions. Every key can be changed in *Menu › Keys*.
+Numpad works too (8 / 2 / 4 / 6 move, 5 open or run, 0 back). Your settings are saved between sessions. Every key can be changed in *Menu › Keys*:
+Enter on the row, then press the key you want, any free key, not only F-keys. The second menu key and the
+first person key can also be off (Esc or Delete).
 
 **On a controller** the whole menu works too:
 
@@ -296,7 +300,7 @@ Numpad works too (8 / 2 / 4 / 6 move, 5 open or run, 0 back). Your settings are 
 | **D-pad ← / left stick ←** | back, or less on a slider |
 | **B** | back (closes on the first page) |
 | **Y** | search |
-| **RB + D-pad down** | first person (not while the controller drives the menu; Menu › Keys: pick another or Off) |
+| *Menu › Keys* | first person on the controller: off by default, pick a combo there |
 
 **PlayStation pads** (DualSense, DualSense Edge, DualShock 4, over USB or Bluetooth) work without
 Steam Input or DS4Windows: Cross = A, Circle = B, Square = X, Triangle = Y, L1 / R1 = LB / RB,
@@ -343,7 +347,7 @@ stops that one thing, never the game.
 
 ## Credits
 
-- Menu translations by players: GCSC666 (Simplified Chinese), sysrootix (Russian), KingAlcatraz (Italian), JUHA2399 (German).
+- Menu translations by players: GCSC666 (Simplified Chinese), sysrootix (Russian), KingAlcatraz (Italian), JUHA2399 (German), nhutaudio68 (Vietnamese), ABUSHMR (Arabic), taa692863 (Persian and right-to-left), ennooo (Polish).
 - [openrage](https://github.com/ragetools/openrage) (MIT): archive and script tools used for research.
 - The reverse-engineering community index and the native databases it lists.
 - Fonts in the images: [Lilita One](https://fonts.google.com/specimen/Lilita+One) and [Fredoka](https://fonts.google.com/specimen/Fredoka), SIL Open Font License.

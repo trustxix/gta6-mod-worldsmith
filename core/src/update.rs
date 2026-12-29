@@ -11,7 +11,7 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 static NEWER: Mutex<Option<String>> = Mutex::new(None);
 static THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
 
-pub(crate) fn spawn(f: impl FnOnce() + Send + 'static) {
+pub fn spawn(f: impl FnOnce() + Send + 'static) {
     let mut t = THREADS.lock().unwrap();
     t.retain(|h| !h.is_finished());
     t.push(std::thread::spawn(f));
@@ -113,6 +113,10 @@ pub fn from_settings(v: Option<&str>) {
 }
 
 fn latest() -> Result<String, String> {
+    latest_at(LATEST)?.ok_or_else(|| "no release".into())
+}
+
+pub fn latest_at(url: &str) -> Result<Option<String>, String> {
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::Rustls).unversioned_rustls_crypto_provider(provider).build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -121,8 +125,13 @@ fn latest() -> Result<String, String> {
         .user_agent("worldsmith")
         .build()
         .into();
-    let body = agent.get(LATEST).call().map_err(|e| e.to_string())?.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
-    tag_of(&body).ok_or_else(|| "no tag in the answer".into())
+    let mut answer = match agent.get(url).call() {
+        Ok(a) => a,
+        Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let body = answer.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
+    tag_of(&body).map(Some).ok_or_else(|| "no tag in the answer".into())
 }
 
 fn tag_of(body: &str) -> Option<String> {
@@ -130,7 +139,7 @@ fn tag_of(body: &str) -> Option<String> {
     Some(rest.split('"').next()?.to_string()).filter(|t| !t.is_empty())
 }
 
-fn newer(tag: &str, mine: &str) -> bool {
+pub fn newer(tag: &str, mine: &str) -> bool {
     let nums = |s: &str| s.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     nums(tag) > nums(mine)
 }

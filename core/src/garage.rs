@@ -82,6 +82,16 @@ pub fn remove_item(g: &Game, ped: u64, item: u64) -> Result<(), String> {
     remove_as(g, ped, item, REASON_REMOVE, 0)
 }
 
+pub fn take_from(g: &Game, ped: u64, item: u64, n: i64) -> Result<(), String> {
+    let Some((key, count, hash)) = removal(item) else { return Err(tr("Nothing found").into()) };
+    if n <= 0 || n > count {
+        return Err(format!("the stack holds {count}, asked {n}"));
+    }
+    let id = read::<u32>(ped + crate::gd::ENTITY_ID).unwrap_or(0);
+    let base = g.base;
+    crate::gamethread::call(move || unsafe { remove_one(base, id, (key, n, hash), REASON_REMOVE, 0) }).unwrap_or_else(|| Err(tr("the game did not answer").into()))
+}
+
 pub fn remove_as(g: &Game, ped: u64, item: u64, reason: u32, tag: u32) -> Result<(), String> {
     let Some(r) = removal(item) else { return Err(tr("Nothing found").into()) };
     let id = read::<u32>(ped + crate::gd::ENTITY_ID).unwrap_or(0);
@@ -197,8 +207,13 @@ fn shown_spots(n: u32) -> std::ops::Range<u32> {
     if n == 1 { 0..1 } else { 1..n }
 }
 
+fn keeps_cars(_: &[Item], _: &Garage) -> bool {
+    true
+}
+
 pub fn free_spot(all: &[Item]) -> Option<(Garage, u32)> {
     let mut gs = garages(all);
+    gs.retain(|g| keeps_cars(all, g));
     gs.sort_by_key(|g| g.spots);
     gs.into_iter().find_map(|g| {
         let spot = shown_spots(g.spots).find(|&k| !all.iter().any(|i| i.parent == g.item && spot_of(i.slot) == Some(k)))?;
@@ -257,7 +272,7 @@ pub fn vehicle_names() -> &'static [String] {
 
 const STOCK_PRESET: u32 = 0xa9a6_5866;
 
-pub(crate) fn add_record(g: &Game, veh: u64, full: bool) -> Option<u32> {
+pub fn add_record(g: &Game, veh: u64, full: bool) -> Option<u32> {
     let base = g.base;
     let r = crate::scriptthread::call(move || {
         let h = crate::scriptthread::handle_of(base, veh);
@@ -575,7 +590,8 @@ pub fn make_item_active(g: &Game, ped: u64, root: u64, veh: u64) -> Result<Optio
     let car = all.iter().find(|i| i.ptr == root).copied().ok_or(tr("Nothing found"))?;
     let owner = character(g).ok_or(tr("No character is played"))?;
     let storage = all.iter().find(|i| i.hash == PERSONAL_STORAGE).copied().ok_or(tr("Nothing found"))?;
-    if car.parent == storage.ptr {
+    let active = car.parent == storage.ptr;
+    if active {
         return Err(tr("that is an active car already").into());
     }
     let old = cars(&all).into_iter().find(|c| c.parent == storage.ptr && read::<u32>(c.ptr + crate::gd::P_F0C5D4CD) == Some(owner));
@@ -585,12 +601,16 @@ pub fn make_item_active(g: &Game, ped: u64, root: u64, veh: u64) -> Result<Optio
     match old {
         Some(o) => {
             let old_serial = read::<u32>(o.ptr + crate::gd::P_007C04C1).ok_or(tr("Nothing found"))?;
-            let item = if garages(&all).iter().any(|gr| gr.item == car.parent) {
+            let item = if garages(&all).iter().any(|gr| gr.item == car.parent && keeps_cars(&all, gr)) {
                 trade(g, ped, car, o, active, parked)?.0
             } else {
                 let (garage, spot) = free_spot(&all).ok_or(tr("no free garage spot for the old active car"))?;
-                move_car(g, ped, o.ptr, garage.item, spot, garage.property)?;
-                relocate(g, ped, root, o.parent, o.slot, active)?
+                let was = data_of(o.ptr).ok_or(tr("Nothing found"))?;
+                let there = move_car(g, ped, o.ptr, garage.item, spot, garage.property)?;
+                relocate(g, ped, root, o.parent, o.slot, active).inspect_err(|e: &String| {
+                    let back = put_back(g, ped, there, &o, &was);
+                    crate::log!("garage: make item active failed ({e}); old active car back: {back:?}");
+                })?
             };
             legitimize(g, veh, item);
             gone = Some(send_away(g, old_serial, veh));
@@ -598,7 +618,7 @@ pub fn make_item_active(g: &Game, ped: u64, root: u64, veh: u64) -> Result<Optio
         None => {
             let used = |k: u32| all.iter().any(|i| i.parent == storage.ptr && i.slot == joaat(&format!("slotid_vehicle_{k}")));
             let pref = if owner == 0xd058_819f { 2 } else { 1 };
-            let k = std::iter::once(pref).chain(0..40).find(|&k| !used(k)).ok_or(tr("personal storage is full"))?;
+            let k = std::iter::once(pref).chain(0..5).find(|&k| !used(k)).ok_or(tr("personal storage is full"))?;
             let item = relocate(g, ped, root, storage.ptr, joaat(&format!("slotid_vehicle_{k}")), active)?;
             legitimize(g, veh, item);
         }
@@ -703,11 +723,13 @@ fn wait_key(g: &Game, ped: u64, since: u64, key: [u8; 16], parent: u64, slot: u3
     landed(g, ped, since, std::time::Duration::from_secs(3), |now| now.iter().find(|i| i.parent == parent && i.slot == slot && read::<[u8; 16]>(i.ptr + crate::gd::ITEM_GUID) == Some(key)).map(|i| i.ptr))
 }
 
+pub const NOT_MOVED: &str = "the car did not move";
+
 pub fn relocate(g: &Game, ped: u64, root: u64, parent: u64, slot: u32, place: Place) -> Result<u64, String> {
     let key = read::<[u8; 16]>(root + crate::gd::ITEM_GUID).ok_or(tr("Nothing found"))?;
     let since = mark(g, ped);
     move_item(g, ped, root, parent, slot)?;
-    let item = wait_key(g, ped, since, key, parent, slot).ok_or("the car did not move")?;
+    let item = wait_key(g, ped, since, key, parent, slot).ok_or(NOT_MOVED)?;
     let mut d = data_of(item).ok_or(tr("Nothing found"))?;
     d[(crate::gd::P_8148CF2A - crate::gd::P_28BAF20B) as usize] = 0x30;
     let f = &mut d[(crate::gd::P_CB7D0689 - crate::gd::P_28BAF20B) as usize];
@@ -726,15 +748,28 @@ pub fn move_car(g: &Game, ped: u64, root: u64, garage: u64, spot: u32, property:
 
 fn parking_slot(all: &[Item]) -> Option<(u64, u32)> {
     let storage = all.iter().find(|i| i.hash == PERSONAL_STORAGE)?;
-    (3..40).map(|k| joaat(&format!("slotid_vehicle_{k}"))).find(|&s| !all.iter().any(|i| i.parent == storage.ptr && i.slot == s)).map(|s| (storage.ptr, s))
+    [3, 4, 0, 2, 1].map(|k| joaat(&format!("slotid_vehicle_{k}"))).into_iter().find(|&s| !all.iter().any(|i| i.parent == storage.ptr && i.slot == s)).map(|s| (storage.ptr, s))
 }
 
 fn trade(g: &Game, ped: u64, a: Item, b: Item, pa: Place, pb: Place) -> Result<(u64, u64), String> {
     let (tp, ts) = parking_slot(&items(g, ped)).ok_or(tr("personal storage is full"))?;
+    let (wa, wb) = (data_of(a.ptr).ok_or(tr("Nothing found"))?, data_of(b.ptr).ok_or(tr("Nothing found"))?);
     let ka = relocate(g, ped, a.ptr, tp, ts, pa)?;
-    let kb = relocate(g, ped, b.ptr, a.parent, a.slot, pb)?;
-    let ka = relocate(g, ped, ka, b.parent, b.slot, pa)?;
+    let undo_a = |e: &String| crate::log!("garage: trade failed ({e}); back: {:?}", put_back(g, ped, ka, &a, &wa));
+    let kb = relocate(g, ped, b.ptr, a.parent, a.slot, pb).inspect_err(undo_a)?;
+    let ka = relocate(g, ped, ka, b.parent, b.slot, pa).inspect_err(|e| {
+        let back = put_back(g, ped, kb, &b, &wb);
+        crate::log!("garage: trade: second car back: {back:?}");
+        undo_a(e);
+    })?;
     Ok((ka, kb))
+}
+
+fn put_back(g: &Game, ped: u64, item: u64, to: &Item, was: &VehicleData) -> Result<(), String> {
+    let key = read::<[u8; 16]>(item + crate::gd::ITEM_GUID).ok_or(tr("Nothing found"))?;
+    let since = mark(g, ped);
+    move_item(g, ped, item, to.parent, to.slot)?;
+    set_item_data(g, ped, wait_key(g, ped, since, key, to.parent, to.slot).ok_or(NOT_MOVED)?, was)
 }
 
 #[cfg(test)]

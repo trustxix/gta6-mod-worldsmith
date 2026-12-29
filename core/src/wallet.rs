@@ -212,6 +212,14 @@ mod tests {
         e
     }
     #[test]
+    fn price_split() {
+        assert_eq!(split(500, 9000, 300), Some((300, 0)), "cash alone");
+        assert_eq!(split(500, 9000, 2000), Some((500, 1500)), "cash first, bank the rest");
+        assert_eq!(split(0, 9000, 9000), Some((0, 9000)));
+        assert_eq!(split(500, 9000, 9501), None, "not enough together");
+        assert_eq!(split(500, 9000, 0), None);
+    }
+    #[test]
     fn finds_slot() {
         let t = [entry(400_000, 0x9E5F_7B71), entry(20_000, SLOT), entry(-1, 0xCE54_8CF5)].concat();
         assert_eq!(find_entry(&t, SLOT), Some(1));
@@ -254,6 +262,49 @@ pub fn pay(g: &Game, n: i64) -> Result<i64, String> {
         return Err(format!("giving back {rest} failed"));
     }
     Ok(balance(g, 0).unwrap_or(rest))
+}
+
+pub fn bank(g: &Game) -> Option<i64> {
+    balance(g, 1)
+}
+
+pub fn funds(g: &Game) -> i64 {
+    balance(g, 0).unwrap_or(0) + balance(g, 1).unwrap_or(0)
+}
+
+pub fn split(cash: i64, bank: i64, n: i64) -> Option<(i64, i64)> {
+    let c = n.min(cash.max(0));
+    (n > 0 && n - c <= bank).then_some((c, n - c))
+}
+
+pub fn pay_bank(g: &Game, n: i64) -> Result<(), String> {
+    let ped = crate::game::player_ped(g)?;
+    let stacks = bank_stacks(&crate::garage::items(g, ped));
+    let held: i64 = stacks.iter().map(|s| s.1).sum();
+    if n <= 0 || held < n {
+        return Err(format!("the bank accounts hold {held}, needs {n}"));
+    }
+    let mut left = n;
+    for (item, has) in stacks {
+        let k = left.min(has);
+        if k > 0 {
+            crate::garage::take_from(g, ped, item, k)?;
+            left -= k;
+        }
+    }
+    Ok(())
+}
+
+pub fn pay_all(g: &Game, n: i64) -> Result<(), String> {
+    let (cash, bank) = (balance(g, 0).ok_or("the game did not answer")?, balance(g, 1).unwrap_or(0));
+    let (c, b) = split(cash, bank, n).ok_or_else(|| format!("wallet {cash} and bank {bank}, needs {n}"))?;
+    if b > 0 {
+        pay_bank(g, b)?;
+    }
+    if c > 0 {
+        pay(g, c)?;
+    }
+    Ok(())
 }
 
 pub fn cash(g: &Game) -> Option<i64> {

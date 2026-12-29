@@ -30,20 +30,27 @@ set "MEM=%LOCALAPPDATA%\worldsmith\larp-folders.txt"
 rem 1. FIND everything first (nothing is installed yet). A dragged folder comes first, so it is highlighted.
 call :cnf "%~1"
 if "!E!"=="0" if not "%~1"=="" for /d %%S in ("%~1\*") do call :cnf "%%~fS"
-rem Darner keeps its home in DARNER_HOME, else %LOCALAPPDATA%\darner, else (when that cannot be
-rem written) %USERPROFILE%\AppData\LocalLow\darner.
-if defined DARNER_HOME if /i not "%DARNER_HOME%"=="%LOCALAPPDATA%\darner" call :addhome "%DARNER_HOME%" "Darner (DARNER_HOME)" darner
-call :addhome "%LOCALAPPDATA%\darner" "Darner" darner
-call :addhome "%USERPROFILE%\AppData\LocalLow\darner" "Darner (LocalLow)" darner
+rem Darner since v2026.12.25 loads mods\ beside darner.exe; before that the mods\ of its home: DARNER_HOME, else
+rem %LOCALAPPDATA%\darner, else (when that cannot be written) %USERPROFILE%\AppData\LocalLow\darner. Both get the DLL.
+set "HAVEDARNER="
 rem VIctory and the forks that keep their home under another name ending in "victory" (ReVictory: revictory).
 for /d %%F in ("%LOCALAPPDATA%\*victory") do call :addhome "%%~fF" "%%~nxF"
 if exist "%LOCALAPPDATA%\victory-side\" for /d %%F in ("%LOCALAPPDATA%\victory-side\*") do call :addhome "%%~fF\victory" "VIctory fork %%~nxF"
 call :addhome "%LOCALAPPDATA%\larp" "Larp"
-rem Larp builds keep larp.exe, bandaid.exe or vodka.exe in a folder of the player's choosing: this folder or the
+rem Darner, and Larp builds (larp.exe, bandaid.exe, vodka.exe), sit in a folder of the player's choosing: this folder or the
 rem one above it, and every folder picked before (remembered in MEM).
 call :cnf "%~dp0."
 call :cnf "%~dp0.."
 if exist "%MEM%" for /f "usebackq delims=" %%L in ("%MEM%") do call :cnfmem "%%L"
+rem Launchers started on this PC before, wherever they are: Windows keeps their names (read only, nothing is changed).
+call :known "HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache"
+call :known "HKCU\Software\Microsoft\DirectX\UserGpuPreferences"
+rem Darner's own home last: with a darner.exe found its line does both, so the home needs none.
+if not defined HAVEDARNER (
+  if defined DARNER_HOME if /i not "%DARNER_HOME%"=="%LOCALAPPDATA%\darner" call :addhome "%DARNER_HOME%" "Darner (DARNER_HOME)" darner
+  call :addhome "%LOCALAPPDATA%\darner" "Darner" darner
+  call :addhome "%USERPROFILE%\AppData\LocalLow\darner" "Darner (LocalLow)" darner
+)
 
 rem 2. ASK: one menu. Items 0..E-1 are the launchers found, then "all" (more than one), "choose a folder", "cancel".
 set "ALLI=-1"
@@ -206,7 +213,7 @@ set "ED="
 set "MODSD="
 set "LDRD="
 set "KNOWN="
-for %%E in (larp bandaid vodka) do if not defined ED (
+for %%E in (darner larp bandaid vodka) do if not defined ED (
   if exist "!BASE!\%%E.exe" set "ED=!BASE!"& set "KNOWN=%%E"
   if exist "!BASE!\bin\%%E.exe" set "ED=!BASE!\bin"& set "KNOWN=%%E"
 )
@@ -221,6 +228,8 @@ if defined KNOWN (
   set "LN=Larp or CNF Larp"
   if "!KNOWN!"=="bandaid" set "LN=bandaid"
   if "!KNOWN!"=="vodka" set "LN=VODKA"
+  if "!KNOWN!"=="darner" set "LN=Darner"
+  if exist "!BASE!\larp-launcher.exe" set "LN=Larp More Better"
   call :addopt K "!ED!" "Install to !LN!: !ED!"
 )
 if defined LDRD call :addopt L "!LDRD!" "Put worldsmith.dll in !LDRD!\dlls"
@@ -268,12 +277,13 @@ if not exist "%PROXY%" (
   set /a FAIL+=1
   exit /b 0
 )
-copy /y "%PROXY%" "%~1\winmm.dll" >nul 2>nul
+call :winname "%~1"
+copy /y "%PROXY%" "%~1\!WN!" >nul 2>nul
 if errorlevel 1 (
   echo   [^^!] Could not copy into %~1 ^(game running?^)
   set /a FAIL+=1
 ) else (
-  echo   [OK] winmm.dll:  %~1\winmm.dll
+  echo   [OK] !WN!:  %~1\!WN!
   set /a COUNT+=1
 )
 exit /b 0
@@ -292,11 +302,28 @@ set "EG!E!=%~3"
 set "WSM!K!=Install to %~2: %~1\mods"
 exit /b 0
 
-rem :cnf <folder>: when a larp.exe, bandaid.exe or vodka.exe sits in <folder> (or <folder>\bin), add it to the menu.
+rem :known <registry key>: every launcher named there that is still where it was.
+:known
+for /f "tokens=*" %%L in ('reg query "%~1" 2^>nul ^| findstr /i /c:"\darner.exe" /c:"\larp.exe" /c:"\larp-launcher.exe" /c:"\vodka.exe" /c:"\bandaid.exe"') do (
+  set "KL=%%L"
+  set "KL=!KL:.FriendlyAppName=!"
+  set "KL=!KL:    REG_SZ=|!"
+  for /f "delims=|" %%P in ("!KL!") do if exist "%%~P" call :cnf "%%~dpP."
+)
+exit /b 0
+
+rem :cnf <folder>: when a darner.exe, larp.exe, bandaid.exe or vodka.exe sits in <folder> (or <folder>\bin), add it to the menu.
 :cnf
 if "%~1"=="" exit /b 0
 set "F=%~f1"
-for %%E in (larp.exe bandaid.exe vodka.exe) do (
+rem the game Darner makes for itself (bin\native) is not a place to install to
+if exist "!F!\darner-native.exe" exit /b 0
+rem Larp More Better before its first setup: no larp.exe yet, its mods folder can already be made
+if exist "!F!\larp-launcher.exe" if not exist "!F!\larp.exe" if not exist "!F!\bin\larp.exe" (
+  set "CNFHIT=1"
+  call :addexe "!F!" "!F!"
+)
+for %%E in (darner.exe larp.exe bandaid.exe vodka.exe) do (
   if exist "!F!\%%E" (
     set "CNFHIT=1"
     call :addexe "!F!" "!F!"
@@ -330,6 +357,9 @@ set "DONE=!DONE!;%~1;"
 set "LN=Larp or CNF Larp"
 if exist "%~1\bandaid.exe" set "LN=bandaid"
 if exist "%~1\vodka.exe" set "LN=VODKA"
+if exist "%~1\larp-launcher.exe" set "LN=Larp More Better"
+if exist "%~1\..\larp-launcher.exe" set "LN=Larp More Better"
+if exist "%~1\darner.exe" set "LN=Darner"& set "HAVEDARNER=1"
 set "K=!E!"
 set /a E+=1
 set "ET!E!=X"
@@ -351,6 +381,10 @@ if errorlevel 1 (
   echo   [OK] !N!:  !H!\mods\!WSNAME!
   set /a COUNT+=1
   if "%~3"=="darner" call :darnermods "!H!"
+  if "%~3"=="darner" if not defined HAVEDARNER (
+    echo   [^^!] Darner v2026.12.25 or newer loads mods beside darner.exe, and darner.exe was not found.
+    echo       Run Install.cmd again, choose "Choose a folder manually" and pick the folder with darner.exe.
+  )
 )
 exit /b 0
 
@@ -363,7 +397,7 @@ set "DV="
 for /f %%R in ('powershell -NoProfile -Command "$f = $env:DSET; $n = [char]13 + [char]10; $t = ''; if (Test-Path -LiteralPath $f) { $t = [IO.File]::ReadAllText($f) }; $v3 = $t -match '(?m)^DARNER_MENU_SETTINGS_VERSION=([3-9]|\d\d+)'; if ($t -notmatch '(?m)^DARNER_MODS=1\s*$') { $t = ($t -replace '(?m)^DARNER_MODS=.*(\r?\n)?', '').TrimEnd(); if ($t) { $t += $n }; [IO.File]::WriteAllText($f, $t + 'DARNER_MODS=1' + $n) }; if ($v3) { 'v3' } else { 'old' }"') do set "DV=%%R"
 if "!DV!"=="v3" (echo        mods turned on: DARNER_MODS=1 in darner-settings.txt) else if "!DV!"=="old" (
   echo        DARNER_MODS=1 added to darner-settings.txt. Darner v2026.12.08 or newer not started yet?
-  echo        Its first start resets that file once: start it once, close it, then run Install.cmd again.
+  echo        ^(only for Darner before v2026.12.25^): its first start resets that file once; start it, close it, run Install.cmd again.
 ) else echo   [^^!] Could not write !DSET!: add the line DARNER_MODS=1 to it by hand.
 exit /b 0
 
@@ -375,6 +409,14 @@ set "LN=CNF Larp"
 if exist "%B%\bandaid.exe" set "LN=bandaid"
 rem VODKA loads every DLL in mods\ beside vodka.exe, but its zip ships no mods\ folder: make it.
 if exist "%B%\vodka.exe" (set "LN=VODKA"& if not exist "%B%\mods\" mkdir "%B%\mods" 2>nul)
+rem Larp More Better loads mods\ beside its larp.exe; a new install has no such folder yet.
+if exist "%B%\larp-launcher.exe" set "LN=Larp More Better"
+if exist "%B%\..\larp-launcher.exe" set "LN=Larp More Better"
+if "!LN!"=="Larp More Better" if not exist "%B%\mods\" mkdir "%B%\mods" 2>nul
+if exist "%B%\darner.exe" (
+  call :intodarner
+  exit /b 0
+)
 set "LM=!LN!"
 if "!LN!"=="CNF Larp" set "LM=Larp"
 rem A LarpCity-style build loads every DLL in its own mods\ folder (beside larp.exe, or at the larp
@@ -412,8 +454,25 @@ if exist "%B%\winmm.dll" (
   )
 )
 if not exist "%PROXY%" exit /b 0
-copy /y "%PROXY%" "%B%\winmm.dll" >nul 2>nul
-if errorlevel 1 ( echo   [^^!] Could not copy into %B% ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] !LN!:  %B%\winmm.dll& set /a COUNT+=1 )
+call :winname "%B%"
+copy /y "%PROXY%" "%B%\!WN!" >nul 2>nul
+if errorlevel 1 ( echo   [^^!] Could not copy into %B% ^(game running?^)& set /a FAIL+=1 ) else ( echo   [OK] !LN!:  %B%\!WN!& set /a COUNT+=1 )
+exit /b 0
+
+rem :intodarner: B holds darner.exe: mods\ beside it (v2026.12.25 and later), and the mods\ of Darner's home for older ones.
+:intodarner
+if not exist "%B%\mods\" mkdir "%B%\mods" 2>nul
+call :place "%B%\mods"
+if errorlevel 1 (
+  echo   [^^!] Could not copy into %B%\mods ^(game running?^)
+  set /a FAIL+=1
+  exit /b 0
+)
+echo   [OK] Darner:  %B%\mods\!WSNAME!
+set /a COUNT+=1
+set "DH=%LOCALAPPDATA%\darner"
+if defined DARNER_HOME set "DH=%DARNER_HOME%"
+if exist "!DH!\" call :mods "!DH!" "Darner before v2026.12.25" darner
 exit /b 0
 
 rem :place <mods folder> [asi]: worldsmith.dll there, or worldsmith.asi with "asi" (VODKA); elsewhere, when ViceHook.dll is
@@ -439,6 +498,13 @@ if exist "%~1\!WSOTHER!" (
   call :isours "%~1\!WSOTHER!"
   if not errorlevel 1 del /q "%~1\!WSOTHER!" 2>nul
 )
+exit /b 0
+
+rem :winname <folder>: WN = the name our winmm.dll goes under there. CarSutra: Mod Shop comes as a winmm.dll too and starts
+rem a worldsmith.dll beside it, so when that one is there ours becomes worldsmith.dll and both run.
+:winname
+set "WN=winmm.dll"
+if exist "%~1\winmm.dll" findstr /m /c:"carsutra_core" "%~1\winmm.dll" >nul 2>nul && set "WN=worldsmith.dll"
 exit /b 0
 
 rem :isours <file>: exit 0 if it is a worldsmith DLL (carries the NOTICE marker), 1 otherwise.

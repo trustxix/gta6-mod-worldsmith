@@ -172,24 +172,60 @@ thread_local! {
     static THROUGH_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-static STALE: std::sync::Mutex<Vec<(u64, [u64; 4])>> = std::sync::Mutex::new(Vec::new());
+static PINS: std::sync::Mutex<Vec<([u64; 4], bool)>> = std::sync::Mutex::new(Vec::new());
+
+fn pin(base: u64, task: u64) -> Option<[u64; 4]> {
+    let mut holder = [0u64; 4];
+    let pin: unsafe extern "system" fn(*mut u64, u64) = unsafe { std::mem::transmute(base + PIN) };
+    unsafe { pin(holder.as_mut_ptr(), task) };
+    if holder[0] as u32 == 0 {
+        return None;
+    }
+    PINS.lock().unwrap().push((holder, false));
+    Some(holder)
+}
+
+fn held(holder: &[u64; 4]) -> bool {
+    PINS.lock().unwrap().iter().any(|p| p.0 == *holder)
+}
+
+fn unpin(base: u64, holder: [u64; 4]) {
+    let mine = { let mut v = crate::hold(&PINS); v.iter().position(|p| p.0 == holder).map(|i| v.remove(i)) };
+    if let Some((mut h, _)) = mine {
+        let f: unsafe extern "system" fn(*mut u64) = unsafe { std::mem::transmute(base + UNPIN) };
+        unsafe { f(h.as_mut_ptr()) };
+    }
+}
+
+fn give_up(holders: &[[u64; 4]]) {
+    PINS.lock().unwrap().iter_mut().filter(|p| holders.contains(&p.0)).for_each(|p| p.1 = true);
+}
 
 const FINAL: [u8; 1] = [5];
 
-fn sweep(base: u64, thread: u64) {
-    let mut v = STALE.lock().unwrap();
-    let before = v.len();
-    v.retain(|(t, holder)| {
-        if *t != thread || crate::mem::read_bytes(resolve(holder[0] as u32), 0x40).is_some_and(|q| !FINAL.contains(&q[0x12])) {
-            return true;
-        }
-        let mut h = *holder;
-        let unpin: unsafe extern "system" fn(*mut u64) = unsafe { std::mem::transmute(base + UNPIN) };
-        unsafe { unpin(h.as_mut_ptr()) };
-        false
+fn sweep(base: u64) {
+    let late: Vec<[u64; 4]> = crate::hold(&PINS).iter().filter(|p| p.1).map(|p| p.0).collect();
+    let done: Vec<[u64; 4]> = late.iter().copied().filter(|h| crate::mem::read_bytes(resolve(h[0] as u32), 0x40).is_none_or(|q| FINAL.contains(&q[0x12]))).collect();
+    for &h in &done {
+        unpin(base, h);
+    }
+    if !done.is_empty() {
+        log!("scriptspawn: {} late task(s) let go, {} still running", done.len(), late.len() - done.len());
+    }
+}
+
+pub fn remove() {
+    if PINS.lock().unwrap().is_empty() {
+        return;
+    }
+    let base = crate::scriptthread::game_base();
+    st::call_in(0, || true, Duration::from_secs(2), move || {
+        PINS.lock().unwrap().iter_mut().for_each(|p| p.1 = true);
+        sweep(base);
     });
-    if v.len() != before {
-        log!("scriptspawn: {} late task(s) let go, {} still running", before - v.len(), v.len());
+    let left = PINS.lock().unwrap().len();
+    if left > 0 {
+        log!("scriptspawn: {left} task(s) still running at the stop");
     }
 }
 
@@ -213,12 +249,7 @@ pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOn
         if read::<u64>(task).is_none() {
             return Err(tr("the game did not answer"));
         }
-        let mut holder = [0u64; 4];
-        let pin: unsafe extern "system" fn(*mut u64, u64) = unsafe { std::mem::transmute(base + PIN) };
-        unsafe { pin(holder.as_mut_ptr(), task) };
-        if holder[0] as u32 == 0 {
-            return Err(tr("Not done"));
-        }
+        let holder = pin(base, task).ok_or(tr("Not done"))?;
         Ok((holder, resolve(holder[0] as u32)))
     });
     let ((holder, at), thread) = match started {
@@ -229,20 +260,18 @@ pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOn
     let _ = at;
     let t0 = std::time::Instant::now();
     for _ in 0..300 {
-        if t0.elapsed() > Duration::from_secs(10) {
-            break;
-        }
-        let done = st::call_in(thread, want, Duration::from_secs(5), move || {
-            sweep(base, thread);
+        let done = st::call_in(0, || true, Duration::from_secs(5), move || {
+            sweep(base);
+            if !held(&holder) {
+                return Some(None);
+            }
             let at = resolve(holder[0] as u32);
             let q = crate::mem::read_bytes(at, 0x40)?;
             LAST.store(u64::from(q[0x12]) | (at << 8), std::sync::atomic::Ordering::Relaxed);
             if !FINAL.contains(&q[0x12]) {
                 return None;
             }
-            let mut h = holder;
-            let unpin: unsafe extern "system" fn(*mut u64) = unsafe { std::mem::transmute(base + UNPIN) };
-            unsafe { unpin(h.as_mut_ptr()) };
+            unpin(base, holder);
             let err = u64::from_le_bytes(q[0x20..0x28].try_into().unwrap());
             let e = [u64::from_le_bytes(q[0x28..0x30].try_into().unwrap()), u64::from_le_bytes(q[0x30..0x38].try_into().unwrap())];
             Some(if err != 0 || q[0x12] != 5 { None } else { Some(e) })
@@ -259,7 +288,7 @@ pub fn run_task(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: impl FnOn
         let _ = left;
         std::thread::sleep(Duration::from_millis(16));
     }
-    STALE.lock().unwrap().push((thread, holder));
+    give_up(&[holder]);
     let l = LAST.load(std::sync::atomic::Ordering::Relaxed);
     log!("scriptspawn: {id:x} not done in time (task {:#x} status {}): let go once it finishes", l >> 8, l & 0xff);
     None
@@ -279,10 +308,7 @@ pub fn run_tasks(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: Vec<Box<
                 }
                 let task = native(id, &c(token))?[0];
                 read::<u64>(task)?;
-                let mut holder = [0u64; 4];
-                let pin: unsafe extern "system" fn(*mut u64, u64) = unsafe { std::mem::transmute(base + PIN) };
-                unsafe { pin(holder.as_mut_ptr(), task) };
-                (holder[0] as u32 != 0).then(|| (holder, resolve(holder[0] as u32)))
+                pin(base, task).map(|holder| (holder, resolve(holder[0] as u32)))
             })
             .collect::<Vec<_>>()
     });
@@ -295,24 +321,22 @@ pub fn run_tasks(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: Vec<Box<
     let mut out: Vec<Option<Option<[u64; 2]>>> = holders.iter().map(|h| if h.is_some() { None } else { Some(None) }).collect();
     let t0 = std::time::Instant::now();
     for _ in 0..300 {
-        if t0.elapsed() > Duration::from_secs(10) {
-            break;
-        }
         let open: Vec<(usize, [u64; 4])> = holders.iter().enumerate().filter(|(i, _)| out[*i].is_none()).filter_map(|(i, h)| h.map(|h| (i, h))).collect();
         if open.is_empty() {
             break;
         }
-        let done = st::call_in(thread, want, Duration::from_secs(5), move || {
-            sweep(base, thread);
+        let done = st::call_in(0, || true, Duration::from_secs(5), move || {
+            sweep(base);
             open.into_iter()
                 .filter_map(|(i, holder)| {
+                    if !held(&holder) {
+                        return Some((i, None));
+                    }
                     let q = crate::mem::read_bytes(resolve(holder[0] as u32), 0x40)?;
                     if !FINAL.contains(&q[0x12]) {
                         return None;
                     }
-                    let mut h = holder;
-                    let unpin: unsafe extern "system" fn(*mut u64) = unsafe { std::mem::transmute(base + UNPIN) };
-                    unsafe { unpin(h.as_mut_ptr()) };
+                    unpin(base, holder);
                     let err = u64::from_le_bytes(q[0x20..0x28].try_into().unwrap());
                     let e = [u64::from_le_bytes(q[0x28..0x30].try_into().unwrap()), u64::from_le_bytes(q[0x30..0x38].try_into().unwrap())];
                     Some((i, (err == 0 && q[0x12] == 5).then_some(e)))
@@ -329,10 +353,10 @@ pub fn run_tasks(g: &Game, want: fn() -> bool, ty: u64, id: u64, cells: Vec<Box<
         let _ = left;
         std::thread::sleep(Duration::from_millis(16));
     }
-    let late: Vec<(u64, [u64; 4])> = holders.iter().zip(&out).filter(|(_, o)| o.is_none()).filter_map(|(h, _)| h.map(|h| (thread, h))).collect();
+    let late: Vec<[u64; 4]> = holders.iter().zip(&out).filter(|(_, o)| o.is_none()).filter_map(|(h, _)| *h).collect();
     if !late.is_empty() {
         log!("scriptspawn: {} of {n} tasks {id:x} not done in time: let go once they finish", late.len());
-        STALE.lock().unwrap().extend(late);
+        give_up(&late);
     }
     (out.into_iter().map(Option::flatten).collect(), thread)
 }

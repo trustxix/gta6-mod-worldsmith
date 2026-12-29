@@ -132,7 +132,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 fn my_car(g: &Game) -> Option<u64> {
-    crate::toggles::in_vehicle().then(|| crate::spawn::nearest_vehicle(g, 3.0)).flatten()
+    crate::spawn::seated_vehicle(g)
 }
 
 fn refresh(g: &Game) {

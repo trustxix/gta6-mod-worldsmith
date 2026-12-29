@@ -20,7 +20,8 @@ static THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 
 extern "system" fn on_hook(proc_: u64) {
     IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
-    if !STOPPING.load(Ordering::SeqCst) && proc_ != crate::menu::keyboard_proc() as u64 {
+    let sibling = false;
+    if !STOPPING.load(Ordering::SeqCst) && !sibling && proc_ != crate::menu::keyboard_proc() as u64 {
         if let Ok(mut o) = OTHERS.try_lock() {
             o.push(proc_);
         }

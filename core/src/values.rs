@@ -705,12 +705,12 @@ fn parse(t: &str) -> Result<Option<f32>, ()> {
 }
 
 pub fn label(n: &Num) -> &'static str {
-    if BUILTIN.iter().any(|b| b.label == n.label) { tr(n.label) } else { n.label }
+    tr(n.label)
 }
 
 pub fn hint(i: usize) -> String {
     let Some(n) = num(i) else { return String::new() };
-    let what = if BUILTIN.iter().any(|b| b.hint == n.hint) { tr(n.hint) } else { n.hint };
+    let what = tr(n.hint);
     let mut s = format!(
         "{what}{}{}",
         if what.is_empty() { "" } else { " " },

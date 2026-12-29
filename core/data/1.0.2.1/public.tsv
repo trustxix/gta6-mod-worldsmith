@@ -366,6 +366,7 @@ hash	IS_PED_ACTIVE	0x2e7315027b8aad03	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_ARMED	0xf5c1568e3496f097	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_A_COP	0xcc532654bf7ae433	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_A_PLAYER	0x73934974edacb3cb	VISE profiles/natives.1.0.2.1.json
+hash	IS_ENTITY_DEAD	0x18afb44582a4e077	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_DEAD_OR_DYING	0x7736afc7cce82124	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_RAGDOLL	0xa7e3a4aab81b1688	openrage script names handlers.tsv
 hash	IS_PED_FLEEING	0xc7e07b7d44331ff4	VISE profiles/natives.1.0.2.1.json
@@ -466,6 +467,7 @@ hash	SET_PED_CHANCE_OF_FIRING_BLANKS	0x6dd4fce4589628ac	VISE profiles/natives.1.
 hash	SET_PED_COMBAT_ABILITY	0xc94d0257389dd3f2	VISE profiles/natives.1.0.2.1.json
 hash	SET_PED_COMBAT_ATTRIBUTES	0xf86a1fe660886b8c	VISE profiles/natives.1.0.2.1.json
 hash	SET_PED_COMBAT_INFO	0x65906998c42ce8ff	VISE profiles/natives.1.0.2.1.json
+hash	SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE	0xe4b883b7859aca96	VISE profiles/natives.1.0.2.1.json
 hash	SET_PED_CONFIG_FLAG	0x40be3b9ce6ec01b3	VISE profiles/natives.1.0.2.1.json
 hash	SET_PED_DENSITY_MULTIPLIER_THIS_FRAME	0x20e10293d13add21	VISE profiles/natives.1.0.2.1.json
 hash	SET_PED_DIES_WHEN_INJURED	0x3af3ade13dc2d490	VISE profiles/natives.1.0.2.1.json
@@ -725,3 +727,13 @@ hash	_GET_SHOP_TYPES_FOR_MOD_ITEM	0xedf4bcce7422ed10	VISE profiles/natives.1.0.2
 bytes	TIMER_HANDLER_CODE	56 48 83 ec 20 83 79 10	code of the GET_FRAME_TIME and GET_GAME_TIMER handlers (VISE profiles/natives.1.0.2.1.json rva; vicehook src/core.cpp ticks on GET_GAME_TIMER)
 hash	GET_FRAME_TIME	0xeb31c3c7a18dfdd6	VISE profiles/natives.1.0.2.1.json
 hash	GET_GAME_TIMER	0x582c0998b0981713	VISE profiles/natives.1.0.2.1.json
+hash	IS_TURRET_SEAT	0x8e42f445123dfa25	VISE profiles/natives.1.0.2.1.json
+hash	DOES_VEHICLE_HAVE_WEAPONS	0x73ecafc5b85fcebb	VISE profiles/natives.1.0.2.1.json
+hash	RESURRECT_PED	0x74639fca8e43717c	vicehook sdk/inc/natives.h
+hash	WAS_PED_KNOCKED_OUT	0x153112de9e89808c	vicehook sdk/inc/natives.h
+hash	_REMOVE_KNOCKED_OUT_STATE	0x604d19a4cff22b27	vicehook sdk/inc/natives.h
+hash	CLEAR_PED_TASKS_IMMEDIATELY	0x834cdf67555cb075	vicehook sdk/inc/natives.h
+hash	_RESET_PED_BRAWLING_STYLE	0x1634b203627201d2	vicehook sdk/inc/natives.h
+hash	_SET_PLAYER_FACIAL_MOOD	0x59791ca11beae9e6	vicehook sdk/inc/natives.h
+hash	_CLEAR_PLAYER_FACIAL_MOOD	0xcfd4d778f92c407c	vicehook sdk/inc/natives.h
+hash	_FORGET_PED_MEMORY_OF_ENTITY	0x308436e3c5ea8917	vicehook sdk/inc/natives.h

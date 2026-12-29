@@ -39,6 +39,7 @@ pub fn game_base() -> u64 {
 
 type Job = Box<dyn FnOnce() + Send>;
 static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
+static MORE: crate::gamethread::More = crate::gamethread::More::new();
 
 type Affine = (u64, fn() -> bool, Box<dyn FnOnce(u64) + Send>);
 static AFFINE: Mutex<Vec<Affine>> = Mutex::new(Vec::new());
@@ -178,8 +179,12 @@ pub extern "system" fn on_tick() {
         crate::guard("script thread tick", || {
             if elected() {
                 let jobs = QUEUE.try_lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+                let any = !jobs.is_empty();
                 for j in jobs {
                     j();
+                }
+                if any {
+                    MORE.follow(&QUEUE);
                 }
                 if crate::trainer() {
                     crate::toggles::tick();
@@ -286,17 +291,10 @@ fn handlers(base: u64) -> &'static HashMap<u64, u64> {
     })
 }
 
-fn point_order(lmb: bool) -> [usize; 3] {
-    if lmb { [2, 1, 0] } else { [0, 1, 2] }
-}
-
 pub fn install(g: &Game) {
     GAME_BASE.store(g.base, Ordering::SeqCst);
     let h = handlers(g.base);
-    // LMB redirects PLAYER_PED_ID. Prefer the game timer over the frame
-    // timer so the worker can dispatch jobs once the world loads.
-    for k in point_order(g.is_lmb()) {
-        let (id, expect, cover) = POINTS[k];
+    for (k, &(id, expect, cover)) in POINTS.iter().enumerate() {
         let Some(&site) = h.get(&id) else { continue };
         let prologue = expect.to_le_bytes();
         if crate::vmhook::patch(site, expect, |back| trampoline(&prologue[..cover], back), cover - 5) {
@@ -349,7 +347,7 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
         return None;
     }
     let (tx, rx) = mpsc::channel();
-    QUEUE.lock().unwrap().push(Box::new(move || {
+    MORE.push(&QUEUE, Box::new(move || {
         let _ = tx.send(f());
     }));
     let mut r = rx.recv_timeout(Duration::from_secs(5)).ok();
@@ -364,13 +362,17 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
 
 pub fn native(id: u64, args: &[u64]) -> Option<[u64; 4]> {
     let &h = HANDLERS.get()?.get(&id)?;
+    Some(native_at(h, args))
+}
+
+pub fn native_at(h: u64, args: &[u64]) -> [u64; 4] {
     let mut a = [0u64; 32];
     a[..args.len()].copy_from_slice(args);
     let mut ret = [0u64; 16];
     let mut ctx = Ctx { args: a.as_mut_ptr(), ret: ret.as_mut_ptr(), argc: args.len() as i32, retc: 4 };
     let f: unsafe extern "system" fn(*mut Ctx) = unsafe { std::mem::transmute(h) };
     unsafe { f(&mut ctx) };
-    Some([ret[0], ret[1], ret[2], ret[3]])
+    [ret[0], ret[1], ret[2], ret[3]]
 }
 
 #[track_caller]
@@ -403,13 +405,20 @@ pub fn to_v3(r: &[u64]) -> [f32; 3] {
     [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)]
 }
 
+pub fn there(base: u64, ent: u64) -> bool {
+    let size = u64::from(read::<u32>(base + 0x3c).and_then(|pe| read::<u32>(base + u64::from(pe) + 0x18 + 56)).unwrap_or(0));
+    if !read::<u64>(ent).and_then(|vt| read::<u64>(vt + crate::gd::P_686FDB6E)).is_some_and(|f| (base..base + size).contains(&f)) {
+        return false;
+    }
+    true
+}
+
 #[repr(C, align(16))]
 pub struct Aligned<T>(pub T);
 
 pub fn handle_of(base: u64, ent: u64) -> [u64; 2] {
     let mut h = [0u64; 2];
-    let size = u64::from(read::<u32>(base + 0x3c).and_then(|pe| read::<u32>(base + u64::from(pe) + 0x18 + 56)).unwrap_or(0));
-    if !read::<u64>(ent).and_then(|vt| read::<u64>(vt + crate::gd::P_686FDB6E)).is_some_and(|f| (base..base + size).contains(&f)) {
+    if !there(base, ent) {
         return h;
     }
     let f: unsafe extern "system" fn(u64, *mut [u64; 2], i32) = unsafe { std::mem::transmute(base + crate::gd::ENTITY_TO_SCRIPT_HANDLE) };
@@ -419,8 +428,7 @@ pub fn handle_of(base: u64, ent: u64) -> [u64; 2] {
 
 pub fn handle_if_any(base: u64, ent: u64) -> [u64; 2] {
     let mut h = [0u64; 2];
-    let size = u64::from(read::<u32>(base + 0x3c).and_then(|pe| read::<u32>(base + u64::from(pe) + 0x18 + 56)).unwrap_or(0));
-    if !read::<u64>(ent).and_then(|vt| read::<u64>(vt + crate::gd::P_686FDB6E)).is_some_and(|f| (base..base + size).contains(&f)) {
+    if !there(base, ent) {
         return h;
     }
     let f: unsafe extern "system" fn(u64, *mut [u64; 2], i32) = unsafe { std::mem::transmute(base + crate::gd::ENTITY_TO_SCRIPT_HANDLE) };
@@ -437,13 +445,6 @@ pub const IS_PED_SITTING_IN_ANY_VEHICLE: u64 = crate::gd::IS_PED_SITTING_IN_ANY_
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn only_lmb_prefers_the_game_timer() {
-        assert_eq!(super::point_order(false), [0, 1, 2]);
-        assert_eq!(super::point_order(true).map(|i| super::POINTS[i].0),
-            [crate::gd::GET_GAME_TIMER, crate::gd::GET_FRAME_TIME, super::PLAYER_PED_ID]);
-    }
-
     #[test]
     fn handlers_found_past_detours() {
         use windows_sys::Win32::Foundation::FreeLibrary;

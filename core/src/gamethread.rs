@@ -3,14 +3,56 @@
 use crate::locate::Game;
 use crate::log;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, mpsc};
-use std::time::Duration;
+use std::sync::{Condvar, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 fn expect() -> u64 {
     crate::gd::P_F0F9F9F4::HIDDEN.u64()
 }
 
-type Job = Box<dyn FnOnce() + Send>;
+pub(crate) type Job = Box<dyn FnOnce() + Send>;
+
+thread_local! {
+    static BURST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn burst<R>(f: impl FnOnce() -> R) -> R {
+    let was = BURST.replace(true);
+    let r = f();
+    BURST.set(was);
+    r
+}
+
+pub(crate) struct More(AtomicBool, Condvar);
+
+impl More {
+    pub(crate) const fn new() -> Self {
+        More(AtomicBool::new(false), Condvar::new())
+    }
+
+    pub(crate) fn push(&self, q: &Mutex<Vec<Job>>, job: Job) {
+        q.lock().unwrap().push(job);
+        if BURST.get() {
+            self.0.store(true, Ordering::SeqCst);
+            self.1.notify_one();
+        }
+    }
+
+    pub(crate) fn follow(&self, q: &Mutex<Vec<Job>>) {
+        let end = Instant::now() + Duration::from_millis(4);
+        while self.0.swap(false, Ordering::SeqCst) && Instant::now() < end {
+            let Ok(l) = q.lock() else { return };
+            let Ok((mut l, _)) = self.1.wait_timeout_while(l, Duration::from_micros(400), |q| q.is_empty()) else { return };
+            let jobs = std::mem::take(&mut *l);
+            drop(l);
+            for j in jobs {
+                j();
+            }
+        }
+    }
+}
+
+static MORE: More = More::new();
 static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 static AT: AtomicU64 = AtomicU64::new(0);
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
@@ -34,12 +76,17 @@ pub extern "system" fn on_tick() {
             for j in jobs {
                 j();
             }
+            MORE.follow(&QUEUE);
         });
     }
     IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
 }
 
 fn trampoline(back: u64) -> Vec<u8> {
+    calling(on_tick, &expect().to_le_bytes(), back)
+}
+
+pub(crate) fn calling(f: extern "system" fn(), replay: &[u8], back: u64) -> Vec<u8> {
     let mut c = vec![0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53];
     c.extend([0x48, 0x83, 0xec, 0x60]);
     for n in 0..6u8 {
@@ -47,7 +94,7 @@ fn trampoline(back: u64) -> Vec<u8> {
     }
     c.extend([0x48, 0x83, 0xec, 0x20]);
     c.extend([0x48, 0xb8]);
-    c.extend((on_tick as extern "system" fn() as usize as u64).to_le_bytes());
+    c.extend((f as usize as u64).to_le_bytes());
     c.extend([0xff, 0xd0]);
     c.extend([0x48, 0x83, 0xc4, 0x20]);
     for n in 0..6u8 {
@@ -55,7 +102,7 @@ fn trampoline(back: u64) -> Vec<u8> {
     }
     c.extend([0x48, 0x83, 0xc4, 0x60]);
     c.extend([0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x5a, 0x59, 0x58]);
-    c.extend(expect().to_le_bytes());
+    c.extend(replay);
     c.extend([0xff, 0x25, 0, 0, 0, 0]);
     c.extend(back.to_le_bytes());
     c
@@ -93,7 +140,7 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
         return None;
     }
     let (tx, rx) = mpsc::channel();
-    QUEUE.lock().unwrap().push(Box::new(move || {
+    MORE.push(&QUEUE, Box::new(move || {
         let _ = tx.send(f());
     }));
     let mut r = rx.recv_timeout(Duration::from_secs(5)).ok();
@@ -104,4 +151,33 @@ pub fn call<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option
         }
     }
     r
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::*;
+
+    #[test]
+    fn a_burst_is_answered_in_one_tick() {
+        static Q: Mutex<Vec<Job>> = Mutex::new(Vec::new());
+        static M: More = More::new();
+        let ask = |n: u32| {
+            let (tx, rx) = mpsc::channel();
+            M.push(&Q, Box::new(move || tx.send(n).unwrap()));
+            rx.recv_timeout(Duration::from_millis(500)).unwrap()
+        };
+        let w = std::thread::spawn(move || burst(|| (0..3).map(ask).sum::<u32>()));
+        while Q.lock().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        let jobs = std::mem::take(&mut *Q.lock().unwrap());
+        jobs.into_iter().for_each(|j| j());
+        while !w.is_finished() {
+            M.follow(&Q);
+            let late = std::mem::take(&mut *Q.lock().unwrap());
+            late.into_iter().for_each(|j| j());
+        }
+        assert_eq!(w.join().unwrap(), 3);
+        assert!(!BURST.get());
+    }
 }

@@ -2,6 +2,11 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=winmm-exports.txt");
+    stubs();
+    version_info();
+}
+
+pub fn stubs() {
     let names: Vec<&str> = include_str!("winmm-exports.txt").lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let mut asm = String::from(".text\n");
     let mut drectve = String::new();
@@ -26,7 +31,6 @@ fn main() {
         bytes = bytes.join(","),
     );
     std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("winmm_stubs.rs"), src).unwrap();
-    version_info();
 }
 
 fn version_info() {
