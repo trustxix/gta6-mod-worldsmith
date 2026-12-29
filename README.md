@@ -168,6 +168,7 @@ uses that `winmm.dll`.
 
 ## New in this update
 
+- **Your wishes**: tyre size and width, **Hop**, **Windows stay up**, **Club radio everywhere**, **No restricted areas**, **Sit where I look**, loadouts that keep unique variants.
 - **Larp More Better 0.9 and the newest Darner** work, Body shape and the Character creator included. `Install.cmd` finds both.
 - **Fill consumables**: Zombix, Adrenaline and the rest in one press; **Bigger pockets**: up to 99 of each thing.
 - **Fighting style** (Jason, Lucia's martial arts, jiu-jitsu, bouncer), **Face expression**, **Bring back to life**, a **second menu key**.

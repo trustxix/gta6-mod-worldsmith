@@ -100,6 +100,20 @@ pub fn halt(g: &Game) -> String {
     tr("Stopped").into()
 }
 
+pub fn hop(g: &Game) -> String {
+    const HOP: f32 = 7.0;
+    let Some(v) = my_car(g) else { return tr("Sit in a vehicle first").into() };
+    let base = g.base;
+    crate::scriptthread::call(move || {
+        let h = handle_of(base, v);
+        let Some(r) = native(crate::gd::GET_ENTITY_VELOCITY, &[h[0], h[1], u64::from(u32::MAX)]) else { return };
+        let now = [r[0] as u32, (r[0] >> 32) as u32, r[1] as u32].map(f32::from_bits);
+        let to = crate::scriptthread::v3([now[0], now[1], now[2] + HOP]);
+        native(crate::gd::SET_ENTITY_VELOCITY, &[h[0], h[1], to[0], to[1]]);
+    });
+    tr("Hop").into()
+}
+
 pub fn road_spot(g: &Game, p: [f32; 3], f: [f32; 2]) -> Option<([f32; 3], [f32; 2])> {
     let a = crate::travel::road_node([p[0] + f[0] * 20.0, p[1] + f[1] * 20.0, p[2]], 200.0)?;
     let dir = crate::travel::road_node([a[0] + f[0] * 40.0, a[1] + f[1] * 40.0, a[2]], 60.0)

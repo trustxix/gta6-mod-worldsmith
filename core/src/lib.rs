@@ -31,6 +31,7 @@ mod esp;
 mod flycar;
 mod fov;
 mod speed;
+mod clubradio;
 mod sky;
 pub mod hide;
 pub mod unstick;
@@ -202,6 +203,7 @@ pub extern "C" fn ws_stop() {
     vehicle::stop();
     hide::remove();
     speed::remove();
+    clubradio::remove();
     prone::remove();
     dualsense::stop();
     padmenu::stop();

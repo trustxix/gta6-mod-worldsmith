@@ -69,6 +69,37 @@ pub fn start(g: &Game, scenario: u64, nearby: bool) -> String {
     }
 }
 
+pub fn sit_there(g: &Game) -> String {
+    const SIT_REACH: f32 = 12.0;
+    const SIT_EDGE: f32 = 0.3;
+    let Some((from, dir)) = crate::esp::view(g) else { return tr("the game is not ready").into() };
+    let to = [0, 1, 2].map(|k| from[k] + dir[k] * SIT_REACH);
+    let ok = crate::scriptthread::call(move || {
+        let me = native(crate::scriptthread::PLAYER_PED_ID, &[])?;
+        let hit = crate::weapons::surface(from, to)?;
+        let n = dir[0].hypot(dir[1]).max(0.01);
+        let down = |k: f32, up: f32, to: f32| {
+            let (x, y) = (hit[0] + dir[0] / n * k, hit[1] + dir[1] / n * k);
+            crate::weapons::surface([x, y, hit[2] + up], [x, y, hit[2] - to])
+        };
+        let (top, front) = (down(0.3, 1.0, 1.0), down(-0.5, 0.3, 4.0));
+        let (at, sit) = match (top, front) {
+            (Some(t), Some(f)) if t[2] - f[2] < SIT_EDGE => (t, "sit_ground"),
+            (Some(t), _) => (t, "sit_ledge"),
+            (None, f) => (f?, "sit_ground"),
+        };
+        let at = crate::scriptthread::v3(at);
+        let heading = dir[0].atan2(-dir[1]).to_degrees();
+        let sit = u64::from(crate::garage::joaat(sit));
+        native(crate::gd::TASK_START_SCENARIO_AT_POSITION, &[me[0], me[1], sit, at[0], at[1], u64::from(heading.to_bits()), 0, 1, 1, 0, 0, 0])
+    });
+    match ok {
+        Some(Some(_)) => tr("Sitting").into(),
+        Some(None) => tr("Nothing found").into(),
+        None => tr("the game did not answer").into(),
+    }
+}
+
 pub fn stop(g: &Game, nearby: bool) -> String {
     let h = match who(g, nearby) {
         Ok(h) => h,

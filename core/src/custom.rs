@@ -176,6 +176,16 @@ fn offered(g: &Game, s: &State, slot: u32) -> Vec<u32> {
     v
 }
 
+#[cfg(test)]
+fn size_text((sets, m): (bool, f32)) -> String {
+    let n = |x: f32| ((x * 1e4).round() / 100.0).to_string();
+    match (sets, m > 5.0) {
+        (_, true) => format!("{} %", n(m - 10.0)),
+        (true, _) => format!("{} cm", n(m)),
+        (false, _) => format!("{}{} cm", if m > 0.0 { "+" } else { "" }, n(m)),
+    }
+}
+
 fn slots_in(g: &Game, s: &State, group: Group) -> Vec<(u32, usize)> {
     let model: Vec<u32> = crate::spawn::appearance(g).get(&s.model).into_iter().flatten().map(|x| x.1).chain(s.items.iter().map(|x| x.1)).collect();
     let mut out: Vec<(u32, usize)> = Vec::new();
@@ -740,5 +750,13 @@ mod tests {
         super::with(|s| s.presets.clear());
         super::from_settings(&text);
         assert_eq!(super::with(|s| s.presets.clone()), vec![(0xabc, vec![(1, 2), (3, 4)], vec![(0, 25.0), (1, 1.5)])]);
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn size_labels() {
+        assert_eq!([(false, 0.1), (false, -0.0125), (true, 0.6), (true, 10.7)].map(super::size_text), ["+10 cm", "-1.25 cm", "60 cm", "70 %"]);
     }
 }

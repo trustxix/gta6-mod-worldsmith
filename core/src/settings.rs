@@ -67,6 +67,7 @@ fn current() -> String {
         + &format!("key_open2={:x}\n", crate::menu::KEY_OPEN2.load(Ordering::Relaxed))
         + &format!("key_prone={:x}\npad_prone_combo={:x}\n", crate::hotkey::KEY_PRONE.load(Ordering::Relaxed), crate::hotkey::PAD_PRONE.load(Ordering::Relaxed))
         + &crate::prone::to_settings();
+    let s = s + &crate::clubradio::to_settings();
     s + &crate::hotkey::switch_lines()
 }
 
@@ -140,6 +141,7 @@ pub fn load(g: &Game) {
         crate::toggles::set_level(k, get(key).and_then(|v| v.parse().ok()).unwrap_or(0));
     }
     crate::toggles::weather_from_key(get("weather").unwrap_or(""));
+    crate::clubradio::from_settings(g, get("club_radio"));
     let fov = get("fov").and_then(|v| v.parse().ok()).unwrap_or(100);
     crate::fov::set(g.base, crate::fov::THIRD, crate::fov::pick_of(fov));
     crate::fov::set(g.base, crate::fov::FIRST, crate::fov::pick_of(get("fovfp").and_then(|v| v.parse().ok()).unwrap_or(fov)));

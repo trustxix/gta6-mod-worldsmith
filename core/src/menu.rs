@@ -434,10 +434,10 @@ const SECTIONS: [(&str, &str, &[usize]); 45] = [
     ("Player", "Invincible, damage proofs, stamina, focus, fast run, strength, no ragdoll, noclip, fly, heal, armor", &[26, SUB + 12, 28, 290, TOGGLE + 3, TOGGLE + 32, TOGGLE + 38, TOGGLE + 1, TOGGLE + 23, TOGGLE + 39, 29, 51, 470, 471, TOGGLE + 16, 448, 449, SUB + STATS, SUB + PRONE, SUB + 27]),
     ("Weapons", "Pick any weapon, give all, ammo, bullets, weapons anywhere, carry all, no spread, loadout, care", &[190, 49, 27, TOGGLE, 292, 293, 199, SUB + 13, TOGGLE + 24, 192, 191, 197, 198, 200, 342, 361, 362, 194, 195, SUB + 32]),
     ("Vehicles", "My vehicles, customise, tuning, looks, controls; spawn, air spawn, spawn on the road, get in, bring, lock, remove", &[SUB + 14, 202, SUB + 15, SUB + 16, SUB + 17, 2, 203, 296, 277, 10, 204, 3, 40, 372, 4, 11, SUB + 33]),
-    ("Character & body", "Switch character, play as someone else or an animal, your clothes, body, dances and emotes", &[76, SUB + 20, SUB + 19, SUB + 18, 181, 334]),
+    ("Character & body", "Switch character, play as someone else or an animal, your clothes, body, dances and emotes", &[76, SUB + 20, SUB + 19, SUB + 18, 181, 476, 334]),
     ("People", "Spawn people and enemies, copy someone, saved people, bodyguards, nearby, NPCs near me", &[64, 45, 46, 44, 88, 89, 283, 63, SUB + 38, 391, 54, 235, SUB + 36]),
     ("World", "ESP, weather and its effects, time, clock and date, slow motion, traffic and people, spawn props, interiors, minigame maps, riot, anyone can die, NPCs hostile and armed, chaos", &[55, 303, 304, 305, 306, 41, TOGGLE + 22, SUB + 34, 31, TOGGLE + 15, SUB + 35, SUB + 25, SUB + 21, SUB + 22, 230, 231, TOGGLE + 40, TOGGLE + 41, 236, SUB + 37, 310, SUB + 28]),
-    ("Police", "Wanted level, heat, suspect stars", &[23, 24, 87, 294, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26]),
+    ("Police", "Wanted level, heat, suspect stars", &[23, 24, 87, 294, 25, TOGGLE + 9, TOGGLE + 17, 52, TOGGLE + 26, 474]),
     ("Teleport", "Waypoint, mission objective, places, coordinates, nearest road, nuke, forward, up, into the nearest train, go back, 10 saved positions, reveal map", &[9, 53, 278, 279, 280, 74, 5, 6, 247, 248, 7, 282, 281]),
     ("Money & Jason & Lucia", "Money; relationship status; Jason's and Lucia's criminal profile", &[SUB + 23, 50, 65, 79]),
     ("Story", "Skip mission, skip checkpoint, auto-skip on fail, skip cutscenes, skip intro movies, fast-forward the opening", &[232, 62, TOGGLE + 28, TOGGLE + 27, 245, 246, 369, 370, 371]),
@@ -448,7 +448,7 @@ const SECTIONS: [(&str, &str, &[usize]); 45] = [
     ("My vehicles", "Your own cars: bring, claim, call, copy, remove, tracker, autopilot, map mark", &[71, 22, 34, 20, 21, 32, 338, 72, 383, NUMBER + crate::values::AUTOPILOT_SPEED, 208, 209, 450]),
     ("Vehicle tuning", "Repair, flip, boost, refuel, fuel, invincible, auto-repair, no dents or fires, tyres, nitrous", &[30, 36, 37, 38, TOGGLE + 21, TOGGLE + 11, TOGGLE + 12, 207, 205, TOGGLE + 7]),
     ("Vehicle looks", "Clean or filthy, neon, plate text, unique looks, variants, dirt colour", &[TOGGLE + 13, 39, 206, 312, 18, 16, 17, 12]),
-    ("Controls", "Engine, lights, doors, hazard lights, sirens, stop, invisible vehicle, seatbelt, speedometer, flying car", &[67, 68, 69, 70, 297, 298, 295, 311, 322, TOGGLE + 31, 380, 381, TOGGLE + crate::toggles::KEEP_WEAPON, 219]),
+    ("Controls", "Engine, lights, doors, hazard lights, sirens, stop, invisible vehicle, seatbelt, speedometer, flying car", &[67, 68, 69, 70, 297, 298, 295, 311, 322, TOGGLE + 31, 380, 381, TOGGLE + crate::toggles::KEEP_WEAPON, 219, 472, 473, 475]),
     ("Playable characters", "Play as Vicki, Mandy, a person near you, any model or an animal; Back to yourself returns", &[81, 82, 77, 284, 285, 242, 287, 288, 317, 318, 78]),
     ("Clothes", "Your outfits, wardrobe, appearance and saved looks; take off / put back; the nearby person's outfit and pieces", &[160, 170, 171, 173, 175, 335, 172, 60, 174, 243, 337, 415, 360, SUB + KEEP_SECTION, 57, 58, 59]),
     ("Body", "Body shape, chest and butt jiggle, the game's fitness levels", &[183, 83, 84, SUB + 30, SUB + 31]),
@@ -494,7 +494,7 @@ const HIDDEN: &[usize] = &[
     SUB + 14, 71, 22, 34, 20, 21, 32, 72, 208, 209,
     SUB + 30, 94, 95, 96, 97, 406, 407,
     SUB + STATS, 400, 401, 402, 403, 404, 405, NUMBER + crate::values::FOCUS_REFILL,
-    444, 448, 449, 450, 470, 471,
+    444, 448, 449, 450, 470, 471, 473, 474,
     AUTO, AUTO + 1, AUTO + 2, AUTO + 3, AUTO + crate::auto::RESTRIP,
     SUB + QUICK_SECTION, QUICK_OPEN, QUICK_KEY, QUICK_PAD, QUICK_CLEAR, ROW_KEYS,
     230, 231, 247, NUMBER + crate::values::TRAIN_REACH, NUMBER + crate::values::SPEED_VIGNETTE, NUMBER + crate::values::SKY_MORE, NUMBER + crate::values::SKY_MORE + 1, NUMBER + crate::values::SKY_MORE + 2, 339, 337, 334, 246, 93, 8, 161, TOGGLE + 42, 155, 310, SUB + KEEP_SECTION, 363, 364, 365, 366, 367, 368, 328, 329, 330, 332, 333, 342, 360, 361, 362, 369, 370, 371,
@@ -1360,6 +1360,9 @@ fn row_label(m: &Menu, r: &Row) -> String {
             445 => format!("{}: {}", tr("First person key"), match crate::hotkey::KEY_FP.load(Ordering::Relaxed) { 0 => tr("Off").to_string(), k => key_name(k) }),
             446 => format!("{}: {}", tr("Second menu key"), match KEY_OPEN2.load(Ordering::Relaxed) { 0 => tr("Off").to_string(), k => key_name(k) }),
             443 => format!("{}: {}", tr("Prone on controller"), crate::hotkey::prone_label(crate::hotkey::prone_choice())),
+            472 => tr("Hop").into(),
+            475 => crate::clubradio::label(),
+            476 => tr("Sit where I look").into(),
             CONFLICTS => match crate::conflicts::lines().len() {
                 0 => format!("{}: {}", tr("Mod conflicts"), tr("None")),
                 n => format!("{}: {n}", tr("Mod conflicts")),
@@ -1628,6 +1631,9 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
         445 => capture(4),
         446 => capture(6),
         443 => format!("{}: {}", tr("Prone on controller"), crate::hotkey::step_prone(true)),
+        472 => crate::vehicle::hop(g),
+        475 => crate::clubradio::toggle(g),
+        476 => crate::emote::sit_there(g),
         CONFLICTS => {
             static AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let l = crate::conflicts::lines();
@@ -2223,7 +2229,7 @@ fn needs(i: usize, h: &Here) -> Option<&'static str> {
         30 if !(h.car && h.damaged) => Some("needs a damaged car near you"),
         36 if !(h.car && h.flipped) => Some("needs a flipped car near you"),
         37 | 38 | 39 | 40 | 372 | 12 | 14..=19 | 33 | 121 if !h.car => Some("needs a car near you"),
-        67..=70 | 72 | 450 if !h.inside => Some("needs you in a car"),
+        67..=70 | 72 | 450 | 472 if !h.inside => Some("needs you in a car"),
         23 if !h.wanted => Some("needs a wanted level"),
         29 if !h.hurt => Some("needs you hurt"),
         53 if !h.route => Some("needs a mission GPS route"),
@@ -3545,6 +3551,9 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             446 => "Enter, then press any key: it opens and closes the menu (saved)",
             443 => "Left / Right: the buttons that flip prone on the controller (saved); each still does its own thing in the game",
             CONFLICTS => "What other mods or programs did to worldsmith this session, and what worldsmith did about it; Enter shows the next one",
+            472 => "Your vehicle jumps, over a kerb or a guardrail; press K on this row to put it on a key",
+            476 => "Look at a spot near you, then Enter: you sit on the edge there, or on the ground in front of it; walk to get up",
+            475 => "The Mud Club's and The Vault's own stations on the radio wheel of every vehicle (saved)",
             450 => "Left / Right: more trunk room for your own car you sit in and every car with the same trunk, the game's sizes; Game gives the game's size back, and what lies in the extra room stays",
             444 => "Left / Right: Double press: crouch while crouched lies down. Crouch while lying gets you up (saved)",
             406 | 407 => "Counts as today's full workout of the character you play: one step, a new level on the third; once a day, as the game allows",
@@ -5054,9 +5063,10 @@ other=1
             v.extend(crate::owned::english());
             v.extend(crate::toggles::LOOKS.iter().map(|l| l.0));
             v.extend(crate::auto::NAMES);
+            v.extend(["Hop", crate::clubradio::NAME, "Sit where I look"]);
             v.extend(crate::conflicts::english());
             v.extend(["Autopilot style", "Cautious", "Normal", "Fast", "wallet: ${n}", "Genitals", "Mixed", "Mixed (each guard his own)", "Auto", "Glassy calm", "Gentle", "Rough", "Storm", "Hurricane", "Race catch-up", "Off", "Game"]);
-            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, CREDITS, 277, 278, 279, 280, 281, 282, 283, 284, 285, 287, 288, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 333, 335, 337, 338, 339, 340, 342, 369, 370, 371, 372, 363, 364, 365, 366, 367, 368, 380, 381, 382, 383, ROW_KEYS, UPDATES, VERSION_ROW, CHECK_NOW, HUB, 350, 351, 352, 353, 355, 356, 360, 361, 362, 410, 415, 390, 391, 400, 401, 402, 403, 404, 405, 406, 407, 440, 441, 442, 443, 445, 446, 444, 447, 448, 449, 450, 470, 471, CONFLICTS]).map(Row::Action));
+            let rows = (0..SECTIONS.len()).map(Row::Section).chain((0..TOGGLE + toggles::NAMES.len()).chain([144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 170, 171, 172, 173, 174, 175, 180, 181, 183, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, CREDITS, 277, 278, 279, 280, 281, 282, 283, 284, 285, 287, 288, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 333, 335, 337, 338, 339, 340, 342, 369, 370, 371, 372, 363, 364, 365, 366, 367, 368, 380, 381, 382, 383, ROW_KEYS, UPDATES, VERSION_ROW, CHECK_NOW, HUB, 350, 351, 352, 353, 355, 356, 360, 361, 362, 410, 415, 390, 391, 400, 401, 402, 403, 404, 405, 406, 407, 440, 441, 442, 443, 445, 446, 444, 447, 448, 449, 450, 470, 471, 472, 473, 474, 475, 476, CONFLICTS]).map(Row::Action));
             for r in rows.chain([Row::Search, Row::Slot(0), Row::Saved(0), Row::Pick(0, 0), Row::Pick(0, 1)]) {
                 v.push(help_en(&m, &r));
             }

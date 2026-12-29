@@ -737,3 +737,15 @@ hash	_RESET_PED_BRAWLING_STYLE	0x1634b203627201d2	vicehook sdk/inc/natives.h
 hash	_SET_PLAYER_FACIAL_MOOD	0x59791ca11beae9e6	vicehook sdk/inc/natives.h
 hash	_CLEAR_PLAYER_FACIAL_MOOD	0xcfd4d778f92c407c	vicehook sdk/inc/natives.h
 hash	_FORGET_PED_MEMORY_OF_ENTITY	0x308436e3c5ea8917	vicehook sdk/inc/natives.h
+addr	RADIO_MANAGER	0xab5cdf8	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+addr	RADIO_LOCK	0x2460ab0	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+bytes	RADIO_LOCK_CODE	8b 41 01 41 89 c0 41 83	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+off	RADIO_STATIONS	0x40	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+off	RADIO_STATION_COUNT	0x840	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+off	RADIO_WHEEL_COUNT	0x964	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+off	RADIO_WHEEL_DIRTY	0x978	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+off	RADIO_STATION_DATA	0x360	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+hash	RADIO_MUD_CLUB	0xfd094486	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+hash	RADIO_THE_VAULT	0x914c61b6	Project Scorpion radio.rs (GPL-3.0, github.com/therealencryptedstudios/project-scorpion-radio-stations)
+hash	GET_ENTITY_VELOCITY	0x27306b56b7fa2d4e	VISE profiles/natives.1.0.2.1.json
+hash	TASK_START_SCENARIO_AT_POSITION	0xcb50c32eb2e09e03	VISE profiles/natives.1.0.2.1.json

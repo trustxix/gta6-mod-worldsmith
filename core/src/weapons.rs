@@ -153,6 +153,7 @@ pub struct Variant {
     pub preset: u32,
     pub label: Option<String>,
     pub special: bool,
+    pub mods: Vec<u32>,
 }
 
 const SPECIAL: [&str; 4] = ["reward", "character", "bonus", "mission"];
@@ -202,7 +203,8 @@ pub fn variants(g: &Game) -> Vec<Variant> {
             Some(format!("{first} {}", rest.join(" ")).trim().to_string())
         });
         let special = own || name.is_some_and(|s| s.split('_').nth(3).is_some_and(|c| SPECIAL.contains(&c)));
-        v.push(Variant { weapon, preset, label, special });
+        let mods = (0..u64::from(read::<u32>(data + crate::gd::P_3E52FEEE).unwrap_or(0).min(64))).filter_map(|k| read::<u32>(read::<u64>(data + crate::gd::P_84BBC001)? + 4 * k)).collect();
+        v.push(Variant { weapon, preset, label, special, mods });
     }
     v
 }
@@ -369,10 +371,14 @@ pub fn pick(g: &Game, w: u32, preset: u32) -> String {
     first.map_or(msg.clone(), |t| format!("{msg}. {t}"))
 }
 
-static SAVED: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+static SAVED: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
 
 pub fn saved_count() -> usize {
     SAVED.lock().unwrap().len()
+}
+
+fn variant_of(all: &[Variant], w: u32, parts: &[u32]) -> u32 {
+    all.iter().filter(|v| v.weapon == w && !v.mods.is_empty() && v.mods.iter().all(|m| parts.contains(m))).max_by_key(|v| v.mods.len()).map_or(0, |v| v.preset)
 }
 
 pub fn save(g: &Game) -> String {
@@ -380,9 +386,10 @@ pub fn save(g: &Game) -> String {
     if have.is_empty() {
         return tr("You carry no weapons; what was saved before is kept").into();
     }
+    let on = vec![0; have.len()];
     let set = crate::scriptthread::call(move || {
         let Some(p) = me() else { return Vec::new() };
-        have.into_iter().map(|w| (w, native(GET_PED_AMMO_BY_TYPE, &[p[0], p[1], ammo_type(p, w)]).map_or(0, |r| r[0] as u32))).collect::<Vec<_>>()
+        have.into_iter().zip(on).map(|(w, v)| (w, native(GET_PED_AMMO_BY_TYPE, &[p[0], p[1], ammo_type(p, w)]).map_or(0, |r| r[0] as u32), v)).collect::<Vec<_>>()
     })
     .unwrap_or_default();
     let n = set.len();
@@ -399,15 +406,15 @@ pub fn restore(g: &Game) -> String {
     remove_all(g);
     ensure_carry(g);
     let have = carried(g);
-    for &(w, r) in &set {
+    for &(w, r, v) in &set {
         if have.contains(&w) {
             crate::scriptthread::call(move || me().map(|p| set_rounds(p, w, Some(r.max(1)))));
         } else {
-            give_with(g, w, 0, Some(r.max(1)));
+            give_with(g, w, v, Some(r.max(1)));
         }
     }
     let now = carried(g);
-    let given = set.iter().filter(|(w, _)| now.contains(w)).count();
+    let given = set.iter().filter(|(w, ..)| now.contains(w)).count();
     log!("weapons: gave back {given} of {}", set.len());
     if given == set.len() {
         tr("Gave back {n} saved weapons").replacen("{n}", &given.to_string(), 1)
@@ -581,6 +588,10 @@ fn probe(p: [u64; 2], from: [f32; 3], to: [f32; 3]) -> Option<([f32; 3], [u64; 2
     let (mut hit, mut end, mut normal, mut ent) = (0u64, V4([0.0; 4]), V4([0.0; 4]), [0u64; 2]);
     let r = native(GET_SHAPE_TEST_RESULT, &[test, &raw mut hit as u64, &raw mut end as u64, &raw mut normal as u64, ent.as_mut_ptr() as u64, 0])?;
     (r[0] as u32 == 2 && hit & 0xff != 0).then(|| ([end.0[0], end.0[1], end.0[2]], ent))
+}
+
+pub fn surface(from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
+    probe(me()?, from, to).map(|x| x.0)
 }
 
 pub fn probe_from_me(from: [f32; 3], to: [f32; 3]) -> Option<[u64; 2]> {
@@ -844,7 +855,7 @@ pub fn reset() {
 }
 
 pub fn to_settings() -> String {
-    let saved = SAVED.lock().unwrap().iter().map(|(w, r)| format!("{w:08x}:{r}")).collect::<Vec<_>>().join(",");
+    let saved = SAVED.lock().unwrap().iter().map(|(w, r, v)| if *v == 0 { format!("{w:08x}:{r}") } else { format!("{w:08x}:{r}:{v:08x}") }).collect::<Vec<_>>().join(",");
     format!("weapons.saved={saved}\nweapons.no_spread={}\nweapons.no_wear={}\nweapons.fun={}\n", u8::from(NO_SPREAD.load(Ordering::Relaxed)), u8::from(NO_WEAR.load(Ordering::Relaxed)), FUN.load(Ordering::Relaxed))
 }
 
@@ -853,7 +864,10 @@ pub fn from_settings(text: &str) {
     *SAVED.lock().unwrap() = get("weapons.saved")
         .unwrap_or("")
         .split(',')
-        .filter_map(|x| x.split_once(':').and_then(|(w, r)| Some((u32::from_str_radix(w, 16).ok()?, r.parse().ok()?))))
+        .filter_map(|x| {
+            let mut p = x.split(':');
+            Some((u32::from_str_radix(p.next()?, 16).ok()?, p.next()?.parse().ok()?, p.next().and_then(|v| u32::from_str_radix(v, 16).ok()).unwrap_or(0)))
+        })
         .collect();
     NO_SPREAD.store(get("weapons.no_spread") == Some("1"), Ordering::Relaxed);
     NO_WEAR.store(get("weapons.no_wear") == Some("1"), Ordering::Relaxed);
@@ -871,14 +885,21 @@ mod tests {
     }
 
     #[test]
+    fn variant_from_parts() {
+        let v = |weapon, preset, mods: &[u32]| Variant { weapon, preset, label: None, special: false, mods: mods.to_vec() };
+        let all = [v(1, 10, &[]), v(1, 11, &[5]), v(1, 12, &[5, 6]), v(2, 13, &[5, 6, 7])];
+        assert_eq!([variant_of(&all, 1, &[6, 5, 9]), variant_of(&all, 1, &[5]), variant_of(&all, 1, &[9])], [12, 11, 0]);
+    }
+
+    #[test]
     fn settings_round_trip() {
-        *SAVED.lock().unwrap() = vec![(0x6390_0e61, 250), (0x1fef_3cbd, 3)];
+        *SAVED.lock().unwrap() = vec![(0x6390_0e61, 250, 0), (0x1fef_3cbd, 3, 0x161f_97be)];
         FUN.store(3, Ordering::Relaxed);
         let s = to_settings();
         SAVED.lock().unwrap().clear();
         FUN.store(0, Ordering::Relaxed);
         from_settings(&s);
-        assert_eq!(*SAVED.lock().unwrap(), vec![(0x6390_0e61, 250), (0x1fef_3cbd, 3)]);
+        assert_eq!(*SAVED.lock().unwrap(), vec![(0x6390_0e61, 250, 0), (0x1fef_3cbd, 3, 0x161f_97be)]);
         assert_eq!(FUN.load(Ordering::Relaxed), 3);
         assert_eq!(kind_of(0x451B_04BC), 6);
         assert_eq!(kind_of(1), KINDS.len() - 1);
