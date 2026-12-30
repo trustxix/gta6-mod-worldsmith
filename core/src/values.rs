@@ -226,7 +226,7 @@ pub const BUILTIN: [Num; 52] = [
     sky("Day", "The day Set the date puts in; it shows the game's date until you change it.", "", 1.0, (1.0, 31.0), (1.0, 31.0), true, 1.0, true, 3),
     sky("Month", "The month Set the date puts in, 1 to 12.", "", 1.0, (1.0, 12.0), (1.0, 12.0), true, 1.0, true, 4),
     sky("Year", "The year Set the date puts in; the game takes 1970 to 2499.", "", 2026.0, (1970.0, 2499.0), (1970.0, 2499.0), true, 1.0, true, 5),
-    sky("Rain", "Holds the rain at this strength whatever the weather: 0 dry, 1 a downpour. It eases in over a few seconds.", "", 0.5, (0.0, 1.0), (0.0, 1.0), false, 0.1, true, 6),
+    sky("Rain", "Holds the rain at this strength whatever the weather, at once: 0 dry, 1 as strong as the weather Rain.", "", 0.5, (0.0, 1.0), (0.0, 1.0), false, 0.1, true, 6),
     sky("Wind", "Holds the wind at this speed whatever the weather: trees, flags, rain and waves follow it.", " m/s", 6.0, (0.0, 12.0), (0.0, 30.0), false, 1.0, true, 7),
     plain("npcs_radius", "NPCs near me: how far", "", " m", 40.0, (10.0, 100.0), (1.0, 500.0), true, 5.0, 0),
     plain("npcs_max", "NPCs near me: how many", "The most people NPCs near me lists, nearest first.", "", 20.0, (5.0, 50.0), (1.0, 200.0), true, 5.0, 1),

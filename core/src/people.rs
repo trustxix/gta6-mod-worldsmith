@@ -45,7 +45,7 @@ pub static GUARD_COUNT: AtomicUsize = AtomicUsize::new(3);
 
 static GUARDS: Mutex<(Vec<[u64; 2]>, u64)> = Mutex::new((Vec::new(), 0));
 
-const WEAPONS: [u32; 8] = [
+pub(crate) const WEAPONS: [u32; 8] = [
     0x6390_0E61,
     0x3B20_9582,
     0xB371_B958,
@@ -329,9 +329,9 @@ pub fn spawn_beside(g: &Game, key: u64) -> Result<[u64; 2], String> {
     if !valid_ped(key) {
         return Err(tr("not a valid person here").into());
     }
-    let (xy, heading) = spot(p, 0);
-    let z = crate::spawn::ground_z(g, xy[0], xy[1], p[2] + 3.0).map_or(p[2], |z| z + 1.0);
-    let (ped, _) = create(g, key, [xy[0], xy[1], z], heading, |_, _| {}).ok_or(tr("Not done"))?;
+    let at = crate::scriptthread::call(|| native(PLAYER_PED_ID, &[]).and_then(|m| crate::swap::free_spot([m[0], m[1]], 3.0, [0, 0]))).flatten().ok_or(tr("the game did not answer"))?;
+    let heading = (at[1] - p[1]).atan2(at[0] - p[0]) + std::f32::consts::FRAC_PI_2;
+    let (ped, _) = create(g, key, [at[0], at[1], at[2] + 1.0], heading, |_, _| {}).ok_or(tr("Not done"))?;
     crate::outfit::dress_default(g, ped, key);
     Ok(ped)
 }
@@ -440,6 +440,9 @@ fn fighter(ped: [u64; 2], _: [u64; 2]) {
     if bisect(1) {
         e(SET_PED_COMBAT_ATTRIBUTES, &[7, 1]);
         e(SET_PED_COMBAT_ATTRIBUTES, &[8, 0]);
+        e(crate::gd::SET_PED_FLEE_ATTRIBUTES, &[0x7fff_ffff, 0]);
+        e(SET_PED_COMBAT_ATTRIBUTES, &[5, 1]);
+        e(SET_PED_COMBAT_ATTRIBUTES, &[46, 1]);
     }
     e(crate::gd::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[0]);
     if GUARD_GOD.load(Ordering::Relaxed) {
@@ -492,7 +495,7 @@ fn bisect(bit: u8) -> bool {
 
 pub static COMBAT_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-pub fn combat_tick(guards: &[[u64; 2]]) {
+fn combat(g: &Game, guards: &[[u64; 2]], fired: bool) {
     if !COMBAT_ON.load(Ordering::Relaxed) {
         return;
     }
@@ -524,7 +527,7 @@ pub fn combat_tick(guards: &[[u64; 2]]) {
     let target = (if bisect(16) { aimed(GET_ENTITY_PLAYER_IS_FREE_AIMING_AT).or_else(|| aimed(GET_PLAYER_TARGET_ENTITY)) } else { None })
         .or_else(|| native(GET_MELEE_TARGET_FOR_PED, &me).map(|r| [r[0], r[1]]))
         .filter(|&t| t[0] != 0 && t != me && !guards.contains(&t) && yes(IS_ENTITY_A_PED, &t) && alive(t))
-        .filter(|&t| yes(IS_PED_SHOOTING, &me) || yes(HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, &[t[0], t[1], me[0], me[1], 1, 1]));
+        .filter(|&t| fired || yes(IS_PED_SHOOTING, &me) || yes(HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, &[t[0], t[1], me[0], me[1], 1, 1]));
     let mut last = TARGET.lock().unwrap();
     if last.is_some_and(|t| !alive(t)) {
         *last = None;
@@ -536,6 +539,45 @@ pub fn combat_tick(guards: &[[u64; 2]]) {
         log!("people: guards at the player's target {t:x?}: {sent:?}");
         *last = Some(t);
     }
+    drop(last);
+    if !on_foot(me) {
+        return;
+    }
+    let idle: Vec<[u64; 2]> = ready.into_iter().filter(|&p| !fighting(p)).collect();
+    if idle.is_empty() {
+        return;
+    }
+    let foes = foes(g, me, guards);
+    for (p, foe) in share_out(&idle, &foes) {
+        let st = attack(p, foe, 0);
+        log!("people: guard {p:x?} at the attacker {foe:x?}: {st}");
+    }
+}
+
+fn share_out(idle: &[[u64; 2]], foes: &[[u64; 2]]) -> Vec<([u64; 2], [u64; 2])> {
+    idle.iter().copied().zip(foes.iter().copied().cycle()).collect()
+}
+
+const FOE_REACH: f32 = 60.0;
+const FOE_LOOK: usize = 24;
+
+fn foes(g: &Game, me: [u64; 2], guards: &[[u64; 2]]) -> Vec<[u64; 2]> {
+    let yes = |id: u64, args: &[u64]| native(id, args).is_some_and(|r| r[0] & 0xff != 0);
+    let Ok(me_e) = crate::game::player_ped(g) else { return Vec::new() };
+    let Some(at) = crate::game::world_position(me_e) else { return Vec::new() };
+    let mut near: Vec<(f32, u64)> = peds_near(g, me_e, at, FOE_REACH).into_iter().filter_map(|e| crate::game::world_position(e).map(|q| ((q[0] - at[0]).hypot(q[1] - at[1]), e))).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let own = crate::swap::own_body();
+    let ours = |p: [u64; 2]| p[1] == me[1] || own.is_some_and(|o| o[1] == p[1]) || guards.iter().any(|x| x[1] == p[1]);
+    near.into_iter()
+        .take(FOE_LOOK)
+        .map(|(_, e)| crate::world::whole_handle(g, e))
+        .filter(|&p| p[0] != 0 && !ours(p) && yes(DOES_ENTITY_EXIST, &p) && !yes(IS_PED_DEAD_OR_DYING, &[p[0], p[1], 1]))
+        .filter(|&p| {
+            let fights = |who: [u64; 2]| yes(crate::gd::IS_PED_IN_COMBAT, &[p[0], p[1], who[0], who[1]]);
+            fights(me) || guards.iter().any(|&x| fights(x))
+        })
+        .collect()
 }
 
 pub fn combat_end() {
@@ -649,7 +691,7 @@ pub fn adopt(g: &Game) {
     }
     log!("people: {} guards adopted after a load", found.len());
     GUARDS.lock().unwrap().0 = found;
-    RIDE.lock().unwrap().game = Some(*g);
+    watch(g);
 }
 
 pub const GUARD_PRESETS: [(&str, &[(u64, &str)]); 9] = [
@@ -718,7 +760,7 @@ pub fn add_guard(g: &Game, model: u64, name: &str, outfit: u32, gun: u64, melee:
     gs.0.push(ped);
     gs.1 = thread;
     drop(gs);
-    RIDE.lock().unwrap().game = Some(*g);
+    watch(g);
     Some(ped)
 }
 
@@ -782,7 +824,7 @@ pub fn animal_guard(g: &Game, model: u64, name: &str) -> String {
     gs.0.push(ped);
     gs.1 = thread;
     drop(gs);
-    RIDE.lock().unwrap().game = Some(*g);
+    watch(g);
     tr("{name} is at your side and attacks your enemies").replacen("{name}", name, 1)
 }
 
@@ -1153,6 +1195,17 @@ fn give_to(g: &Game, ped: Option<[u64; 2]>, w: u32, preset: u32, last: u64, mele
     r.map(|x| x.0[0])
 }
 
+pub(crate) fn give_all(g: &Game, who: Vec<([u64; 2], u32)>) -> usize {
+    let cells = who
+        .into_iter()
+        .map(|(p, w)| {
+            let mode = if crate::weapons::is_melee(g, w) { 1 } else { 2 };
+            Box::new(move |token: u32| vec![p[0], p[1], 0, 0, u64::from(w), 0xffff_ffff_0000_0000 | mode, h("default") << 32, 2 << 32, 0, u64::from(token)]) as Box<dyn FnOnce(u32) -> Vec<u64> + Send>
+        })
+        .collect();
+    crate::scriptspawn::run_tasks(g, has_int_task, INT_TASK, GIVE_WEAPON, cells).0.iter().filter(|r| r.is_some_and(|x| x[0] != 0)).count()
+}
+
 pub fn give_ped(g: &Game, ped: [u64; 2], w: u32, preset: u32, mission: bool, melee: bool) -> (Option<u64>, bool) {
     if mission {
         crate::scriptthread::call(move || native(SET_ENTITY_AS_MISSION_ENTITY, &[ped[0], ped[1], 1, 0]));
@@ -1453,7 +1506,11 @@ struct Ride {
     cars: Vec<Claim>,
 }
 
-static RIDE: Mutex<Ride> = Mutex::new(Ride { game: None, next: None, cars: Vec::new() });
+static RIDE: Mutex<Ride> = Mutex::new(Ride {
+    game: None,
+    next: None,
+    cars: Vec::new(),
+});
 
 pub fn held_cars() -> Vec<u64> {
     RIDE.lock().map(|r| r.cars.iter().map(|c| c.car).collect()).unwrap_or_default()
@@ -1468,6 +1525,22 @@ fn passenger_index(ped: [u64; 2], thread: u64, i: usize) {
             }
         });
     }
+}
+
+fn watch(g: &Game) {
+    {
+        RIDE.lock().unwrap().game = Some(*g);
+    }
+}
+
+fn step(g: &Game, cars: &mut Vec<Claim>, fired: bool) {
+    bury_dead();
+    let guards = guards();
+    guards.iter().for_each(|&p| {
+        heal_one(p, true);
+    });
+    escort(g, &guards, cars);
+    combat(g, &guards, fired);
 }
 
 pub fn tick() {
@@ -1488,12 +1561,7 @@ pub fn tick() {
         return;
     }
     ride.next = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
-    bury_dead();
-    guards.iter().for_each(|&p| {
-        heal_one(p, true);
-    });
-    escort(&g, &guards, &mut ride.cars);
-    combat_tick(&guards);
+    step(&g, &mut ride.cars, false);
 }
 
 fn release(ped: [u64; 2]) {
@@ -1543,17 +1611,18 @@ fn escort(g: &Game, guards: &[[u64; 2]], cars: &mut Vec<Claim>) {
     let occupants: Vec<[u64; 2]> = (0..seats.max(1)).filter_map(|st| native(GET_PED_IN_VEHICLE_SEAT, &[pv[0], pv[1], st]).map(|r| [r[0], r[1]])).filter(|p| p[0] != 0).collect();
     let seated = |p: [u64; 2], _v: [u64; 2]| occupants.iter().any(|o| o[1] == p[1]);
     let waiting: Vec<[u64; 2]> = guards.iter().copied().filter(|&gd| !cars.iter().any(|c| c.ped == gd) && alive(gd) && !seated(gd, pv)).collect();
-    let now = std::time::Instant::now();
-    let mut since = WAITING.lock().unwrap();
-    since.retain(|(p, _)| waiting.contains(p));
-    for &gd in &waiting {
-        if !since.iter().any(|(p, _)| *p == gd) {
-            since.push((gd, now));
+    let late: Vec<[u64; 2]> = {
+        let now = std::time::Instant::now();
+        let mut since = WAITING.lock().unwrap();
+        since.retain(|(p, _)| waiting.contains(p));
+        for &gd in &waiting {
+            if !since.iter().any(|(p, _)| *p == gd) {
+                since.push((gd, now));
+            }
         }
-    }
-    let gave_up = |gd: &[u64; 2]| since.iter().any(|(p, t)| p == gd && now.duration_since(*t) > BOARD_WAIT);
-    let seatless: Vec<[u64; 2]> = waiting.iter().enumerate().filter(|(i, gd)| *i >= free || gave_up(gd)).map(|(_, gd)| *gd).collect();
-    drop(since);
+        since.iter().filter(|(_, t)| now.duration_since(*t) > BOARD_WAIT).map(|(p, _)| *p).collect()
+    };
+    let seatless: Vec<[u64; 2]> = waiting.iter().enumerate().filter(|(i, gd)| *i >= free || late.contains(gd)).map(|(_, gd)| *gd).collect();
     for gd in seatless {
         let shared = cars.iter().filter(|c| c.driver).map(|c| c.car).find(|&car| !cars.iter().any(|c| !c.driver && c.car == car));
         if let Some((car, h)) = shared.and_then(|car| Some((car, handle(car)?))) {
@@ -1735,6 +1804,15 @@ pub fn saved_activate(g: &Game, k: usize, over: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn every_idle_guard_gets_a_foe() {
+        let (a, b, c, x, y) = ([1, 1], [1, 2], [1, 3], [1, 8], [1, 9]);
+        assert_eq!(super::share_out(&[a, b, c], &[x, y]), [(a, x), (b, y), (c, x)]);
+        assert_eq!(super::share_out(&[a], &[x, y]), [(a, x)]);
+        assert!(super::share_out(&[a], &[]).is_empty() && super::share_out(&[], &[x]).is_empty());
+    }
+
     #[test]
     fn name_hash_matches_catalogue() {
         assert_eq!(super::name_hash("cs_mandy"), 0x9546_0bfd_b390_7738);
@@ -1996,7 +2074,7 @@ fn recruit_ped(g: &Game, ped: [u64; 2]) -> String {
     }
     arm_guard(g, ped, i);
     GUARDS.lock().unwrap().0.push(ped);
-    RIDE.lock().unwrap().game = Some(*g);
+    watch(g);
     log!("people: recruited {ped:x?} as guard {i}");
     format!("{} {} ({}/{MAX_GUARDS})", tr("Bodyguards added:"), 1, guards().len())
 }

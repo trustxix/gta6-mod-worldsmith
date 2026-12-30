@@ -140,7 +140,22 @@ pub fn wait(event: Event, since: u64, max: std::time::Duration) -> Option<bool> 
 #[track_caller]
 pub fn on(g: &Game, event: Event, f: Listener) {
     if !crate::gd::here() {
-        return ;
+        return;
+    }
+    add(g, event, f);
+    if event != Event::PlayerShot {
+        f(g);
+    }
+}
+
+pub fn listens(event: Event, f: Listener) -> bool {
+    LISTENERS.lock().unwrap().iter().any(|x| x.0 == event && std::ptr::fn_addr_eq(x.1, f))
+}
+
+#[track_caller]
+pub fn add(g: &Game, event: Event, f: Listener) {
+    if !crate::gd::here() {
+        return;
     }
     LISTENERS.lock().unwrap().push((event, f));
     let mut hooks = HOOKS.lock().unwrap();
@@ -149,10 +164,6 @@ pub fn on(g: &Game, event: Event, f: Listener) {
             crate::dlog!("events: {event:?} hooked at {:#x}", h.site - g.base);
             hooks.push(h);
         }
-    }
-    drop(hooks);
-    if event != Event::PlayerShot {
-        f(g);
     }
 }
 

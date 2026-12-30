@@ -74,15 +74,23 @@ fn forced_unknown() -> bool {
     false
 }
 
-fn check(base: u64, size: u32) -> Result<usize, &'static str> {
-    if SIGNATURES.is_empty() {
-        return Err("(no signatures in this build)");
-    }
+#[derive(Debug, PartialEq)]
+struct Checked {
+    jumps: usize,
+    changed: Vec<&'static str>,
+}
+
+fn check(base: u64, size: u32) -> Checked {
     let mut jumps = std::collections::BTreeSet::new();
+    let mut changed = Vec::new();
     for &(name, probes) in SIGNATURES {
+        let mut same = true;
         for &(rva, pat, mask) in probes {
             let rva = rva.u32();
-            let Some(got) = read_bytes(base + u64::from(rva), pat.len()) else { return Err(name) };
+            let Some(got) = read_bytes(base + u64::from(rva), pat.len()) else {
+                same = false;
+                continue;
+            };
             let differs = |i: usize| (got[i] ^ pat[i] ^ crate::gd::probe_key(rva, i)) & mask[i] != 0;
             let mut i = 0;
             while i < pat.len() {
@@ -92,12 +100,33 @@ fn check(base: u64, size: u32) -> Result<usize, &'static str> {
                     jumps.insert(rva + i as u32);
                     i += 5;
                 } else {
-                    return Err(name);
+                    same = false;
+                    break;
                 }
             }
         }
+        if !same {
+            changed.push(name);
+        }
     }
-    if jumps.len() > 16 { Err("(too many places taken over)") } else { Ok(jumps.len()) }
+    Checked { jumps: jumps.len(), changed }
+}
+
+const CHANGED_MAX: usize = SIGNATURES.len() / 16;
+
+fn verdict(c: &Checked, same_id: bool) -> Result<(), String> {
+    if SIGNATURES.is_empty() {
+        return Err("no signatures in this build".into());
+    }
+    if c.jumps > 16 {
+        return Err(format!("too many places taken over ({})", c.jumps));
+    }
+    match c.changed.as_slice() {
+        [] => Ok(()),
+        few if same_id && few.len() <= CHANGED_MAX => Ok(()),
+        [one] => Err(format!("signature {one} does not match")),
+        more => Err(format!("{} of {} signatures do not match, first {}", more.len(), SIGNATURES.len(), more[0])),
+    }
 }
 
 fn taken(base: u64, rva: u32, size: u32) -> bool {
@@ -129,12 +158,12 @@ fn patched(base: u64, size: u32, cv: Option<CodeView>) -> Option<Game> {
     if size < build.size_of_image {
         return None;
     }
-    static SAID: Mutex<Vec<(u64, &str)>> = Mutex::new(Vec::new());
-    let once = |what: &'static str| {
+    static SAID: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
+    let once = |what: &str| {
         let mut said = SAID.lock().unwrap();
-        let new = !said.contains(&(base, what));
+        let new = !said.iter().any(|(b, w)| *b == base && w == what);
         if new {
-            said.push((base, what));
+            said.push((base, what.to_string()));
         }
         new
     };
@@ -146,24 +175,27 @@ fn patched(base: u64, size: u32, cv: Option<CodeView>) -> Option<Game> {
         crate::log!("unknown build: image at {base:#x}, {id}, SizeOfImage {size:#x}; checking the {} signatures", build.name);
     }
     let t = Instant::now();
-    let r = check(base, size);
+    let c = check(base, size);
     let ms = t.elapsed().as_secs_f64() * 1000.0;
-    match r {
-        Ok(n) => {
+    match verdict(&c, cv == Some((build.codeview_guid, build.codeview_age))) {
+        Ok(()) => {
             let all = SIGNATURES.len();
             if let Some(v) = vouched() {
                 v.store(base, SeqCst);
             }
-            crate::log!("game build {} (patched exe, {all} signatures match, {n} places taken over by the launcher, checked in {ms:.2} ms)", build.name);
+            crate::log!("game build {} (patched exe, {} of {all} signatures match, {} places taken over by the launcher, checked in {ms:.2} ms)", build.name, all - c.changed.len(), c.jumps);
+            if !c.changed.is_empty() {
+                crate::log!("another mod changed the game before we started: {}; what cannot use its place stays off by itself", c.changed.join(", "));
+            }
             Some(Game { base, build })
         }
         Err(_) if vouched().is_some_and(|v| v.load(SeqCst) == base) => {
             crate::log!("game build {} (patched exe, checked by another mod of ours before its hooks went in)", build.name);
             Some(Game { base, build })
         }
-        Err(name) => {
-            if once(name) {
-                crate::log!("unknown build: signature {name} does not match ({ms:.2} ms); staying off");
+        Err(why) => {
+            if once(&why) {
+                crate::log!("unknown build: {why} ({ms:.2} ms); staying off");
             }
             None
         }
@@ -264,10 +296,10 @@ mod tests {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let Some(base) = mapped_exe() else { return };
         let t = std::time::Instant::now();
-        assert_eq!(super::check(base, super::BUILDS[0].size_of_image), Ok(0));
+        assert_eq!(super::check(base, super::BUILDS[0].size_of_image), clean(0));
         eprintln!("signature check, first (pages from disk): {:.3} ms", t.elapsed().as_secs_f64() * 1000.0);
         let t = std::time::Instant::now();
-        assert_eq!(super::check(base, super::BUILDS[0].size_of_image), Ok(0));
+        assert_eq!(super::check(base, super::BUILDS[0].size_of_image), clean(0));
         eprintln!("signature check: {:.3} ms", t.elapsed().as_secs_f64() * 1000.0);
         let size = super::BUILDS[0].size_of_image as usize;
         let copy = unsafe { VirtualAlloc(std::ptr::null(), size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as *mut u8;
@@ -285,7 +317,7 @@ mod tests {
         unsafe { *copy.add(at as usize) = !guid[0] };
         assert!(super::identify(cbase).is_none());
         let (size_now, cv) = super::pe_identity(cbase).unwrap();
-        assert!(super::check(cbase, size_now).is_ok());
+        assert_eq!(super::check(cbase, size_now), clean(0));
         let &(name, probes) = super::SIGNATURES.last().unwrap();
         let (rva, pat, mask) = probes[0];
         let rva = rva.u32();
@@ -299,7 +331,7 @@ mod tests {
                     site.write(0xe9);
                     site.add(1).cast::<i32>().write_unaligned(d);
                 }
-                assert_eq!(super::check(cbase, size_now + 0x1000).is_ok(), passes);
+                assert_eq!(super::check(cbase, size_now + 0x1000).changed.is_empty(), passes);
             }
             unsafe { site.cast::<[u8; 5]>().write_unaligned(was) };
         }
@@ -307,7 +339,7 @@ mod tests {
         let right = pat[i] ^ crate::gd::probe_key(rva, i);
         let put = |b: u8| unsafe { *copy.add(rva as usize + i) = b };
         put(!right);
-        assert_eq!(super::check(cbase, size_now), Err(name));
+        assert_eq!(super::check(cbase, size_now).changed, [name]);
         assert!(super::patched(cbase, size_now, cv).is_none());
         put(right);
         assert_eq!(super::patched(cbase, size_now, cv).map(|g| g.base), Some(cbase));
@@ -325,6 +357,58 @@ mod tests {
         let base = h as u64 & !3;
         assert!(super::identify(base).is_none());
         let (size, _) = super::pe_identity(base).unwrap();
-        assert_eq!(super::check(base, size), Ok(4));
+        assert_eq!(super::check(base, size), clean(4));
+    }
+
+    fn clean(jumps: usize) -> super::Checked {
+        super::Checked { jumps, changed: Vec::new() }
+    }
+
+    fn copy_of(base: u64, shift: usize) -> (u64, usize) {
+        let size = super::BUILDS[0].size_of_image as usize;
+        let copy = unsafe { VirtualAlloc(std::ptr::null(), size + 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as *mut u8;
+        assert!(!copy.is_null());
+        for off in (0..size).step_by(0x1000) {
+            if let Some(b) = crate::mem::read_bytes(base + off as u64, 0x1000) {
+                unsafe { copy.add(off + shift).copy_from_nonoverlapping(b.as_ptr(), b.len()) };
+            }
+        }
+        (copy as u64, size)
+    }
+
+    #[test]
+    fn other_mods_changes_pass() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(base) = mapped_exe() else { return };
+        let (copy, size) = copy_of(base, 0);
+        let put = |at: u64, b: &[u8]| unsafe { ((copy + at) as *mut u8).copy_from_nonoverlapping(b.as_ptr(), b.len()) };
+        put(crate::gd::SCRIPTLOG_SITE + 8, &[0xe9, 0x10, 0, 0, 0x70]);
+        for &(_, probes) in super::SIGNATURES.iter().rev().take(2) {
+            let (rva, _, mask) = probes[0];
+            let at = u64::from(rva.u32()) + mask.iter().position(|&m| m == 0xff).unwrap() as u64;
+            put(at, &[!crate::mem::read::<u8>(copy + at).unwrap()]);
+        }
+        let c = super::check(copy, size as u32 + 0x1000);
+        assert!((3..=8).contains(&c.changed.len()), "{:?}", c.changed);
+        assert_eq!(super::verdict(&c, true), Ok(()));
+        assert!(super::verdict(&c, false).is_err());
+        let many = super::Checked { jumps: 0, changed: vec!["x"; super::CHANGED_MAX + 1] };
+        assert!(super::verdict(&many, true).is_err());
+        assert!(super::verdict(&super::Checked { jumps: 17, changed: vec![] }, true).is_err());
+        unsafe { VirtualFree(copy as *mut _, 0, MEM_RELEASE) };
+    }
+
+    #[test]
+    fn another_build_is_refused() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(base) = mapped_exe() else { return };
+        for shift in [16, 0x100] {
+            let (copy, size) = copy_of(base, shift);
+            let c = super::check(copy, size as u32);
+            eprintln!("moved by {shift}: {} of {} differ", c.changed.len(), super::SIGNATURES.len());
+            assert!(c.changed.len() > super::SIGNATURES.len() * 9 / 10);
+            assert!(super::verdict(&c, true).is_err());
+            unsafe { VirtualFree(copy as *mut _, 0, MEM_RELEASE) };
+        }
     }
 }

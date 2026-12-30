@@ -1043,6 +1043,18 @@ static MONEY_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 const EMOTE_WHO: u64 = u64::MAX;
 const EMOTE_STOP: u64 = u64::MAX - 1;
 const EMOTE_STOP_NEARBY: u64 = u64::MAX - 2;
+fn emote_who() -> &'static str {
+    match crate::emote::WHO.load(Ordering::Relaxed) {
+        1 => tr("nearby person"),
+        _ => tr("you"),
+    }
+}
+
+fn emote_rows(group: usize) -> Vec<(u64, String)> {
+    let you = crate::emote::WHO.load(Ordering::Relaxed) == 0;
+    crate::emote::rows(group).into_iter().map(|(id, l)| (id, if you { l } else { format!("{l}  ({})", emote_who()) })).collect()
+}
+
 fn emote_page() -> Vec<(u64, String)> {
     let who = match crate::emote::WHO.load(Ordering::Relaxed) {
         1 => tr("Who does it: nearby person"),
@@ -1292,7 +1304,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
                 let t = if k == 319 { crate::toggles::KEEP_CLEAR } else { crate::toggles::BLACKOUT };
                 format!("{}: {}", tr(crate::toggles::NAMES[t]), if crate::toggles::is_on(t) { tr("on") } else { tr("off") })
             }
-            321 => crate::toggles::look_label(),
+            321 => crate::looks::label(),
             322 => tr("Radio: next track").into(),
             k @ 323..=326 => {
                 let (name, parts) = WETNESS[k - 323];
@@ -1370,7 +1382,7 @@ fn row_label(m: &Menu, r: &Row) -> String {
             },
             k @ TOGGLE.. => format!("{}: {}", tr(crate::toggles::NAMES[k - TOGGLE]), if crate::toggles::is_on(k - TOGGLE) { tr("on") } else { tr("off") }),
             40 => if HERE.lock().unwrap().locked { tr("Unlock car") } else { tr("Lock car") }.into(),
-            41 => format!("{}: {}", tr(ROOT[41]), tr(crate::toggles::WEATHERS[crate::toggles::WEATHER.load(Ordering::Relaxed) as usize % crate::toggles::WEATHERS.len()].0)),
+            41 => format!("{}: {}", tr(ROOT[41]), tr(crate::toggles::WEATHERS[crate::toggles::weather_at()].0)),
             31 => format!("{}: {}", tr(ROOT[31]), time_label()),
             12 => format!("{}: {}", tr(ROOT[12]), tr(DIRTS.get(DIRT.load(Ordering::Relaxed).wrapping_sub(1)).map_or("Game", |d| d.0))),
             90 => tr("Put clothes back").into(),
@@ -1566,7 +1578,7 @@ pub(crate) fn run_action(g: &Game, i: usize) -> String {
             let t = if k == 319 { crate::toggles::KEEP_CLEAR } else { crate::toggles::BLACKOUT };
             format!("{} {}", tr(crate::toggles::NAMES[t]), if crate::toggles::toggle(t) { tr("on") } else { tr("off") })
         }
-        321 => crate::toggles::step_look(true),
+        321 => crate::looks::step(true),
         322 => crate::world::radio_next(),
         k @ 323..=326 => {
             let (name, parts) = WETNESS[k - 323];
@@ -1953,11 +1965,13 @@ fn slider(i: usize) -> Option<(Option<usize>, usize)> {
         144 => at(crate::fov::PICK[crate::fov::THIRD].load(Ordering::Relaxed), crate::fov::STEPS.len()),
         339 => at(crate::fov::PICK[crate::fov::FIRST].load(Ordering::Relaxed), crate::fov::STEPS.len()),
         201 => at(crate::weapons::FUN.load(Ordering::Relaxed), crate::weapons::FUN_KINDS.len()),
+        314 if crate::weapons::carrying() => Some((None, 1)),
         k @ 151..=158 => {
             let (i, n) = toggles::graphics_at(k - 151);
             at(i, n)
         }
-        41 => at(toggles::WEATHER.load(Ordering::Relaxed) as usize, toggles::WEATHERS.len()),
+        41 => at(toggles::weather_at(), toggles::WEATHERS.len()),
+        321 => at(crate::looks::at(), crate::looks::LOOKS.len()),
         55 => at(esp::MODE.load(Ordering::Relaxed), esp::MODES.len()),
         46 => at(people::COUNT.load(Ordering::Relaxed), people::COUNTS.len()),
         66 => at(people::GUARD_COUNT.load(Ordering::Relaxed), people::GUARD_SIZES.len()),
@@ -1984,8 +1998,10 @@ fn slide_back(g: &Game, i: usize) -> String {
         144 => crate::fov::step(g.base, crate::fov::THIRD, false),
         339 => crate::fov::step(g.base, crate::fov::FIRST, false),
         201 => crate::weapons::step_fun(false),
+        314 => crate::weapons::put_down(),
         k @ 151..=158 => toggles::step_graphics(k - 151, false),
         41 => toggles::prev_weather(),
+        321 => crate::looks::step(false),
         55 => esp::prev(),
         46 => people::prev_count(),
         66 => people::prev_guard_count(),
@@ -3080,6 +3096,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
             rebuild(m);
         }
         Row::Action(181) => {
+            crate::emote::WHO.store(0, Ordering::Relaxed);
             m.cars = Some((181, emote_page()));
             m.sel.push(0);
             rebuild(m);
@@ -3095,7 +3112,7 @@ fn activate(g: &Game, m: &mut Menu, row: Row, right: bool) -> Option<Box<dyn FnO
                 }
                 EMOTE_STOP | EMOTE_STOP_NEARBY => job = Some(Box::new(move || crate::emote::stop(&g, id == EMOTE_STOP_NEARBY))),
                 group => {
-                    m.cars = Some((182, crate::emote::rows(group as usize)));
+                    m.cars = Some((182, emote_rows(group as usize)));
                     m.sel.push(0);
                     rebuild(m);
                 }
@@ -3434,7 +3451,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             209 => "",
             220 => "Puts the Day, Month and Year above into the game (the value shown is the game's date now); a save keeps it",
             221 => "The date the game had before Set the date was first used; a save keeps it",
-            222 => "The weather's lightning flashes once, whatever the weather",
+            222 => "A bolt of lightning in the sky ahead of you, far off and high up: it harms nobody, thunder is faint. Best seen at night",
             340 => HASH_HINT,
             ROW_KEYS => "Rows you gave a key of their own (K on a row); Enter takes its key off",
             226 => "Keyboard: type words of a prop's name or group (chair, bottle, sign); up to 100 props",
@@ -3454,7 +3471,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             235 => "The living adults around you, nearest first, with their distance: play as one or spawn a copy",
             331 => "Each of your bodyguards opens the same page as a person in NPCs near me: body shape, clothes, orders",
             236 => "Nearby NPCs get a gun and attack you (your bodyguards fight back); may break missions. Off calms them and takes their rounds; never saved",
-            237 => "NPCs around you, police too, get a random weapon (reach in Chaos); off takes the rounds back, police keep theirs. Not seen working yet",
+            237 => "NPCs around you, police too, get a random weapon in hand (reach in Chaos); off takes it back",
             238 => "Now and then a vehicle of a random kind and colour appears ahead; the oldest goes first, never one someone sits in. Not seen working yet",
             239 => "With Random vehicles: aircraft too, high up with the engine running",
             240 => "With Random vehicles: boats too, only where the place ahead is water",
@@ -3491,7 +3508,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             294 => "Enter: the stars to hold, off, 1 up to the game's maximum now; the police keep coming, and losing them does not lower it",
             290 => "You can stay under water as long as you like (saved)",
             311 => "You stay in your seat in a crash instead of flying through the windscreen, and on your motorcycle when you hit something; a very hard crash (about 200 km/h) still throws you out (saved)",
-            314 => "Aim the camera at a person, a prop or an empty vehicle up to 30 m away: Enter picks it up and holds it before you, Enter again throws it where the camera looks",
+            314 => "Aim the camera at a person, a prop or an empty vehicle up to 30 m away: Enter picks it up and holds it before you, Enter again throws it where the camera looks, Left puts it down",
             312 => "The plate of the vehicle you sit in reads what you type: up to 8 letters, digits and spaces; it stays with the car",
             295 => "The car you sit in is not drawn, you and its passengers still are; it shows again when you leave it or switch this off (saved)",
             296 => "A vehicle from the spawn lists lands on the nearest road ahead, facing along it and clear of other vehicles, not beside you (saved)",
@@ -3511,7 +3528,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             302 => "The nearest person within 40 m (no police) joins your bodyguards",
             316 => "The person in the middle of your view (up to 60 m; no police) joins your bodyguards",
             291 => "The game's heat vision: people and engines glow (saved)",
-            313 => "The game's night-vision goggles look: green, bright in the dark, grainy (saved); a mission's own screen look wins while it runs",
+            313 => "The game's night-vision goggles look: green, bright in the dark, grainy (saved)",
             292 => "Every hit of yours kills: bullets, blasts and fists hit 100 times harder (saved)",
             293 => "Your hits are stronger by the number in Weapons values (saved)",
             283 => "Enter: what Enter does on a filled Saved people slot: spawn them, become them, or empty the slot",
@@ -3519,9 +3536,9 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             285 => "You become a new person of the nearest person's model, in their outfit; they stay where they are",
             287 => "While you play an animal: a dog barks at the nearest person, other animals warn them",
             288 => "While you play an animal: bites the person right in front of you, within 2 m (hurts them)",
-            319 => "Holds the area around you empty: no people or traffic come, and the ones already within 60 m go every 2 seconds (never you, your cars, your guards or mission people); not saved",
+            319 => "Holds the area around you empty: no people or traffic come, and the ones already there go (never you, your cars, your guards or mission people); not saved",
             320 => "A power cut: street lights, lit windows, signs, the glow over the city and the distant lights go dark (see it at night); off brings them back; not saved",
-            321 => "The game's own screen looks: black and white, old film, film noir, vivid, flashback, party, drug trip and more; Enter picks the next, Game takes it off. A mission's own look wins while it runs",
+            321 => "Left / Right: the game's own screen looks: black and white, old film, film noir, vivid, flashback, drug trip, a red hell and more; Game takes it off",
             322 => "The radio you hear skips to its next song (in a car with the radio on)",
             323..=326 => "Wet from head to toe, as after a swim; Dry off ends it",
             317 => "While you play an animal: it jumps ahead the way the game jumps it (frogs, toads, the horse; most others have no jump)",
@@ -3590,7 +3607,7 @@ fn help_en(m: &Menu, r: &Row) -> &'static str {
             38 => "",
             39 => "Every dirt layer maxed: dirt, mud, inside, wet",
             40 => "Locks or unlocks the car you are in or next to",
-            41 => "Left / Right: weather, held and saved, snow included; Game hands it back",
+            41 => "Left / Right: weather, held and saved; Game hands it back",
             42 => "Where the menu sits on screen: Left / Right",
             80 => "Every toggle off, picks to defaults, Natural reputation, guards gone; saved positions and cars stay",
             83 => "Chest soft-body motion of adult bodies (everyone): Left / Right picks a preset; any number in Jiggle fine tune",
@@ -3922,10 +3939,7 @@ fn render(client_h: i32) -> Option<(i32, i32, Vec<u32>)> {
                     _ if m.fine.is_none() && let Some(p) = open_pages(&m) => (p.title)(m.cars.as_ref().map_or(0, |c| c.0)),
                     _ if m.cars.as_ref().is_some_and(|c| c.0 == 182) => {
                         let group = m.cars.as_ref().and_then(|c| c.1.first()).and_then(|r| crate::emote::group_of(r.0)).unwrap_or(0);
-                        let who = match crate::emote::WHO.load(Ordering::Relaxed) {
-                            1 => tr("nearby person"),
-                            _ => tr("you"),
-                        };
+                        let who = emote_who();
                         format!("{}  /  {}  ({who})", tr("Dances & emotes"), tr(crate::emote::GROUPS[group]))
                     }
                     _ if m.fine.is_some() => m.fine.and_then(crate::values::num).map_or(String::new(), |n| crate::values::label(&n).to_string()),
@@ -5064,7 +5078,7 @@ other=1
             v.extend(crate::gangs::english());
             v.extend(crate::animal::english());
             v.extend(crate::owned::english());
-            v.extend(crate::toggles::LOOKS.iter().map(|l| l.0));
+            v.extend(crate::looks::LOOKS.iter().map(|l| l.0));
             v.extend(crate::auto::NAMES);
             v.extend(["Hop", crate::clubradio::NAME, "Sit where I look", "Silent aim"]);
             v.extend(crate::conflicts::english());

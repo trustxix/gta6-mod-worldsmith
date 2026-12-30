@@ -10,6 +10,7 @@ pub enum Kind {
     ImageCopy,
     KeysBlocked,
     HookDropped,
+    SiteKept,
 }
 
 struct Conflict {
@@ -19,7 +20,7 @@ struct Conflict {
 
 static LIST: Mutex<Vec<Conflict>> = Mutex::new(Vec::new());
 
-pub fn english() -> [&'static str; 7] {
+pub fn english() -> [&'static str; 8] {
     [
         "Another mod",
         "{file} tried to take worldsmith's keys. worldsmith kept them.",
@@ -28,6 +29,7 @@ pub fn english() -> [&'static str; 7] {
         "Keys are blocked by a program outside the game (an overlay or key tool).",
         "Windows dropped worldsmith's keyboard hook. worldsmith put it back.",
         "If {key} stops working, open the menu with {combo}.",
+        "{file} changed game code worldsmith uses. What needs that code stays off.",
     ]
 }
 
@@ -41,6 +43,7 @@ fn text(c: &Conflict, en: bool) -> String {
         Kind::ImageCopy => t(3),
         Kind::KeysBlocked => t(4),
         Kind::HookDropped => t(5),
+        Kind::SiteKept => t(7),
     };
     let mut s = s.replace("{file}", &by);
     if matches!(c.kind, Kind::KeysTaken | Kind::KeysBlocked | Kind::HookDropped) {
@@ -60,7 +63,9 @@ pub fn report(kind: Kind, by: &str) {
         crate::log!("conflict: {}", text(&c, true));
         l.push(Conflict { kind, by: c.by.clone() });
     }
-    crate::menu::conflict_note(text(&c, false));
+    if kind != Kind::SiteKept {
+        crate::menu::conflict_note(text(&c, false));
+    }
 }
 
 pub fn lines() -> Vec<String> {
@@ -89,5 +94,7 @@ mod tests {
         let l = super::lines();
         assert_eq!(l.iter().filter(|s| s.starts_with("Test.asi tried")).count(), 1);
         assert!(l.iter().any(|s| s.starts_with("Other.dll tried") && s.contains("open the menu with")));
+        super::report(super::Kind::SiteKept, "Third.dll");
+        assert!(super::lines().iter().any(|s| s.starts_with("Third.dll changed")));
     }
 }

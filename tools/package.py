@@ -113,12 +113,12 @@ F8 does nothing? https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/wiki/Troub
 Back up your saves first (Darner: F1 > PAGE > TOOLS > EXPORT SAVE). Single player only.
 
 WHICH LAUNCHER DO YOU START THE GAME WITH?
-  Darner (darner.exe), Larp More Better (larp-launcher.exe), Jaxe (jaxe Launcher.exe), VIctory / VIctory-NVIDIA / ReVictory and other
-  forks (victory.exe), Larp (larp.exe from its own installer)  ->  A
+  Darner (darner.exe), Larp More Better (larp-launcher.exe), Jaxe (jaxe Launcher.exe), Tequila (tequila-launcher.exe),
+  VIctory / VIctory-NVIDIA / ReVictory and other forks (victory.exe), Larp (larp.exe from its own installer)  ->  A
   CNF Larp and other larp builds started with their own .cmd start script (LarpCity, larp-amd, ...), VODKA  ->  B
   VODKA by hand: copy worldsmith.asi into the mods folder beside vodka.exe (make the folder if it is missing). That's all.
 
-A. Darner, Larp More Better, VIctory and its forks, Larp: Install.cmd
+A. Darner, Larp More Better, Jaxe, Tequila, VIctory and its forks, Larp: Install.cmd
   1. Close the game.
   2. Double-click Install.cmd. It lists the launchers it finds; pick yours with the arrow keys + Enter. Not in the
      list? "Choose a folder manually..." and pick the folder with darner.exe or larp-launcher.exe.
@@ -130,6 +130,7 @@ A. Darner, Larp More Better, VIctory and its forks, Larp: Install.cmd
      %LOCALAPPDATA%\darner\darner-settings.txt;
    - Larp More Better: mods beside its larp.exe (v0.9: beside larp-launcher.exe; v0.8: in its bin folder);
    - Jaxe: the mods folder beside jaxe.exe or one above; in its launcher turn on Mods > Mods (mods folder);
+   - Tequila: mods beside tequila.exe, for its native and its classic version;
    - VIctory: %LOCALAPPDATA%\victory\mods\ (ReVictory: %LOCALAPPDATA%\revictory\mods\); Larp: %LOCALAPPDATA%\larp\mods\.
 
 B. CNF Larp and other larp builds (no %LOCALAPPDATA% mods folder)

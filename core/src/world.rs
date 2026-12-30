@@ -94,7 +94,7 @@ pub(crate) fn pool(g: &Game, k: u64) -> Vec<u64> {
 }
 
 pub fn clear_area(g: &Game) -> String {
-    match clear(g) {
+    match clear(g, CLEAR_RADIUS, &mut Vec::new()) {
         Err(t) => t,
         Ok(Some((c, n))) => {
             log!("world: cleared {c} cars, {n} people");
@@ -105,14 +105,14 @@ pub fn clear_area(g: &Game) -> String {
 }
 
 fn keep_clear(g: &Game) {
-    if let Ok(Some((c, n))) = clear(g).map_err(|t| log!("world: keep area clear: {t}")) {
+    if let Ok(Some((c, n))) = clear(g, CLEAR_RADIUS, &mut Vec::new()).map_err(|t| log!("world: keep area clear: {t}")) {
         if c + n > 0 {
             log!("world: kept clear: {c} cars, {n} people");
         }
     }
 }
 
-fn clear(g: &Game) -> Result<Option<(usize, usize)>, String> {
+fn clear(g: &Game, radius: f32, gone: &mut Vec<u32>) -> Result<Option<(usize, usize)>, String> {
     let Ok(me) = crate::game::player_ped(g) else { return Err(tr("No character is played").into()) };
     let Some(p) = crate::game::world_position(me) else { return Err(tr("No character is played").into()) };
     let b = g.base;
@@ -124,9 +124,9 @@ fn clear(g: &Game) -> Result<Option<(usize, usize)>, String> {
     keep.extend(crate::people::held_cars());
     keep.push(crate::spawn::LAST_VEHICLE.load(Ordering::Relaxed));
     keep.extend(crate::spawn::vehicles_near(g, [p[0], p[1]], 6.0));
-    let near = move |e: u64| crate::game::world_position(e).is_some_and(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < CLEAR_RADIUS);
-    let g2 = *g;
-    let r = crate::gamethread::call(move || unsafe {
+    let near = move |e: u64| crate::game::world_position(e).is_some_and(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < radius);
+    let (g2, before) = (*g, gone.clone());
+    let r = crate::scriptthread::call(move || unsafe {
         let owner: unsafe extern "system" fn(u64) -> u64 = std::mem::transmute(b + SCRIPT_OWNER.0);
         let occupied: unsafe extern "system" fn(u32) -> bool = std::mem::transmute(b + NONRANDOM_OCCUPANT.0);
         let deletable: unsafe extern "system" fn(u64, u8, u8, u8, u8, u8, u8) -> bool = std::mem::transmute(b + PED_CAN_BE_DELETED.0);
@@ -134,17 +134,25 @@ fn clear(g: &Game) -> Result<Option<(usize, usize)>, String> {
         let del_ped: unsafe extern "system" fn(u64, u8) = std::mem::transmute(b + PED_DELETE.0);
         let ambient = |e: u64| read::<u32>(e + crate::gd::P_87240AC3).is_some_and(|v| (1..=5).contains(&(v >> 18 & 0xF))) && owner(e) == 0;
         let id = |e: u64| read::<u32>(e + crate::gd::ENTITY_ID).unwrap_or(0);
-        let cars: Vec<u64> = pool(&g2, 2).into_iter().filter(|&v| !keep.contains(&v) && near(v) && ambient(v) && !occupied(id(v))).take(CLEAR_CARS).collect();
+        let fresh = |e: u64| !before.contains(&id(e));
+        let cars: Vec<u64> = pool(&g2, 2).into_iter().filter(|&v| fresh(v) && !keep.contains(&v) && near(v) && ambient(v) && !occupied(id(v))).take(CLEAR_CARS).collect();
+        let mut ids: Vec<u32> = cars.iter().map(|&v| id(v)).collect();
         for &v in &cars {
             del_car(v, 0);
         }
-        let peds: Vec<u64> = pool(&g2, 3).into_iter().filter(|&e| e != me && near(e) && ambient(e) && deletable(e, 0, 0, 0, 0, 0, 0)).take(CLEAR_PEDS).collect();
+        let peds: Vec<u64> = pool(&g2, 3).into_iter().filter(|&e| e != me && fresh(e) && near(e) && ambient(e) && deletable(e, 0, 0, 0, 0, 0, 0)).take(CLEAR_PEDS).collect();
+        ids.extend(peds.iter().map(|&e| id(e)));
         for &e in &peds {
             del_ped(e, 0);
         }
-        (cars.len(), peds.len())
+        (cars.len(), peds.len(), ids)
     });
-    Ok(r)
+    Ok(r.map(|(c, n, ids)| {
+        gone.extend(ids);
+        let extra = gone.len().saturating_sub(1000);
+        gone.drain(..extra);
+        (c, n)
+    }))
 }
 
 pub fn radio_next() -> String {
@@ -170,7 +178,6 @@ pub fn radio_next() -> String {
 }
 
 const IS_PED_HUMAN: u64 = crate::gd::IS_PED_HUMAN;
-const GIVE_WEAPON_COLLECTION: u64 = crate::gd::GIVE_WEAPON_COLLECTION;
 const TASK_COMBAT_PED: u64 = crate::gd::TASK_COMBAT_PED;
 const SET_PED_KEEP_TASK: u64 = crate::gd::SET_PED_KEEP_TASK;
 const CLEAR_PED_TASKS: u64 = crate::gd::CLEAR_PED_TASKS;
@@ -179,100 +186,18 @@ const GET_PERSCHAR_INFO_HASH: u64 = crate::gd::GET_PERSCHAR_INFO_HASH;
 const SET_PERSCHAR_CAN_BE_KILLED: u64 = crate::gd::SET_PERSCHAR_CAN_BE_KILLED;
 
 const RIOT_RADIUS: f32 = 40.0;
-const RIOT_NEW: usize = 12;
-static RIOTERS: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());
 static KILLABLE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-static NEXT_CHAOS: AtomicU64 = AtomicU64::new(0);
 
-pub fn chaos_tick(g: &Game) {
-    use crate::toggles::{ANYONE_DIES, DEV_DIE, DEV_RIOT, RIOT, dev_off, is_on};
+pub fn keep_clear_tick(g: &Game) {
+    static NEXT_CLEAR: AtomicU64 = AtomicU64::new(0);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    cars_pass(g, now);
-    if now < NEXT_CHAOS.load(Ordering::Relaxed) {
+    if now < NEXT_CLEAR.load(Ordering::Relaxed) {
         return;
     }
-    NEXT_CHAOS.store(now + 2000, Ordering::Relaxed);
+    NEXT_CLEAR.store(now + 2000, Ordering::Relaxed);
     if crate::toggles::is_on(crate::toggles::KEEP_CLEAR) {
         keep_clear(g);
     }
-    people_pass(g, is_on(crate::toggles::HOSTILE), is_on(crate::toggles::CHAOS_WEAPONS));
-    let riot = is_on(RIOT) && !dev_off(DEV_RIOT);
-    let die = is_on(ANYONE_DIES) && !dev_off(DEV_DIE);
-    if !riot {
-        let calm = std::mem::take(&mut *RIOTERS.lock().unwrap());
-        if !calm.is_empty() {
-            crate::scriptthread::call(move || {
-                for p in calm.iter().filter(|p| native(DOES_ENTITY_EXIST, &p[..]).is_some_and(|r| r[0] & 0xff != 0)) {
-                    native(CLEAR_PED_TASKS, &[p[0], p[1], 1, 0]);
-                    native(SET_PED_KEEP_TASK, &[p[0], p[1], 0]);
-                }
-            });
-            log!("world: riot over");
-        }
-    }
-    if !die {
-        let back = std::mem::take(&mut *KILLABLE.lock().unwrap());
-        if !back.is_empty() {
-            crate::scriptthread::call(move || back.iter().for_each(|&h| {
-                native(SET_PERSCHAR_CAN_BE_KILLED, &[h, 0]);
-            }));
-            log!("world: story characters protected again");
-        }
-    }
-    if !riot && !die {
-        return;
-    }
-    let Ok(me_e) = crate::game::player_ped(g) else { return };
-    let Some(p) = crate::game::world_position(me_e) else { return };
-    let dr = DIE_RADIUS.get();
-    let reach = if die { dr.max(RIOT_RADIUS) } else { RIOT_RADIUS };
-    let (base, mut guards, g2) = (g.base, crate::people::guards(), *g);
-    guards.extend(crate::swap::own_body());
-    let (old, made) = (RIOTERS.lock().unwrap().clone(), KILLABLE.lock().unwrap().clone());
-    let theirs: Vec<[u64; 2]> = HOSTILES.lock().unwrap().iter().map(|x| x.0).collect();
-    let r = crate::scriptthread::call(move || {
-        let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
-        let (mut rioters, mut killable) = (Vec::new(), Vec::new());
-        let mut crowd = Vec::new();
-        for (e, d) in people_here(&g2, me_e, p, reach) {
-            let (close, within) = (d < RIOT_RADIUS, d < dr);
-            let h = whole_handle(&g2, e);
-            let yes = |id: u64, rest: &[u64]| native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
-            if h[0] == 0 || h == me || guards.contains(&h) || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) || !yes(IS_PED_HUMAN, &[]) || yes(IS_PED_A_PLAYER, &[]) {
-                continue;
-            }
-            if die && within {
-                let story = native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &h).filter(|i| i[0] != 0).and_then(|i| native(GET_PERSCHAR_INFO_HASH, &[i[0], i[1]])).map_or(0, |r| r[0] & 0xffff_ffff);
-                if story != 0 && !made.contains(&story) && !killable.contains(&story) {
-                    native(SET_PERSCHAR_CAN_BE_KILLED, &[story, 1]);
-                    killable.push(story);
-                }
-            }
-            if riot && close && !theirs.contains(&h) {
-                crowd.push(h);
-            }
-        }
-        if crowd.len() >= 2 {
-            let turn = crate::spawn::random() as usize;
-            for (i, &h) in crowd.iter().enumerate().filter(|(_, h)| !old.contains(h)).take(RIOT_NEW) {
-                let t = crowd[(i + 1 + turn % (crowd.len() - 1)) % crowd.len()];
-                native(GIVE_WEAPON_COLLECTION, &[h[0], h[1], u64::from(crate::garage::joaat("lo_criminal")), u64::from(crate::garage::joaat("loadout"))]);
-                native(TASK_COMBAT_PED, &[h[0], h[1], t[0], t[1], 0, 0, 0xffff_ffff, 0]);
-                native(SET_PED_KEEP_TASK, &[h[0], h[1], 1]);
-                rioters.push(h);
-            }
-        }
-        (rioters, killable)
-    });
-    let Some((rioters, killable)) = r else { return };
-    if !rioters.is_empty() || !killable.is_empty() {
-        log!("world: {} more rioters, {} story characters killable", rioters.len(), killable.len());
-    }
-    let mut all = RIOTERS.lock().unwrap();
-    all.extend(rioters);
-    let extra = all.len().saturating_sub(200);
-    all.drain(..extra);
-    KILLABLE.lock().unwrap().extend(killable);
 }
 
 static TOUCHED: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());
@@ -339,9 +264,7 @@ const SET_BLOCKING_OF_NON_TEMPORARY_EVENTS: u64 = crate::gd::SET_BLOCKING_OF_NON
 const SET_PED_FLEE_ATTRIBUTES: u64 = crate::gd::SET_PED_FLEE_ATTRIBUTES;
 const SET_PED_COMBAT_ABILITY: u64 = crate::gd::SET_PED_COMBAT_ABILITY;
 const SET_PED_COMBAT_INFO: u64 = crate::gd::SET_PED_COMBAT_INFO;
-const GET_BEST_PED_WEAPON: u64 = crate::gd::GET_BEST_PED_WEAPON;
 const SET_CURRENT_PED_WEAPON: u64 = crate::gd::SET_CURRENT_PED_WEAPON;
-const REMOVE_ALL_PED_AMMO: u64 = crate::gd::REMOVE_ALL_PED_AMMO;
 const IS_PED_A_COP: u64 = crate::gd::IS_PED_A_COP;
 
 pub static HOSTILE_RADIUS: crate::values::F32 = crate::values::F32::new(60.0);
@@ -354,12 +277,28 @@ pub static CHAOS_AHEAD: crate::values::F32 = crate::values::F32::new(14.0);
 
 const PER_PASS: usize = 12;
 
-static HOSTILES: Mutex<Vec<([u64; 2], u64)>> = Mutex::new(Vec::new());
-static ARMED: Mutex<Vec<[u64; 2]>> = Mutex::new(Vec::new());
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Role {
+    Hostile,
+    Rioter,
+    Armed,
+}
+
+#[derive(Clone, Copy)]
+struct Turned {
+    h: [u64; 2],
+    id: u32,
+    role: Role,
+    group: u64,
+    weapon: u32,
+}
+static TURNED: Mutex<Vec<Turned>> = Mutex::new(Vec::new());
+static SEEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static ERRORS: Mutex<[u8; 3]> = Mutex::new([0; 3]);
 pub static NOTICE: Mutex<Option<String>> = Mutex::new(None);
 
-const LOADOUTS: [&str; 6] = ["lo_criminal", "lo_mission_default_pistol", "lo_security_guard", "lo_swat", "lo_police_officer", "lo_mission_default_assault"];
+const STREET_ARMS: [u32; 3] = [crate::people::WEAPONS[0], crate::people::WEAPONS[6], crate::people::WEAPONS[7]];
+const RANDOM_ARMS: [u32; 5] = [crate::people::WEAPONS[0], crate::people::WEAPONS[1], crate::people::WEAPONS[2], crate::people::WEAPONS[6], crate::people::WEAPONS[7]];
 
 fn joaat(s: &str) -> u64 {
     u64::from(crate::garage::joaat(s))
@@ -392,11 +331,10 @@ fn people_here(g: &Game, me: u64, p: [f32; 3], r: f32) -> Vec<(u64, f32)> {
         .filter_map(|e| crate::game::world_position(e).map(|q| (e, (q[0] - p[0]).hypot(q[1] - p[1]))))
         .collect();
     v.sort_by(|a, b| a.1.total_cmp(&b.1));
-    v.truncate(PASS_LOOK);
     v
 }
 
-fn whole_handle(g: &Game, e: u64) -> [u64; 2] {
+pub(crate) fn whole_handle(g: &Game, e: u64) -> [u64; 2] {
     use crate::people::PedPool;
     let (base, image) = (g.base, u64::from(g.build.size_of_image));
     let pool = PedPool::read(g);
@@ -410,120 +348,245 @@ fn whole_handle(g: &Game, e: u64) -> [u64; 2] {
     }
 }
 
-fn people_pass(g: &Game, hostile: bool, weapons: bool) {
-    use crate::toggles::{CHAOS_WEAPONS, HOSTILE};
-    if !hostile {
-        let back = std::mem::take(&mut *HOSTILES.lock().unwrap());
-        if !back.is_empty() {
-            crate::scriptthread::call(move || {
-                for (h, group) in back.iter().filter(|(h, _)| native(DOES_ENTITY_EXIST, &h[..]).is_some_and(|r| r[0] & 0xff != 0)) {
-                    native(CLEAR_PED_TASKS, &[h[0], h[1], 1, 0]);
-                    native(SET_PED_KEEP_TASK, &[h[0], h[1], 0]);
-                    native(SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[h[0], h[1], 0]);
-                    if *group != 0 {
-                        native(SET_PED_RELATIONSHIP_GROUP_HASH, &[h[0], h[1], *group]);
-                    }
-                    if !native(IS_PED_A_COP, &h[..]).is_some_and(|r| r[0] & 0xff != 0) {
-                        native(REMOVE_ALL_PED_AMMO, &h[..]);
-                    }
-                }
-            });
-            log!("world: hostiles calmed");
-        }
+const APPEARS: crate::events::Event = crate::events::Event::InventoryChanged;
+
+pub fn people_row() {
+    let Some(g) = crate::locate::find_game() else { return };
+    SEEN.lock().unwrap().clear();
+    if !crate::events::listens(APPEARS, people_pass) {
+        crate::events::add(&g, APPEARS, people_pass);
     }
-    if !weapons {
-        let back = std::mem::take(&mut *ARMED.lock().unwrap());
-        if !back.is_empty() {
-            crate::scriptthread::call(move || {
-                for h in back.iter().filter(|h| native(DOES_ENTITY_EXIST, &h[..]).is_some_and(|r| r[0] & 0xff != 0) && !native(IS_PED_A_COP, &h[..]).is_some_and(|r| r[0] & 0xff != 0)) {
-                    native(REMOVE_ALL_PED_AMMO, &h[..]);
-                }
-            });
-            log!("world: chaos weapons taken back");
-        }
+    crate::events::mark(&[APPEARS]);
+}
+
+pub fn people_remove(g: &Game) {
+    let all = std::mem::take(&mut *TURNED.lock().unwrap());
+    calm(g, all);
+    protect_again();
+    let cars = NEXT_CAR.lock().unwrap().take();
+    drop(cars);
+}
+
+fn protect_again() {
+    let back = std::mem::take(&mut *KILLABLE.lock().unwrap());
+    if !back.is_empty() {
+        crate::scriptthread::call(move || back.iter().for_each(|&h| {
+            native(SET_PERSCHAR_CAN_BE_KILLED, &[h, 0]);
+        }));
+        log!("world: story characters protected again");
     }
-    if !hostile && !weapons || paused(g) {
+}
+
+fn calm(g: &Game, who: Vec<Turned>) {
+    if who.is_empty() {
+        return;
+    }
+    let n = who.len();
+    let peds: Vec<(u32, u64)> = pool(g, 3).into_iter().filter_map(|e| Some((read::<u32>(e + crate::gd::PED_ENTITY_ID)?, e))).collect();
+    let items = crate::weapons::item_guids(g, who.iter().map(|t| (peds.iter().find(|p| p.0 == t.id).map_or(0, |p| p.1), t.weapon)).collect());
+    let who: Vec<(Turned, Option<[u32; 4]>)> = who.into_iter().zip(items).collect();
+    let taken = crate::scriptthread::call(move || {
+        let (mut here, mut taken) = (0, 0);
+        for (t, item) in &who {
+            let h = t.h;
+            if !native(DOES_ENTITY_EXIST, &h).is_some_and(|r| r[0] & 0xff != 0) {
+                continue;
+            }
+            here += 1;
+            let ambient = !native(crate::gd::IS_ENTITY_A_MISSION_ENTITY, &h).is_some_and(|r| r[0] & 0xff != 0);
+            if ambient {
+                native(crate::gd::SET_ENTITY_AS_MISSION_ENTITY, &[h[0], h[1], 1, 0]);
+            }
+            if t.role != Role::Armed {
+                native(CLEAR_PED_TASKS, &[h[0], h[1], 1, 0]);
+                native(SET_PED_KEEP_TASK, &[h[0], h[1], 0]);
+                native(SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[h[0], h[1], 0]);
+                native(SET_PED_RELATIONSHIP_GROUP_HASH, &[h[0], h[1], t.group]);
+            }
+            if let Some(q) = item {
+                native(crate::gd::REMOVE_WEAPON_FROM_PED_BY_GUID, &[h[0], h[1], q.as_ptr() as u64, joaat("default")]);
+                taken += 1;
+            }
+            if ambient {
+                let mut p = h;
+                native(crate::gd::SET_PED_AS_NO_LONGER_NEEDED, &[p.as_mut_ptr() as u64]);
+            }
+        }
+        (here, taken)
+    });
+    let (here, taken) = taken.unwrap_or((0, 0));
+    log!("world: {here} of {n} people still here calmed, {taken} weapons taken back");
+}
+
+fn people_pass(g: &Game) {
+    use crate::toggles::{ANYONE_DIES, CHAOS_WEAPONS, DEV_DIE, DEV_RIOT, HOSTILE, RIOT, dev_off, is_on};
+    let (hostile, weapons) = (is_on(HOSTILE), is_on(CHAOS_WEAPONS));
+    let (riot, die) = (is_on(RIOT) && !dev_off(DEV_RIOT), is_on(ANYONE_DIES) && !dev_off(DEV_DIE));
+    let on = |r: Role| match r {
+        Role::Hostile => hostile,
+        Role::Rioter => riot,
+        Role::Armed => weapons,
+    };
+    let (keep, back): (Vec<Turned>, Vec<Turned>) = std::mem::take(&mut *TURNED.lock().unwrap()).into_iter().partition(|t| on(t.role));
+    *TURNED.lock().unwrap() = keep.clone();
+    calm(g, back);
+    if !die {
+        protect_again();
+    }
+    if !(hostile || weapons || riot || die) {
+        crate::events::off(APPEARS, people_pass);
         return;
     }
     let Ok(me_e) = crate::game::player_ped(g) else { return };
     let Some(p) = crate::game::world_position(me_e) else { return };
-    let r = if hostile { HOSTILE_RADIUS.get() } else { 0.0 }.max(if weapons { CHAOS_RADIUS.get() } else { 0.0 });
-    let (base, mut guards, g2) = (g.base, crate::people::guards(), *g);
+    let (hr, cr, dr) = (HOSTILE_RADIUS.get(), CHAOS_RADIUS.get(), DIE_RADIUS.get());
+    let reach = [(hostile, hr), (riot, RIOT_RADIUS), (weapons, cr), (die, dr)].iter().filter(|x| x.0).fold(0.0f32, |a, x| a.max(x.1));
+    let seen = SEEN.lock().unwrap().clone();
+    let fresh: Vec<(u64, f32, u32)> = people_here(g, me_e, p, reach)
+        .into_iter()
+        .filter_map(|(e, d)| Some((e, d, read::<u32>(e + crate::gd::PED_ENTITY_ID)?)))
+        .filter(|x| !seen.contains(&x.2) && !keep.iter().any(|t| t.id == x.2))
+        .take(PASS_LOOK)
+        .collect();
+    if fresh.is_empty() || paused(g) {
+        return;
+    }
+    let mut guards = crate::people::guards();
     guards.extend(crate::swap::own_body());
-    let rioters = RIOTERS.lock().unwrap().clone();
-    let old_h: Vec<[u64; 2]> = HOSTILES.lock().unwrap().iter().map(|x| x.0).collect();
-    let old_w = ARMED.lock().unwrap().clone();
-    let room = (HOSTILE_MAX.get().max(0.0) as usize).saturating_sub(old_h.len()).min(PER_PASS);
-    let (hr, cr) = (HOSTILE_RADIUS.get(), CHAOS_RADIUS.get());
-    let res = crate::scriptthread::call(move || {
+    let mut room = (HOSTILE_MAX.get().max(0.0) as usize).saturating_sub(keep.iter().filter(|t| t.role == Role::Hostile).count());
+    let (g2, made) = (*g, KILLABLE.lock().unwrap().clone());
+    let r = crate::scriptthread::call(move || {
         let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
-        let (mut made_h, mut made_w) = (Vec::new(), Vec::new());
-        for (e, d) in people_here(&g2, me_e, p, r) {
-            if made_h.len() >= room && made_w.len() >= PER_PASS {
-                break;
-            }
+        let (mut turned, mut left, mut killable, mut more) = (Vec::new(), Vec::new(), Vec::new(), false);
+        for (e, d, id) in fresh {
             let h = whole_handle(&g2, e);
-            if rioters.contains(&h) {
+            if h[0] == 0 {
                 continue;
             }
             let yes = |id: u64, rest: &[u64]| native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
-            if h[0] == 0 || h == me || guards.contains(&h) || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) || !yes(IS_PED_HUMAN, &[]) || yes(IS_PED_A_PLAYER, &[]) {
+            if h == me || guards.contains(&h) || !yes(DOES_ENTITY_EXIST, &[]) || yes(IS_PED_DEAD_OR_DYING, &[1]) || !yes(IS_PED_HUMAN, &[]) || yes(IS_PED_A_PLAYER, &[]) {
+                left.push(id);
                 continue;
             }
-            let c = |id: u64, rest: &[u64]| {
-                native(id, &[&h[..], rest].concat());
-            };
-            if hostile && d < hr && made_h.len() < room && !old_h.contains(&h) {
-                let group = native(GET_PED_RELATIONSHIP_GROUP_HASH, &h[..]).map_or(0, |r| r[0] & 0xffff_ffff);
-                c(GIVE_WEAPON_COLLECTION, &[joaat("lo_criminal"), joaat("loadout")]);
-                c(SET_PED_RELATIONSHIP_GROUP_HASH, &[joaat("rel_player_enemy")]);
-                c(SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[1]);
-                c(SET_PED_FLEE_ATTRIBUTES, &[0, 0]);
-                c(SET_PED_COMBAT_ABILITY, &[2]);
-                c(SET_PED_COMBAT_INFO, &[joaat("aggressive")]);
-                c(REGISTER_TARGET, &[me[0], me[1], 1]);
-                c(TASK_COMBAT_PED, &[me[0], me[1], 0, 0, 0xffff_ffff, 0]);
-                c(SET_PED_KEEP_TASK, &[1]);
-                if let Some(w) = native(GET_BEST_PED_WEAPON, &[h[0], h[1], 0, 1]).map(|r| r[0] & 0xffff_ffff).filter(|&w| w != 0) {
-                    c(SET_CURRENT_PED_WEAPON, &[w, 1, 0, 0, 0, 4]);
+            if die && d < dr {
+                let story = native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &h).filter(|i| i[0] != 0).and_then(|i| native(GET_PERSCHAR_INFO_HASH, &[i[0], i[1]])).map_or(0, |r| r[0] & 0xffff_ffff);
+                if story != 0 && !made.contains(&story) && !killable.contains(&story) {
+                    native(SET_PERSCHAR_CAN_BE_KILLED, &[story, 1]);
+                    killable.push(story);
                 }
-                made_h.push((h, group));
-            } else if weapons && d < cr && made_w.len() < PER_PASS && !old_w.contains(&h) && !old_h.contains(&h) {
-                let l = LOADOUTS[crate::spawn::random() as usize % LOADOUTS.len()];
-                c(GIVE_WEAPON_COLLECTION, &[joaat(l), joaat("loadout")]);
-                made_w.push(h);
             }
+            let role = if hostile && d < hr && room > 0 {
+                Role::Hostile
+            } else if riot && d < RIOT_RADIUS {
+                Role::Rioter
+            } else if weapons && d < cr {
+                Role::Armed
+            } else {
+                continue;
+            };
+            if turned.len() >= PER_PASS {
+                more = true;
+                break;
+            }
+            if role == Role::Hostile {
+                room -= 1;
+            }
+            let arms: &[u32] = if role == Role::Armed { &RANDOM_ARMS } else { &STREET_ARMS };
+            let weapon = if role != Role::Armed && yes(IS_PED_A_COP, &[]) { 0 } else { arms[crate::spawn::random() as usize % arms.len()] };
+            let ambient = !yes(crate::gd::IS_ENTITY_A_MISSION_ENTITY, &[]);
+            if ambient {
+                native(crate::gd::SET_ENTITY_AS_MISSION_ENTITY, &[h[0], h[1], 1, 0]);
+            }
+            let group = native(GET_PED_RELATIONSHIP_GROUP_HASH, &h).map_or(0, |r| r[0] & 0xffff_ffff);
+            turned.push((Turned { h, id, role, group, weapon }, ambient));
         }
-        (made_h, made_w)
+        (turned, left, killable, more)
     });
-    let Some((made_h, made_w)) = res else {
-        if hostile {
-            outcome(0, HOSTILE, false);
-        }
-        if weapons {
-            outcome(1, CHAOS_WEAPONS, false);
+    let Some((turned, left, killable, more)) = r else {
+        for (row, t, on) in [(0, HOSTILE, hostile), (1, CHAOS_WEAPONS, weapons)] {
+            if on {
+                outcome(row, t, false);
+            }
         }
         return;
     };
-    if hostile {
-        outcome(0, HOSTILE, true);
+    {
+        let mut s = SEEN.lock().unwrap();
+        s.extend(left);
+        let extra = s.len().saturating_sub(2000);
+        s.drain(..extra);
     }
-    if weapons {
-        outcome(1, CHAOS_WEAPONS, true);
+    if !killable.is_empty() {
+        log!("world: {} story characters killable", killable.len());
+        KILLABLE.lock().unwrap().extend(killable);
     }
-    if !made_h.is_empty() || !made_w.is_empty() {
-        log!("world: {} more hostile, {} more armed", made_h.len(), made_w.len());
+    if turned.is_empty() {
+        return;
     }
-    HOSTILES.lock().unwrap().extend(made_h);
-    let mut a = ARMED.lock().unwrap();
-    a.extend(made_w);
-    let extra = a.len().saturating_sub(300);
-    a.drain(..extra);
+    let gave = crate::people::give_all(g, turned.iter().filter(|t| t.0.weapon != 0).map(|t| (t.0.h, t.0.weapon)).collect());
+    let (t2, n) = (turned.clone(), turned.len());
+    crate::scriptthread::call(move || order(&t2));
+    log!("world: {n} more people ({} hostile, {} rioters), {gave} took a weapon", turned.iter().filter(|t| t.0.role == Role::Hostile).count(), turned.iter().filter(|t| t.0.role == Role::Rioter).count());
+    outcome(0, HOSTILE, true);
+    outcome(1, CHAOS_WEAPONS, true);
+    let mut all = TURNED.lock().unwrap();
+    all.extend(turned.into_iter().map(|t| t.0));
+    let extra = all.len().saturating_sub(300);
+    all.drain(..extra);
+    drop(all);
+    if more {
+        crate::events::mark(&[APPEARS]);
+    }
+}
+
+fn order(who: &[(Turned, bool)]) {
+    let me = native(PLAYER_PED_ID, &[]).map_or([0, 0], |r| [r[0], r[1]]);
+    let riot = joaat("worldsmith_riot");
+    if who.iter().any(|t| t.0.role == Role::Rioter) {
+        let mut out = [0u64; 2];
+        native(crate::gd::ADD_RELATIONSHIP_GROUP, &[riot, out.as_mut_ptr() as u64]);
+        native(crate::gd::SET_RELATIONSHIP_BETWEEN_GROUPS, &[5, riot, riot]);
+    }
+    for (t, ambient) in who {
+        let h = t.h;
+        if !native(DOES_ENTITY_EXIST, &h).is_some_and(|r| r[0] & 0xff != 0) {
+            continue;
+        }
+        let c = |id: u64, rest: &[u64]| {
+            native(id, &[&h[..], rest].concat());
+        };
+        if t.weapon != 0 {
+            c(SET_CURRENT_PED_WEAPON, &[u64::from(t.weapon), 1, 0, 0, 0, 4]);
+        }
+        if t.role != Role::Armed {
+            c(SET_PED_RELATIONSHIP_GROUP_HASH, &[if t.role == Role::Hostile { joaat("rel_player_enemy") } else { riot }]);
+            c(SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[1]);
+            c(SET_PED_FLEE_ATTRIBUTES, &[0x7fff_ffff, 0]);
+            c(crate::gd::SET_PED_COMBAT_ATTRIBUTES, &[5, 1]);
+            c(crate::gd::SET_PED_COMBAT_ATTRIBUTES, &[46, 1]);
+            c(SET_PED_COMBAT_ABILITY, &[2]);
+            c(SET_PED_COMBAT_INFO, &[joaat("aggressive")]);
+        }
+        match t.role {
+            Role::Hostile => {
+                c(REGISTER_TARGET, &[me[0], me[1], 1]);
+                c(TASK_COMBAT_PED, &[me[0], me[1], 0, 0, 0xffff_ffff, 0]);
+            }
+            Role::Rioter => {
+                c(crate::gd::TASK_COMBAT_HATED_TARGETS, &[0, 0, f(100.0), 0xffff_ffff, 0, 0, 0, f(-1.0)]);
+            }
+            Role::Armed => {}
+        }
+        c(SET_PED_KEEP_TASK, &[u64::from(t.role != Role::Armed)]);
+        if *ambient {
+            let mut p = h;
+            native(crate::gd::SET_PED_AS_NO_LONGER_NEEDED, &[p.as_mut_ptr() as u64]);
+        }
+    }
 }
 
 static CARS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-static PENDING: Mutex<Option<(u64, [f32; 3], [f32; 2], u64)>> = Mutex::new(None);
-static NEXT_CAR: AtomicU64 = AtomicU64::new(0);
+static NEXT_CAR: Mutex<Option<crate::evtimer::EvTimer>> = Mutex::new(None);
 
 const GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS: u64 = crate::gd::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS;
 const IS_VEHICLE_SEAT_FREE: u64 = crate::gd::IS_VEHICLE_SEAT_FREE;
@@ -558,35 +621,25 @@ fn random_model(g: &Game, air: bool, boat: bool) -> Option<(u32, u8)> {
     None
 }
 
-fn cars_pass(g: &Game, now: u64) {
+fn car_gap(on: bool, s: f32) -> Option<(std::time::Duration, std::time::Duration)> {
+    let s = s.max(0.5);
+    on.then(|| (std::time::Duration::from_secs_f32(s * 0.5), std::time::Duration::from_secs_f32(s * 1.5)))
+}
+
+pub fn chaos_cars_row(on: bool) {
+    if !on {
+        NEXT_CAR.lock().unwrap().iter().for_each(|t| t.cancel());
+        return;
+    }
+    let Some(g) = crate::locate::find_game() else { return };
+    let old = NEXT_CAR.lock().unwrap().take();
+    drop(old);
+    let gap = || car_gap(crate::toggles::is_on(crate::toggles::CHAOS_CARS), CHAOS_GAP.get());
+    *NEXT_CAR.lock().unwrap() = Some(crate::evtimer::EvTimer::start(gap, move || crate::guard("random vehicle", || random_vehicle(&g)), || {}));
+}
+
+fn random_vehicle(g: &Game) {
     use crate::toggles::{CHAOS_AIR, CHAOS_BOATS, CHAOS_CARS, is_on};
-    let pend = PENDING.lock().unwrap().take();
-    if let Some((v, at, dir, made)) = pend {
-        if now < made + 1500 {
-            *PENDING.lock().unwrap() = Some((v, at, dir, made));
-            return;
-        }
-        crate::spawn::vehicle_to_world(g, v, at, dir);
-        let colours = crate::spawn::paint_colours(g);
-        if !colours.is_empty() {
-            crate::spawn::set_paint(g, v, Some(colours[crate::spawn::random() as usize % colours.len()].1));
-        }
-        if crate::spawn::vehicle_model_hash(v).and_then(|h| crate::spawn::model_by_hash(g, h)).and_then(|m| crate::spawn::vehicle_class(g, m)).is_some_and(|c| c == 15 || c == 16) {
-            let base = g.base;
-            crate::spawn::teleport(g, v, [at[0], at[1], at[2] + 60.0]);
-            crate::scriptthread::call(move || {
-                let h = crate::scriptthread::handle_of(base, v);
-                native(crate::gd::SET_VEHICLE_ENGINE_ON, &[h[0], h[1], 1, 1, 0]);
-            });
-        }
-        CARS.lock().unwrap().push(v);
-        crate::spawn::SPAWNED_VEHICLES.lock().unwrap().push(v);
-        return;
-    }
-    if !is_on(CHAOS_CARS) || now < NEXT_CAR.load(Ordering::Relaxed) {
-        return;
-    }
-    NEXT_CAR.store(now + (CHAOS_GAP.get().max(0.5) * 1000.0) as u64, Ordering::Relaxed);
     if paused(g) {
         return;
     }
@@ -601,8 +654,11 @@ fn cars_pass(g: &Game, now: u64) {
     if out.len() >= max {
         let free = crate::scriptthread::call(move || out.into_iter().find(|&v| !occupied(base, v))).flatten();
         let Some(v) = free else { return };
+        let mut cars = CARS.lock().unwrap();
+        let Some(k) = cars.iter().position(|&x| x == v) else { return };
+        cars.remove(k);
+        drop(cars);
         crate::spawn::delete_one(g, v);
-        CARS.lock().unwrap().retain(|&x| x != v);
         crate::spawn::SPAWNED_VEHICLES.lock().unwrap().retain(|&x| x != v);
     }
     let fw = read::<[f32; 2]>(me + crate::gd::PED_FORWARD).unwrap_or([0.0, 1.0]);
@@ -623,13 +679,24 @@ fn cars_pass(g: &Game, now: u64) {
     let bottom = crate::spawn::model_info(g, model).and_then(|mi| read::<f32>(mi + crate::gd::P_4F6F5175)).unwrap_or(-0.5);
     let at = [x, y, z - bottom + 0.05];
     let dir = [-fw[1], fw[0]];
-    match crate::spawn::spawn_vehicle_real(g, model, at, dir) {
-        Some(v) => {
-            *PENDING.lock().unwrap() = Some((v, at, dir, now));
-            outcome(2, CHAOS_CARS, true);
-        }
-        None => outcome(2, CHAOS_CARS, false),
+    let made = crate::spawn::spawn_vehicle_real(g, model, at, dir);
+    outcome(2, CHAOS_CARS, made.is_some());
+    let Some(v) = made else { return };
+    crate::nap(std::time::Duration::from_millis(1500));
+    crate::spawn::vehicle_to_world(g, v, at, dir);
+    let colours = crate::spawn::paint_colours(g);
+    if !colours.is_empty() {
+        crate::spawn::set_paint(g, v, Some(colours[crate::spawn::random() as usize % colours.len()].1));
     }
+    if class == 15 || class == 16 {
+        crate::spawn::teleport(g, v, [at[0], at[1], at[2] + 60.0]);
+        crate::scriptthread::call(move || {
+            let h = crate::scriptthread::handle_of(base, v);
+            native(crate::gd::SET_VEHICLE_ENGINE_ON, &[h[0], h[1], 1, 1, 0]);
+        });
+    }
+    CARS.lock().unwrap().push(v);
+    crate::spawn::SPAWNED_VEHICLES.lock().unwrap().push(v);
 }
 
 pub fn clear_chaos(g: &Game) -> String {
@@ -745,4 +812,16 @@ pub fn ghost() -> String {
         crate::speed::stop();
     }
     ghost_label()
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn random_vehicles_come_around_the_rows_seconds() {
+        let s = std::time::Duration::from_secs_f32;
+        assert_eq!(super::car_gap(true, 4.0), Some((s(2.0), s(6.0))));
+        assert_eq!(super::car_gap(true, 0.0), Some((s(0.25), s(0.75))));
+        assert_eq!(super::car_gap(false, 4.0), None);
+    }
 }

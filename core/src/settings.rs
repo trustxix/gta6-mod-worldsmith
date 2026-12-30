@@ -231,6 +231,7 @@ pub fn reset_all(g: &Game) -> String {
         toggles::set_level(k, 0);
     }
     toggles::set_vignette(0);
+    crate::looks::pick(0);
     (0..toggles::GRAPHICS.len()).for_each(|k| toggles::set_graphics(k, 100));
     toggles::FLY_MPS.put(crate::values::BUILTIN[crate::values::FLY].default);
     if toggles::WEATHER.swap(0, Ordering::Relaxed) != 0 {

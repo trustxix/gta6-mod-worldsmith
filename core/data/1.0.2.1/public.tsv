@@ -24,6 +24,7 @@ addr	APPEARANCE	0x50a16e0	Kerosene research/wardrobe/NOTES.md
 addr	CAMERA	0xa02cf40	Modmee source/src/creator.inc
 addr	CAM_SETTINGS	0x5073c20	Kerosene research/larp/NOTES.md
 addr	CLEAR_WANTED	0x3eb8530	VISE docs/re-deep/ecs-components-1.0.2.1.json
+addr	CLOCK_PAUSED	0x92e0031	VISE docs/re-deep/weather-time-water-1.0.2.1.json
 addr	CLOCK_SET_TIME	0x1ab9b20	VISE docs/re-deep/weather-time-water-1.0.2.1.json
 addr	COMPONENT_INSTALL_DEF	0x3d1e560	Kerosene CHANGELOG.md
 addr	COMPONENT_SLOT_ID	0x19da0	VISE docs/re-deep/vehicle-paints-cosmetics-1.0.2.1.md
@@ -258,6 +259,7 @@ hash	DECOR_EXIST_ON	0xcb9b2320262e3240	VISE profiles/natives.1.0.2.1.json
 hash	DECOR_GET_INT	0x889d0264bb249d8d	VISE profiles/natives.1.0.2.1.json
 hash	DECOR_SET_INT	0xad59f6f01770b280	VISE profiles/natives.1.0.2.1.json
 hash	DELETE_INCIDENT	0x9551f511a302f0f2	VISE profiles/natives.1.0.2.1.json
+hash	DELETE_OBJECT	0x78dd3d9c6ce6ebd9	VISE profiles/natives.1.0.2.1.json
 hash	DELETE_PED	0x066c9a3a33f10ebf	VISE profiles/natives.1.0.2.1.json
 hash	DELETE_VEHICLE	0x73b58f071df56f62	VISE profiles/natives.1.0.2.1.json
 hash	DESTROY_CAM	0x2802aebab1981f49	VISE profiles/natives.1.0.2.1.json
@@ -269,7 +271,7 @@ hash	DOORS_LOCKED	0xf8a2aa2669087595	VISE profiles/natives.1.0.2.1.json
 hash	ENABLE_WEAPON_SELECTION	0xf3ec1be581569450	VISE profiles/natives.1.0.2.1.json
 hash	FETCH_COLLECTION	0x7cb2c44217ad78a0	VISE profiles/natives.1.0.2.1.json
 hash	FLOW_FLAG	0xd0d3fdb70a5fee95	VISE profiles/natives.1.0.2.1.json
-hash	FORCE_LIGHTNING_FLASH	0xaef05f7fc9624a4d	VISE profiles/natives.1.0.2.1.json
+hash	FORCE_LIGHTNING_STRIKE_AT_COORDS	0x2e86a683986bcac8	VISE profiles/natives.1.0.2.1.json
 hash	FORCE_VIEW_FLAG	0x1e41d470fa1c2965	VISE profiles/natives.1.0.2.1.json
 hash	FREEZE_ENTITY_POSITION	0x294e68ab82610485	VISE profiles/natives.1.0.2.1.json
 hash	FREEZE_WAITING_ON_COLLISION	0x09fd360b8bf34b0c	VISE profiles/natives.1.0.2.1.json
@@ -375,6 +377,8 @@ hash	IS_ENTITY_DEAD	0x18afb44582a4e077	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_DEAD_OR_DYING	0x7736afc7cce82124	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_RAGDOLL	0xa7e3a4aab81b1688	openrage script names handlers.tsv
 hash	IS_PED_FLEEING	0xc7e07b7d44331ff4	VISE profiles/natives.1.0.2.1.json
+hash	IS_ENTITY_ON_SCREEN	0x272487e09ec3ea2a	VISE profiles/natives.1.0.2.1.json
+hash	IS_ENTITY_OCCLUDED	0x7b9ba9dbebfe7717	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_HUMAN	0x566d8862467ff9e2	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_IN_ANY_VEHICLE	0xe2da35f466854298	VISE profiles/natives.1.0.2.1.json
 hash	IS_PED_IN_COMBAT	0x9959d871b7a60e03	VISE profiles/natives.1.0.2.1.json
@@ -756,3 +760,9 @@ hash	GET_ENTITY_VELOCITY	0x27306b56b7fa2d4e	VISE profiles/natives.1.0.2.1.json
 hash	TASK_START_SCENARIO_AT_POSITION	0xcb50c32eb2e09e03	VISE profiles/natives.1.0.2.1.json
 hash	SHOOT_SINGLE_BULLET_BETWEEN_COORDS	0x389f90d37989ab34	VISE profiles/natives.1.0.2.1.json
 hash	GET_WORLD_POSITION_OF_ENTITY_BONE	0xcb97e35a7d305af1	VISE profiles/natives.1.0.2.1.json
+hash	ATTACH_ENTITY_TO_ENTITY	0x54f86920946442c7	VISE profiles/natives.1.0.2.1.json
+hash	DETACH_ENTITY	0x4071352c9b321629	VISE profiles/natives.1.0.2.1.json
+hash	_REQUEST_RAGDOLL_FOR_PED	0x54b629567f80cd9a	VISE profiles/natives.1.0.2.1.json
+hash	PLACE_ENTITY_ON_GROUND_PROPERLY	0x6188d2d66a786ec4	VISE profiles/natives.1.0.2.1.json
+hash	SET_ENTITY_CAN_BE_DAMAGED	0x46f179e0f2f92add	VISE profiles/natives.1.0.2.1.json
+hash	_GET_ENTITY_CAN_BE_DAMAGED	0x0d0ffa028a20618c	VISE profiles/natives.1.0.2.1.json

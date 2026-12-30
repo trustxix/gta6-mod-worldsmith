@@ -143,7 +143,7 @@ pub fn count() -> usize {
 pub fn delete_last() -> String {
     match STATE.lock().unwrap().spawned.pop() {
         Some(o) => {
-            crate::spawn::release(o);
+            delete(vec![o]);
             log!("props: deleted {o:#x}");
             crate::lang::tr("Deleted the last prop").into()
         }
@@ -156,16 +156,21 @@ pub fn delete_all() -> String {
     if all.is_empty() {
         return crate::lang::tr("No prop of yours is out").into();
     }
-    for &o in &all {
-        crate::spawn::release(o);
+    let n = all.len();
+    delete(all);
+    log!("props: deleted {n} props");
+    crate::lang::tr("Deleted {n} props of yours").replacen("{n}", &n.to_string(), 1)
+}
+
+fn delete(objs: Vec<u64>) {
+    if let Some(g) = crate::locate::find_game() {
+        crate::spawn::delete_props(g.base, objs);
     }
-    log!("props: deleted {} props", all.len());
-    crate::lang::tr("Deleted {n} props of yours").replacen("{n}", &all.len().to_string(), 1)
 }
 
 pub fn remove_last() {
     if let Some(o) = STATE.lock().unwrap().spawned.pop() {
-        crate::spawn::release(o);
+        delete(vec![o]);
         log!("props: removed {o:#x}");
     }
 }

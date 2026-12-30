@@ -19,7 +19,6 @@ const RESET_MS_PER_GAME_MINUTE: u64 = crate::gd::RESET_MS_PER_GAME_MINUTE;
 const SET_RAIN: u64 = crate::gd::SET_RAIN;
 const RAIN_NONE: f32 = -0.01;
 const SET_WIND_SPEED: u64 = crate::gd::SET_WIND_SPEED;
-const FORCE_LIGHTNING_FLASH: u64 = crate::gd::FORCE_LIGHTNING_FLASH;
 pub const GAME_HOUR_S: f32 = 300.0;
 
 static CLOCK: AtomicU32 = AtomicU32::new(12 << 8);
@@ -186,10 +185,19 @@ pub fn date_label(old: bool) -> String {
 }
 
 pub fn lightning() -> String {
-    match call(|| native(FORCE_LIGHTNING_FLASH, &[])).flatten() {
+    let r = call(|| {
+        let (at, rot) = (native(crate::gd::GET_GAMEPLAY_CAM_COORD, &[])?, native(crate::gd::GET_GAMEPLAY_CAM_ROT, &[2])?);
+        let to = crate::scriptthread::v3(ahead(crate::scriptthread::to_v3(&at), crate::scriptthread::to_v3(&rot)[2]));
+        native(crate::gd::FORCE_LIGHTNING_STRIKE_AT_COORDS, &to)
+    });
+    match r.flatten() {
         Some(_) => tr("Lightning flash").into(),
         None => tr("the game is not ready").into(),
     }
+}
+
+fn ahead(p: [f32; 3], yaw: f32) -> [f32; 3] {
+    [p[0] - yaw.sin() * 600.0, p[1] + yaw.cos() * 600.0, p[2] + 80.0]
 }
 
 pub fn reset(g: &Game) {
@@ -216,6 +224,14 @@ pub fn from_settings(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bolt_ahead_of_the_camera() {
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01);
+        assert!(near(ahead([10.0, 20.0, 5.0], 0.0), [10.0, 620.0, 85.0]), "north");
+        assert!(near(ahead([10.0, 20.0, 5.0], std::f32::consts::FRAC_PI_2), [-590.0, 20.0, 85.0]), "west");
+    }
+
     #[test]
     fn dates() {
         assert_eq!(days_in(2, 2024), 29);

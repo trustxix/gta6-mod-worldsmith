@@ -271,13 +271,30 @@ pub static PHYS_MODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 const OUTDOORS: u32 = 0xfffc_ffff;
 
 pub fn release(obj: u64) {
-    let Some((fresh, model)) = with_records(|v| v.iter().rev().find(|r| r.obj == obj).filter(|r| !r.released).map(|r| (r.fresh, r.model))) else { return };
+    give_back(obj);
+}
+
+fn give_back(obj: u64) -> bool {
+    let Some((fresh, model)) = with_records(|v| v.iter().rev().find(|r| r.obj == obj).filter(|r| !r.released).map(|r| (r.fresh, r.model))) else { return false };
     if model_of(obj) != Some(model) {
-        return;
+        return false;
     }
     unsafe { *((obj + crate::gd::P_1E7F1CC1) as *mut u32) = fresh };
     with_records(|v| if let Some(r) = v.iter_mut().rev().find(|r| r.obj == obj) { r.released = true });
     note(&format!("{obj:#x} released"));
+    true
+}
+
+pub fn delete_props(base: u64, objs: Vec<u64>) {
+    crate::scriptthread::call(move || {
+        for o in objs.into_iter().filter(|&o| give_back(o)) {
+            let mut h = crate::scriptthread::handle_of(base, o);
+            if h[0] != 0 {
+                crate::scriptthread::native(crate::gd::SET_ENTITY_AS_MISSION_ENTITY, &[h[0], h[1], 0, 1]);
+                crate::scriptthread::native(crate::gd::DELETE_OBJECT, &[h.as_mut_ptr() as u64]);
+            }
+        }
+    });
 }
 
 pub fn release_all() {

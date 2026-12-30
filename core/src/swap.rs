@@ -76,10 +76,36 @@ pub(crate) fn story_character(p: [u64; 2]) -> bool {
     native(GET_PERSCHAR_INDEX_FROM_PED_INDEX, &p).filter(|r| r[0] != 0).and_then(|i| native(GET_PERSCHAR_INFO_HASH, &[i[0], i[1]])).is_some_and(|r| r[0] as u32 != 0)
 }
 
+pub(crate) fn free_spot(me: [u64; 2], dist: f32, skip: [u64; 2]) -> Option<[f32; 3]> {
+    let at = |x: f32, y: f32| {
+        let l = crate::scriptthread::v3([x, y, 0.0]);
+        native(GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS, &[me[0], me[1], l[0], l[1]]).map(|w| [f32::from_bits(w[0] as u32), f32::from_bits((w[0] >> 32) as u32), f32::from_bits(w[1] as u32)])
+    };
+    let hit = |from, to| crate::weapons::probe_from(me, from, to).filter(|h| h.1 != skip).map(|h| h.0);
+    let c = at(0.0, 0.0)?;
+    let floor = hit(c, [c[0], c[1], c[2] - 300.0]).map_or(c[2] - 1.0, |h| h[2]);
+    let (v, mut wh) = (crate::scriptthread::v3(c), 0f32);
+    let water = native(crate::gd::GET_WATER_HEIGHT, &[v[0], v[1], &raw mut wh as u64]).is_some_and(|r| r[0] & 0xff != 0) && wh > floor;
+    let feet = if water { wh } else { floor };
+    for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (0.7, -0.7), (-0.7, -0.7), (0.7, 0.7), (-0.7, 0.7)] {
+        let (Some(w), Some(past)) = (at(x * dist, y * dist), at(x * (dist + 0.8), y * (dist + 0.8))) else { continue };
+        let mid = feet + 0.9;
+        if hit([c[0], c[1], mid], [past[0], past[1], mid]).is_some() {
+            continue;
+        }
+        if water {
+            return Some([w[0], w[1], feet]);
+        }
+        if let Some(h) = hit([w[0], w[1], mid], [w[0], w[1], feet - 1.0]) {
+            return Some([w[0], w[1], h[2]]);
+        }
+    }
+    Some([c[0], c[1], feet])
+}
+
 fn become_ped(me: [u64; 2], p: [u64; 2], moves: bool) -> bool {
     let style = if moves && yes(IS_PED_HUMAN, &p) { native(crate::gd::_GET_PED_BRAWLING_STYLE, &me).map_or(0, |r| r[0] as u32) } else { 0 };
-    let side = crate::scriptthread::v3([1.5, 0.0, 0.0]);
-    if let Some(w) = native(GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS, &[me[0], me[1], side[0], side[1]]) {
+    if let Some(w) = free_spot(me, 1.5, p).map(crate::scriptthread::v3) {
         native(SET_ENTITY_COORDS, &[p[0], p[1], w[0], w[1], 0, 1, 1, 0, u64::from((-1.0f32).to_bits())]);
     }
     let player = native(GET_PLAYER_INDEX, &[]).map_or(0, |r| r[0]);
@@ -224,6 +250,10 @@ const BITE: u64 = 40;
 const BITE_REACH: f32 = 2.0;
 const BITE_FIND: f32 = 5.0;
 
+fn bite_wait(d: f32) -> f32 {
+    0.3 + (d.min(BITE_FIND) - BITE_REACH).max(0.0) / 5.0
+}
+
 pub fn animal(g: &Game, what: AnimalAct) -> String {
     if !not_human() {
         return tr("Only while you play an animal").into();
@@ -236,10 +266,10 @@ pub fn animal(g: &Game, what: AnimalAct) -> String {
         .filter_map(|e| crate::game::world_position(e).map(|q| ((q[0] - at[0]).hypot(q[1] - at[1]), e)))
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let base = g.base;
+    let (base, own) = (g.base, own_body());
     let pick = move || {
         let me = native(PLAYER_PED_ID, &[]).map(|r| [r[0], r[1]])?;
-        let t = near.iter().map(|&(_, e)| (e, crate::scriptthread::handle_of(base, e))).find(|&(_, p)| p[1] != 0 && p != me && yes(DOES_ENTITY_EXIST, &p) && !yes(IS_PED_DEAD_OR_DYING, &[p[0], p[1], 1]));
+        let t = near.iter().map(|&(_, e)| (e, crate::scriptthread::handle_of(base, e))).find(|&(_, p)| p[1] != 0 && p != me && Some(p) != own && yes(DOES_ENTITY_EXIST, &p) && !yes(IS_PED_DEAD_OR_DYING, &[p[0], p[1], 1]));
         Some((me, t))
     };
     let Some((me, target)) = crate::scriptthread::call(pick).flatten() else { return "script thread not ready".into() };
@@ -261,14 +291,8 @@ pub fn animal(g: &Game, what: AnimalAct) -> String {
                 (Some(a), Some(b)) => (a[0] - b[0]).hypot(a[1] - b[1]),
                 _ => f32::MAX,
             };
-            let mut d = f32::MAX;
-            for _ in 0..20 {
-                crate::nap(std::time::Duration::from_millis(100));
-                d = gap();
-                if d <= BITE_REACH + 0.5 {
-                    break;
-                }
-            }
+            crate::nap(std::time::Duration::from_secs_f32(bite_wait(gap())));
+            let d = gap();
             if d > BITE_REACH + 0.5 {
                 crate::log!("swap: bite missed: {d:.1} m away after the charge");
                 return tr("Missed: get closer").into();
@@ -300,12 +324,8 @@ pub fn animal_jump(g: &Game) -> String {
         Some(me)
     })
     .flatten() else { return "script thread not ready".into() };
-    let rise = (0..8)
-        .filter_map(|_| {
-            crate::nap(std::time::Duration::from_millis(100));
-            crate::game::world_position(me_e).map(|p| p[2] - at[2])
-        })
-        .fold(0.0f32, f32::max);
+    crate::nap(std::time::Duration::from_millis(400));
+    let rise = crate::game::world_position(me_e).map_or(0.0, |p| p[2] - at[2]);
     if rise > 0.1 {
         return tr("Animal: jump").into();
     }
@@ -331,6 +351,9 @@ pub fn fly_label() -> String {
     if FLYING.load(std::sync::atomic::Ordering::Relaxed) { tr("Animal: land").into() } else { tr("Animal: fly").into() }
 }
 
+const LAND_SPEED: f32 = 1.0;
+const LAND_GLIDE: f32 = 4.0;
+
 pub fn animal_fly(g: &Game) -> String {
     if !not_human() || !bird(g) {
         return tr("Only while you play a bird").into();
@@ -339,9 +362,11 @@ pub fn animal_fly(g: &Game) -> String {
         let Ok(me_e) = crate::game::player_ped(g) else { return tr("No character is played").into() };
         let Some(at) = crate::game::world_position(me_e) else { return tr("No character is played").into() };
         let fw = crate::mem::read::<[f32; 2]>(me_e + crate::gd::ENTITY_FORWARD).unwrap_or([0.0, 1.0]);
-        let (x, y) = (at[0] + fw[0] * 10.0, at[1] + fw[1] * 10.0);
+        let high = at[2] - crate::travel::ground(at[0], at[1]).unwrap_or(at[2]);
+        let ahead = (high * LAND_GLIDE).clamp(10.0, 150.0);
+        let (x, y) = (at[0] + fw[0] * ahead, at[1] + fw[1] * ahead);
         let z = crate::travel::ground(x, y).unwrap_or(at[2]);
-        fly_to([x, y, z]);
+        land_at([x, y, z]);
         return tr("Animal: land").into();
     }
     *FLY_GAME.lock().unwrap() = Some((*g, std::time::Instant::now()));
@@ -349,9 +374,9 @@ pub fn animal_fly(g: &Game) -> String {
     tr("Flying: turn the camera to steer").into()
 }
 
-fn fly_to(to: [f32; 3]) {
+fn land_at(to: [f32; 3]) {
     let v = crate::scriptthread::v3(to);
-    crate::scriptthread::call(move || native(PLAYER_PED_ID, &[]).map(|me| native(crate::gd::TASK_FLY_TO_COORD, &[me[0], me[1], u64::from(FLY_SPEED.to_bits()), v[0], v[1], 0, 0])));
+    crate::scriptthread::call(move || native(PLAYER_PED_ID, &[]).map(|me| native(crate::gd::TASK_FLY_TO_COORD, &[me[0], me[1], u64::from(LAND_SPEED.to_bits()), v[0], v[1], 1, 0])));
 }
 
 pub fn fly_frame() {

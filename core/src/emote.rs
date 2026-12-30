@@ -42,21 +42,78 @@ pub fn group_of(scenario: u64) -> Option<usize> {
     all().iter().find(|r| u64::from(r.1) == scenario).map(|r| r.0)
 }
 
-fn who(g: &Game, nearby: bool) -> Result<[u64; 2], String> {
-    match crate::outfit::target(g, !nearby) {
-        Some((_, h, me)) if me != nearby => Ok(h),
-        Some(_) => Err(tr("Nobody close enough").into()),
-        None => Err(tr("No character is played").into()),
+const NEARBY: f32 = 15.0;
+
+fn who(g: &Game, nearby: bool, stop: bool) -> Result<[u64; 2], String> {
+    let me = crate::game::player_ped(g).map_err(|_| tr("No character is played"))?;
+    let base = g.base;
+    if !nearby {
+        return crate::scriptthread::call(|| native(crate::scriptthread::PLAYER_PED_ID, &[])).flatten().map(|r| [r[0], r[1]]).ok_or(tr("No character is played").into());
     }
+    let p = crate::game::world_position(me).ok_or(tr("No character is played"))?;
+    let mut near: Vec<(f32, u64)> = crate::people::peds_near(g, me, p, NEARBY).into_iter().filter_map(|e| crate::game::world_position(e).map(|q| ((q[0] - p[0]).hypot(q[1] - p[1]), e))).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    crate::scriptthread::call(move || {
+        let live: Vec<[u64; 2]> = near
+            .into_iter()
+            .map(|(_, e)| crate::scriptthread::handle_of(base, e))
+            .filter(|h| {
+                let yes = |id: u64, rest: &[u64]| native(id, &[&h[..], rest].concat()).is_some_and(|r| r[0] & 0xff != 0);
+                h[0] != 0 && yes(crate::gd::DOES_ENTITY_EXIST, &[]) && !yes(crate::gd::IS_PED_DEAD_OR_DYING, &[1]) && yes(crate::gd::IS_PED_HUMAN, &[]) && !yes(crate::gd::IS_PED_IN_ANY_VEHICLE, &[0])
+            })
+            .collect();
+        let seen = |h: &[u64; 2]| native(crate::gd::IS_ENTITY_ON_SCREEN, h).is_some_and(|r| r[0] & 0xff != 0) && native(crate::gd::IS_ENTITY_OCCLUDED, h).is_some_and(|r| r[0] & 0xff == 0);
+        live.iter().find(|h| stop && ours(h)).or_else(|| live.iter().find(|h| seen(h))).or(live.first()).copied()
+    })
+    .flatten()
+    .ok_or(tr("Nobody close enough").into())
+}
+
+fn ours(_: &[u64; 2]) -> bool {
+    false
+}
+
+fn in_full<T>(h: [u64; 2], keep: bool, f: impl FnOnce() -> T) -> T {
+    let ambient = !native(crate::gd::IS_ENTITY_A_MISSION_ENTITY, &h).is_some_and(|r| r[0] & 0xff != 0) && !native(crate::gd::IS_PED_A_PLAYER, &h).is_some_and(|r| r[0] & 0xff != 0);
+    if ambient {
+        native(crate::gd::SET_ENTITY_AS_MISSION_ENTITY, &[h[0], h[1], 0, 1]);
+    }
+    let r = f();
+    if ambient {
+        if keep {
+            native(crate::gd::SET_PED_KEEP_TASK, &[h[0], h[1], 1]);
+        }
+        let mut e = h;
+        native(crate::gd::SET_PED_AS_NO_LONGER_NEEDED, &[e.as_mut_ptr() as u64]);
+    }
+    r
+}
+
+fn begin(h: [u64; 2], scenario: u64) -> bool {
+    in_full(h, true, || native(TASK_START_SCENARIO_IN_PLACE_HASH, &[h[0], h[1], scenario, 0, 1, 0, u64::from((-1.0f32).to_bits()), 0]).is_some())
+}
+
+fn end(h: [u64; 2]) {
+    in_full(h, false, || {
+        if ours(&h) || native(crate::gd::IS_PED_USING_ANY_SCENARIO, &[h[0], h[1], 0]).is_some_and(|r| r[0] & 0xff != 0) {
+            native(SET_PED_SHOULD_PLAY_NORMAL_SCENARIO_EXIT, &[h[0], h[1]]);
+        }
+        native(CLEAR_PED_TASKS, &[h[0], h[1], 1, 0]);
+    });
 }
 
 pub fn start(g: &Game, scenario: u64, nearby: bool) -> String {
-    let h = match who(g, nearby) {
+    let h = match who(g, nearby, false) {
         Ok(h) => h,
         Err(e) => return e,
     };
     let label = all().iter().find(|r| u64::from(r.1) == scenario).map_or(String::new(), |r| r.2.clone());
-    let ok = crate::scriptthread::call(move || native(TASK_START_SCENARIO_IN_PLACE_HASH, &[h[0], h[1], scenario, 0, 1, 0, u64::from((-1.0f32).to_bits()), 0]).is_some());
+    let ok = crate::scriptthread::call(move || {
+        if !native(crate::gd::IS_PED_IN_ANY_VEHICLE, &[h[0], h[1], 0]).is_some_and(|r| r[0] & 0xff != 0) {
+            native(crate::gd::CLEAR_PED_TASKS_IMMEDIATELY, &[h[0], h[1], 1, 0]);
+        }
+        begin(h, scenario)
+    });
     if ok != Some(true) {
         return tr("the game refused it").into();
     }
@@ -101,13 +158,10 @@ pub fn sit_there(g: &Game) -> String {
 }
 
 pub fn stop(g: &Game, nearby: bool) -> String {
-    let h = match who(g, nearby) {
+    let h = match who(g, nearby, true) {
         Ok(h) => h,
         Err(e) => return e,
     };
-    crate::scriptthread::call(move || {
-        native(SET_PED_SHOULD_PLAY_NORMAL_SCENARIO_EXIT, &[h[0], h[1]]);
-        native(CLEAR_PED_TASKS, &[h[0], h[1], 1, 0]);
-    });
+    crate::scriptthread::call(move || end(h));
     tr("Stopped").into()
 }

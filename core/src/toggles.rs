@@ -83,8 +83,8 @@ const RAGDOLL: usize = 1;
 const FALL: usize = 2;
 const FOCUS: usize = 3;
 const PROOFS: usize = 4;
-const GHOST: usize = 5;
-const TRAFFIC: usize = 6;
+pub(crate) const GHOST: usize = 5;
+pub(crate) const TRAFFIC: usize = 6;
 const NITROUS: usize = 7;
 pub const POWER: usize = 8;
 pub const WANTED: usize = 9;
@@ -146,40 +146,19 @@ pub const ESP_ARROWS: usize = 64;
 pub const SEATBELT: usize = 65;
 const NO_WINDSCREEN_EXIT: u64 = 6;
 pub const NIGHT_VISION: usize = 66;
-const EQUIPMENT_NIGHT_VISION: u64 = 0x8655_eac1;
+pub fn night_vision_lost() {
+    ON.fetch_and(!(1 << NIGHT_VISION), Ordering::Relaxed);
+}
 pub const KEEP_CLEAR: usize = 67;
 pub const BLACKOUT: usize = 68;
 pub const KEEP_WEAPON: usize = 69;
 const BLACKOUT_VARS: [(u32, f32); 6] = [(0x11e, 0.0), (0x126, 0.0), (0x11c, 0.0), (0x149, 0.0), (0x279, 100_000.0), (0x27a, 0.0)];
-pub const LOOKS: [(&str, u32); 15] = [
-    ("Game", 0),
-    ("Black and white", 0x35e3_b679),
-    ("Old film", 0x00ab_9944),
-    ("Film noir", 0x3975_0ada),
-    ("Vivid", 0x654f_85d1),
-    ("Flashback", 0xdc7b_d633),
-    ("Party", 0x4de3_5220),
-    ("Drug trip", 0xd554_bce7),
-    ("Hell trip", 0x41fe_5d25),
-    ("Scuba mask", 0xd447_9d4c),
-    ("High contrast", 0x4f59_e1c7),
-    ("Binoculars", 0xbc20_db97),
-    ("Security camera", 0x5010_ebce),
-    ("Drone camera", 0xdcc2_cd8f),
-    ("Busted", 0xb10b_8920),
-];
-pub static LOOK: AtomicU32 = AtomicU32::new(0);
-static LOOK_ON: AtomicU64 = AtomicU64::new(0);
-static LOOK_INDEX: AtomicU64 = AtomicU64::new(u64::MAX);
-static LOOK_NEXT: AtomicU64 = AtomicU64::new(0);
-static NV_INDEX: AtomicU64 = AtomicU64::new(u64::MAX);
 static HIDDEN_CAR: std::sync::Mutex<Option<[u64; 2]>> = std::sync::Mutex::new(None);
 pub const FIRST_ROWED: usize = NEVER_DROWN;
 const DROWNS_IN_WATER: u64 = 211;
 const DAMAGE_TYPES: u64 = 19;
 pub static DEV_OFF: AtomicU32 = AtomicU32::new(0);
 pub const DEV_SPEEDO: u32 = 1;
-pub const DEV_ALPHA: u32 = 2;
 pub const DEV_TRAFFIC: u32 = 4;
 pub const DEV_CAM: u32 = 8;
 pub const DEV_HUD: u32 = 16;
@@ -295,7 +274,7 @@ const SET_WEATHER_TYPE_FROZEN: u64 = crate::gd::SET_WEATHER_TYPE_FROZEN;
 const CLEAR_WEATHER_TYPE_PERSIST: u64 = crate::gd::CLEAR_WEATHER_TYPE_PERSIST;
 const CLEAR_OVERRIDE_WEATHER: u64 = crate::gd::CLEAR_OVERRIDE_WEATHER;
 const GET_RAIN_LEVEL: u64 = crate::gd::GET_RAIN_LEVEL;
-pub const WEATHERS: [(&str, &str); 20] = [
+pub const WEATHERS: &[(&str, &str)] = &[
     ("Game", ""),
     ("Sunny", "am_sunny"),
     ("Clear", "am_clear"),
@@ -307,19 +286,12 @@ pub const WEATHERS: [(&str, &str); 20] = [
     ("Drizzle", "am_drizzle"),
     ("Light rain", "am_rain"),
     ("Rain", "am_heavyrain"),
-    ("Hail", "am_hail"),
     ("Thunder", "am_thunder"),
     ("Storm", "thunderstorm"),
     ("Hurricane", "am_hurricane"),
     ("Sandstorm", "sandstorm"),
-    ("Sleet", "sleet"),
-    ("Light snow", "snowlight"),
-    ("Snow", "snow"),
-    ("Blizzard", "blizzard"),
 ];
 pub static WEATHER: AtomicU32 = AtomicU32::new(0);
-static WEATHER_SEEN: AtomicU32 = AtomicU32::new(0);
-static NEXT_WEATHER_CHECK: AtomicU64 = AtomicU64::new(0);
 const WEATHER_NOW: u64 = crate::gd::WEATHER_NOW;
 pub const LEVELS: [f32; 4] = [1.0, 0.5, 0.25, 0.0];
 pub static LEVEL: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
@@ -339,6 +311,9 @@ pub const FLIP: u32 = 1;
 pub const BOOST: u32 = 2;
 pub const REFUEL: u32 = 4;
 pub const FILTHY: u32 = 8;
+const CLOCK: u32 = 128;
+const AGAIN: u32 = 64;
+const HELD_BY_ONE_CALL: u128 = 1 << BLACKOUT | 1 << FREEZE | 1 << SEE_THROUGH | 1 << INVISIBLE_CAR | 1 << NIGHT_VISION;
 static ONCE: AtomicU32 = AtomicU32::new(0);
 
 pub fn keep_weapon(ped: [u64; 2], on: bool) {
@@ -395,7 +370,15 @@ static ON: Bits = Bits::new(0);
 static DONE: Bits = Bits::new(1 << EXPLOSIVE | 1 << FIRE_AMMO);
 static NEXT_SLOW: AtomicU64 = AtomicU64::new(0);
 
+fn clock_stands() -> Option<bool> {
+    let base = crate::scriptthread::game_base();
+    (base != 0).then(|| crate::mem::read::<u8>(base + crate::gd::CLOCK_PAUSED)).flatten().map(|b| b != 0)
+}
+
 pub fn is_on(i: usize) -> bool {
+    if i == FREEZE && let Some(on) = clock_stands() {
+        return on;
+    }
     i < NAMES.len() && ON.load(Ordering::Relaxed) >> i & 1 == 1
 }
 
@@ -403,54 +386,23 @@ pub fn toggle(i: usize) -> bool {
     if i >= NAMES.len() {
         return false;
     }
+    if i == FREEZE {
+        let on = !is_on(FREEZE);
+        if on { ON.fetch_or(1 << FREEZE, Ordering::Relaxed) } else { ON.fetch_and(!(1 << FREEZE), Ordering::Relaxed) };
+        once(CLOCK);
+        return on;
+    }
     let on = ON.fetch_xor(1 << i, Ordering::Relaxed) >> i & 1 == 0;
     if i == BLACKOUT {
         sync_picture_bit();
     }
+    if matches!(i, RIOT | ANYONE_DIES | HOSTILE | CHAOS_WEAPONS) {
+        crate::world::people_row();
+    }
+    if i == CHAOS_CARS {
+        crate::world::chaos_cars_row(on);
+    }
     on
-}
-
-pub fn step_look(fwd: bool) -> String {
-    let n = LOOKS.len() as u32;
-    let k = (LOOK.load(Ordering::Relaxed) + if fwd { 1 } else { n - 1 }) % n;
-    LOOK.store(k, Ordering::Relaxed);
-    look_label()
-}
-
-pub fn look_label() -> String {
-    format!("{}: {}", tr("Screen look"), tr(LOOKS[LOOK.load(Ordering::Relaxed) as usize % LOOKS.len()].0))
-}
-
-fn clear_ours(ours: u64) {
-    if native(crate::gd::GET_TIMECYCLE_MODIFIER_INDEX, &[]).is_some_and(|r| u64::from(r[0] as u32) == ours) {
-        native(crate::gd::CLEAR_TIMECYCLE_MODIFIER, &[]);
-    }
-}
-
-fn looks() {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let slow = now >= LOOK_NEXT.load(Ordering::Relaxed);
-    if slow {
-        LOOK_NEXT.store(now + 1000, Ordering::Relaxed);
-    }
-    let pick = LOOK.load(Ordering::Relaxed) as u64 % LOOKS.len() as u64;
-    let changed = LOOK_ON.swap(pick, Ordering::Relaxed) != pick;
-    if changed {
-        clear_ours(LOOK_INDEX.swap(u64::MAX, Ordering::Relaxed));
-    }
-    if pick == 0 || !(changed || slow) {
-        return;
-    }
-    if changed || native(crate::gd::GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(-1, |r| r[0] as u32 as i32) < 0 {
-        native(crate::gd::SET_TIMECYCLE_MODIFIER, &[u64::from(LOOKS[pick as usize].1)]);
-        let ours = native(crate::gd::GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(u64::MAX, |r| u64::from(r[0] as u32));
-        LOOK_INDEX.store(ours, Ordering::Relaxed);
-    }
-}
-
-fn looks_off() {
-    LOOK_ON.store(0, Ordering::Relaxed);
-    clear_ours(LOOK_INDEX.swap(u64::MAX, Ordering::Relaxed));
 }
 
 fn f(x: f32) -> u64 {
@@ -472,10 +424,15 @@ fn lights_on() {
     native(crate::gd::DISABLE_VEHICLE_DISTANTLIGHTS, &[0]);
 }
 
-fn nv_off() {
-    let ours = NV_INDEX.swap(u64::MAX, Ordering::Relaxed);
-    if native(crate::gd::GET_TIMECYCLE_MODIFIER_INDEX, &[]).is_some_and(|r| u64::from(r[0] as u32) == ours) {
-        native(crate::gd::CLEAR_TIMECYCLE_MODIFIER, &[]);
+static FADED: std::sync::Mutex<Option<[u64; 2]>> = std::sync::Mutex::new(None);
+
+fn see_through(ped: Option<[u64; 2]>) {
+    let was = std::mem::replace(&mut *FADED.lock().unwrap(), ped);
+    if let Some(old) = was.filter(|&o| Some(o) != ped) && native(crate::gd::DOES_ENTITY_EXIST, &old).is_some_and(|r| r[0] & 0xff != 0) {
+        ent(RESET_ENTITY_ALPHA, old, &[]);
+    }
+    if let Some(p) = ped {
+        ent(SET_ENTITY_ALPHA, p, &[SEE_THROUGH_ALPHA, 0]);
     }
 }
 
@@ -525,7 +482,7 @@ struct Ctx {
     proofs: u64,
 }
 
-fn level(k: usize) -> f32 {
+pub(crate) fn level(k: usize) -> f32 {
     LEVELS[LEVEL[k].load(Ordering::Relaxed) as usize % LEVELS.len()]
 }
 
@@ -557,67 +514,54 @@ fn clear_sky() {
 }
 
 pub fn next_weather() -> String {
-    let i = (WEATHER.load(Ordering::Relaxed) as usize + 1) % WEATHERS.len();
-    WEATHER.store(i as u32, Ordering::Relaxed);
-    set_weather(i)
+    set_weather((weather_at() + 1) % WEATHERS.len())
 }
 
 pub fn prev_weather() -> String {
-    let n = WEATHERS.len();
-    let i = (WEATHER.load(Ordering::Relaxed) as usize + n - 1) % n;
-    WEATHER.store(i as u32, Ordering::Relaxed);
-    set_weather(i)
+    set_weather((weather_at() + WEATHERS.len() - 1) % WEATHERS.len())
 }
 
-fn weather_now() -> u32 {
-    native(WEATHER_NOW, &[]).map_or(0, |r| r[0] as u32)
+pub fn weather_at() -> usize {
+    let i = WEATHER.load(Ordering::Relaxed) as usize % WEATHERS.len();
+    i
 }
 
-fn force_weather(ty: &str) -> u32 {
+fn put_weather(ty: &str) -> bool {
+    let now = || native(WEATHER_NOW, &[]).map_or(0, |r| r[0] as u32);
+    let before = now();
     native(SET_WEATHER_TYPE, &[u64::from(crate::garage::joaat(ty)), 1, 1, 0, f(0.0), 0, 1]);
     native(SET_WEATHER_TYPE_FROZEN, &[1]);
-    weather_now()
+    let after = now();
+    after == crate::garage::joaat(ty) || (after != before && after != 0)
 }
 
 pub fn set_weather(i: usize) -> String {
-    let (name, ty) = WEATHERS[i % WEATHERS.len()];
+    let i = i % WEATHERS.len();
+    let (name, ty) = WEATHERS[i];
     if !ty.is_empty() {
         ON.fetch_and(!(1 << NO_RAIN), Ordering::Relaxed);
     }
-    WEATHER_SEEN.store(0, Ordering::Relaxed);
+    WEATHER.store(i as u32, Ordering::Relaxed);
     crate::scriptthread::call(move || {
         if ty.is_empty() {
             native(SET_WEATHER_TYPE_FROZEN, &[0]);
             native(CLEAR_WEATHER_TYPE_PERSIST, &[]);
             native(CLEAR_OVERRIDE_WEATHER, &[]);
-            return format!("{}: {name}", tr("Weather"));
+        } else if !put_weather(ty) {
+            crate::log!("weather: {ty} did not take");
+            return tr("weather: {name} did not take ({now})").replacen("{name}", tr(name), 1).replacen("{now}", ty, 1);
         }
-        let before = weather_now();
-        let now = force_weather(ty);
-        WEATHER_SEEN.store(now, Ordering::Relaxed);
-        crate::log!("weather: {ty} set, the game reads {now:#x} (was {before:#x})");
-        if now == crate::garage::joaat(ty) || (now != before && now != 0) { format!("{}: {name}", tr("Weather")) } else { tr("weather: {name} did not take ({now})").replacen("{name}", name, 1).replacen("{now}", &format!("{now:#x}"), 1) }
+        format!("{}: {}", tr("Weather"), tr(name))
     })
     .unwrap_or_else(|| tr("the game is not ready").into())
 }
 
-fn hold_weather() {
-    let i = WEATHER.load(Ordering::Relaxed) as usize % WEATHERS.len();
-    if i == 0 {
-        return;
-    }
-    let t = now_ms();
-    if t < NEXT_WEATHER_CHECK.load(Ordering::Relaxed) {
-        return;
-    }
-    NEXT_WEATHER_CHECK.store(t + 1000, Ordering::Relaxed);
-    let seen = WEATHER_SEEN.load(Ordering::Relaxed);
-    if seen == 0 || weather_now() != seen {
-        let now = force_weather(WEATHERS[i].1);
-        if seen == 0 {
-            crate::log!("weather: {} put in, the game reads {now:#x}", WEATHERS[i].1);
-        }
-        WEATHER_SEEN.store(now, Ordering::Relaxed);
+pub fn resume() {
+    once(AGAIN);
+    crate::looks::resume();
+    let i = WEATHER.load(Ordering::Relaxed) as usize;
+    if i != 0 {
+        crate::log!("{}", set_weather(i));
     }
 }
 
@@ -628,7 +572,6 @@ pub fn weather_key() -> &'static str {
 pub fn weather_from_key(key: &str) {
     let i = WEATHERS.iter().position(|w| !key.is_empty() && w.1 == key).unwrap_or(0);
     WEATHER.store(i as u32, Ordering::Relaxed);
-    WEATHER_SEEN.store(0, Ordering::Relaxed);
 }
 
 pub fn gauge() -> Option<String> {
@@ -799,24 +742,17 @@ fn apply(i: usize, c: &Ctx, first: bool, slow: bool) {
         ONE_HIT if sticky => damage(c.ped, 100.0),
         INVISIBLE_CAR if sticky => hide_car(c.veh),
         SEATBELT if sticky => belt(c.ped, true),
-        NIGHT_VISION if sticky => {
-            let now = native(crate::gd::GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(-1, |r| r[0] as u32 as i32);
-            if now < 0 {
-                native(crate::gd::SET_TIMECYCLE_MODIFIER, &[EQUIPMENT_NIGHT_VISION]);
-                let ours = native(crate::gd::GET_TIMECYCLE_MODIFIER_INDEX, &[]).map_or(u64::MAX, |r| u64::from(r[0] as u32));
-                NV_INDEX.store(ours, Ordering::Relaxed);
-            }
-        }
+        NIGHT_VISION if first => crate::looks::night(true),
         KEEP_CLEAR => PED_DENSITY.iter().chain(&TRAFFIC_DENSITY).for_each(|&id| {
             native(id, &[f(0.0)]);
         }),
         KEEP_WEAPON if first => keep_weapon(c.ped, true || c.veh.is_some()),
-        BLACKOUT if sticky => {
+        BLACKOUT if first => {
             native(crate::gd::DISABLE_LODLIGHTS, &[1]);
             native(crate::gd::DISABLE_VEHICLE_DISTANTLIGHTS, &[1]);
         }
         MORE_DAMAGE if sticky && !is_on(ONE_HIT) => damage(c.ped, crate::weapons::DAMAGE_MULT.get().clamp(0.1, 100.0)),
-        SEE_THROUGH if sticky && !dev_off(DEV_ALPHA) => ent(SET_ENTITY_ALPHA, c.ped, &[SEE_THROUGH_ALPHA, 0]),
+        SEE_THROUGH if sticky => see_through(Some(c.ped)),
         FREECAM => free_cam(c, first),
         STRENGTH if !dev_off(DEV_STRENGTH) => strength(c),
         JETPACK if !dev_off(DEV_JET) => jetpack(c, sticky),
@@ -1166,7 +1102,7 @@ fn restore(i: usize, c: &Ctx) {
         MORE_DAMAGE if !is_on(ONE_HIT) => damage(c.ped, 1.0),
         INVISIBLE_CAR => show_hidden_car(),
         SEATBELT => belt(c.ped, false),
-        NIGHT_VISION => nv_off(),
+        NIGHT_VISION => crate::looks::night(false),
         BLACKOUT => lights_on(),
         KEEP_WEAPON => keep_weapon(c.ped, false),
         FIRST_PERSON => {
@@ -1176,7 +1112,7 @@ fn restore(i: usize, c: &Ctx) {
         }
         SPEEDO => SPEED.store(f32::NAN.to_bits(), Ordering::Relaxed),
         POS_FPS => *INFO.lock().unwrap() = None,
-        SEE_THROUGH => ent(RESET_ENTITY_ALPHA, c.ped, &[]),
+        SEE_THROUGH => see_through(None),
         FREECAM => cam_off(),
         JETPACK => jet_off(c.ped),
         STAGGER => {
@@ -1189,10 +1125,7 @@ fn restore(i: usize, c: &Ctx) {
 
 pub fn tick() {
     crate::flycar::frame();
-    crate::weapons::carry_frame();
     crate::swap::fly_frame();
-    hold_weather();
-    looks();
     let (on, done) = (ON.load(Ordering::Relaxed), DONE.load(Ordering::Relaxed));
     if on == 0 && done == 0 && ONCE.load(Ordering::Relaxed) == 0 {
         return;
@@ -1204,6 +1137,9 @@ pub fn tick() {
     let proofs = [(PROOFS, EXPLOSION_PROOF), (BULLET, BULLET_PROOF), (FIRE, FIRE_PROOF)].iter().filter(|(i, _)| on >> i & 1 == 1).fold(0, |a, (_, b)| a | b);
     let c = Ctx { ped, player, veh, proofs };
     let once = ONCE.swap(0, Ordering::Relaxed);
+    if once & CLOCK != 0 {
+        native(PAUSE_CLOCK, &[u64::from(on >> FREEZE & 1 == 1), 0]);
+    }
     if let Some(v) = c.veh {
         if once & FLIP != 0 {
             if let Some(r) = native(GET_ENTITY_ROTATION, &[v[0], v[1], 2]) {
@@ -1236,7 +1172,7 @@ pub fn tick() {
     for i in 0..NAMES.len() {
         let (want, have) = (on >> i & 1 == 1, done >> i & 1 == 1);
         if want {
-            apply(i, &c, !have, slow);
+            apply(i, &c, !have || once & AGAIN != 0 && HELD_BY_ONE_CALL >> i & 1 == 1, slow);
         } else if have {
             restore(i, &c);
         }
@@ -1456,16 +1392,11 @@ pub fn shutdown() {
         crate::scriptthread::call(show_hidden_car);
     }
     if is_on(SEE_THROUGH) {
-        crate::scriptthread::call(|| native(PLAYER_PED_ID, &[]).map(|p| native(RESET_ENTITY_ALPHA, &[p[0], p[1]])));
+        crate::scriptthread::call(|| see_through(None));
     }
     let (drown, vision, dmg, belted) = (is_on(NEVER_DROWN), is_on(THERMAL), is_on(ONE_HIT) || is_on(MORE_DAMAGE), is_on(SEATBELT));
-    if is_on(NIGHT_VISION) {
-        crate::scriptthread::call(nv_off);
-    }
+    crate::looks::off();
     set_speed_vignette(None);
-    if LOOK_ON.load(Ordering::Relaxed) != 0 {
-        crate::scriptthread::call(looks_off);
-    }
     if is_on(BLACKOUT) {
         crate::scriptthread::call(lights_on);
     }
@@ -1565,6 +1496,19 @@ const GET_GAMEPLAY_CAM_FOV: u64 = crate::gd::GET_GAMEPLAY_CAM_FOV;
 const SET_CAM_FOV: u64 = crate::gd::SET_CAM_FOV;
 static CAM_AT: std::sync::Mutex<([f32; 3], Option<[u64; 2]>)> = std::sync::Mutex::new(([0.0; 3], None));
 
+static SHIELDED: std::sync::Mutex<Option<[u64; 2]>> = std::sync::Mutex::new(None);
+
+fn shield(ped: Option<[u64; 2]>) {
+    let was = SHIELDED.lock().unwrap().take();
+    if let Some(p) = was.filter(|p| native(crate::gd::DOES_ENTITY_EXIST, p).is_some_and(|r| r[0] & 0xff != 0)) {
+        ent(crate::gd::SET_ENTITY_CAN_BE_DAMAGED, p, &[1]);
+    }
+    if let Some(p) = ped.filter(|p| native(crate::gd::_GET_ENTITY_CAN_BE_DAMAGED, p).is_some_and(|r| r[0] & 0xff != 0)) {
+        ent(crate::gd::SET_ENTITY_CAN_BE_DAMAGED, p, &[0]);
+        *SHIELDED.lock().unwrap() = Some(p);
+    }
+}
+
 pub fn cam_position() -> Option<[f32; 3]> {
     (CAM.load(Ordering::Relaxed) != 0).then(|| CAM_AT.lock().unwrap().0)
 }
@@ -1588,6 +1532,7 @@ fn free_cam(c: &Ctx, first: bool) {
         crate::unstick::remember_cam(cam);
         let e = c.veh.unwrap_or(c.ped);
         ent(FREEZE_ENTITY_POSITION, e, &[1]);
+        shield(Some(c.ped));
         if let Some(player) = native(crate::gd::GET_CURRENT_PLAYER_ID, &[]).map(|r| r[0] & 0xffff_ffff).filter(|&p| p != 0) {
             for slot in CAM_HOLD_SLOTS {
                 native(crate::gd::ADD_STATE_REQUEST, &[player, slot, crate::unstick::OWNER]);
@@ -1638,6 +1583,7 @@ fn cam_off() {
     if let Some(e) = CAM_AT.lock().unwrap().1.take() {
         ent(FREEZE_ENTITY_POSITION, e, &[0]);
     }
+    shield(None);
     crate::unstick::here();
 }
 

@@ -168,6 +168,7 @@ uses that `winmm.dll`.
 
 ## New in this update
 
+- **2026-12-30, a fixes update**: bodyguards, weather and rain, screen looks, night vision, riot and armed people, dances, carry and throw, play as, Keep area clear and more do what their rows say. Rows that did nothing are gone (sleet and snow, five screen looks).
 - **Your wishes**: tyre size and width, **Hop**, **Windows stay up**, **Club radio everywhere**, **No restricted areas**, **Sit where I look**, **Carry a person**, **Unlock doors**, **Find an armoured truck**, **Silent aim**, loadouts that keep unique variants.
 - **Larp More Better 0.9 and the newest Darner** work, Body shape and the Character creator included. `Install.cmd` finds both.
 - **Fill consumables**: Zombix, Adrenaline and the rest in one press; **Bigger pockets**: up to 99 of each thing.

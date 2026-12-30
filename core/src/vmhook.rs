@@ -83,6 +83,8 @@ pub fn patch_with(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> Vec<u8>
             Some(t) if t.to.is_some_and(|d| d < lo || d >= hi) => Some(t),
             _ => {
                 { log!("vmhook: unexpected bytes at a hook site; not hooking"); crate::dlog!("vmhook: that site: {site:#x}"); }
+                #[cfg(not(test))]
+                crate::conflicts::report(crate::conflicts::Kind::SiteKept, "");
                 return fail("other code at the site, not a jump out");
             }
         }
@@ -107,6 +109,8 @@ pub fn patch_with(site: u64, expect: u64, code: impl FnOnce(u64, u64) -> Vec<u8>
             _ if o.len <= 8 => { log!("vmhook: another mod at a hook site; ours takes it until removed"); crate::dlog!("vmhook: {site:#x} -> {to:#x}"); }
             _ => {
                 { log!("vmhook: another mod at a hook site, longer than ours; not hooking"); crate::dlog!("vmhook: that site: {site:#x}"); }
+                #[cfg(not(test))]
+                crate::conflicts::report(crate::conflicts::Kind::SiteKept, &owner_of(to).unwrap_or_default());
                 return fail("other code at the site, too long to replace");
             }
         }

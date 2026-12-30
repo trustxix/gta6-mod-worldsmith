@@ -33,11 +33,13 @@ mod fov;
 mod speed;
 mod clubradio;
 mod sky;
+mod looks;
 pub mod hide;
 pub mod unstick;
 pub mod update;
 pub use menu::open_link;
 mod emote;
+mod evtimer;
 pub mod events;
 pub mod conflicts;
 mod keywatch;
@@ -161,15 +163,27 @@ pub(crate) fn game_focused() -> bool {
     pid == unsafe { GetCurrentProcessId() }
 }
 
+static NAPS: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
+
 pub fn nap(d: Duration) -> bool {
-    let end = std::time::Instant::now() + d;
-    while std::time::Instant::now() < end {
-        if STOP.load(Ordering::Relaxed) {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    nap_on(&NAPS, &STOP, d, || {})
+}
+
+fn nap_on((lock, bell): &(Mutex<()>, std::sync::Condvar), stop: &AtomicBool, d: Duration, looked: impl Fn()) -> bool {
+    if !d.is_zero() {
+        let asleep = |_: &mut ()| {
+            looked();
+            !stop.load(Ordering::SeqCst)
+        };
+        drop(bell.wait_timeout_while(hold(lock), d, asleep));
     }
-    !STOP.load(Ordering::Relaxed)
+    !stop.load(Ordering::SeqCst)
+}
+
+pub fn stop_now() {
+    let _l = hold(&NAPS.0);
+    STOP.store(true, Ordering::SeqCst);
+    NAPS.1.notify_all();
 }
 
 pub unsafe extern "C" fn ws_start(dir: *const u16) -> i32 {
@@ -184,7 +198,7 @@ pub unsafe extern "C" fn ws_start(dir: *const u16) -> i32 {
 }
 
 pub extern "C" fn ws_stop() {
-    STOP.store(true, Ordering::Relaxed);
+    stop_now();
     settings::wake();
     events::wake();
     values::stop();
@@ -195,6 +209,9 @@ pub extern "C" fn ws_stop() {
     }
     log!("stop: worker ended in {} ms", t.elapsed().as_millis());
     wallet::restore();
+    if let Some(g) = locate::find_game() {
+        world::people_remove(&g);
+    }
     toggles::shutdown();
     toggles::vignette_off();
     fov::remove();
@@ -309,6 +326,7 @@ fn world<'s>(g: locate::Game, s: &'s std::thread::Scope<'s, '_>, early: Option<s
         }
         events::mark_dispatcher();
         guard("wallet resume", || wallet::resume(&g));
+        guard("weather and looks resume", toggles::resume);
         while nap(events::TICK) {
             guard("events", || events::dispatch(&g));
         }
@@ -340,7 +358,7 @@ fn tick_loop(g: &locate::Game) {
             part("esp/garage/wanted");
             toggles::run_tick(&g);
             world::traffic_tick(&g);
-            world::chaos_tick(&g);
+            world::keep_clear_tick(&g);
             part("toggles/world");
             player::tick(&g);
             settings::save();
@@ -381,4 +399,39 @@ static NOTICE: &str = "\n\n==== worldsmith by worldsmithh and the worldsmith con
 
 pub extern "C" fn ws_notice() -> *const u8 {
     NOTICE.as_ptr()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Condvar;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Instant;
+
+    #[test]
+    fn nap_sleeps_once_and_ends_at_a_stop() {
+        let (on, stop, looks) = ((Mutex::new(()), Condvar::new()), AtomicBool::new(false), AtomicUsize::new(0));
+        let look = || drop(looks.fetch_add(1, Ordering::SeqCst));
+        let t = Instant::now();
+        assert!(nap_on(&on, &stop, Duration::from_millis(60), look) && t.elapsed() >= Duration::from_millis(59));
+        looks.store(0, Ordering::SeqCst);
+        std::thread::scope(|s| {
+            let sleeper = s.spawn(|| (nap_on(&on, &stop, Duration::from_secs(60), look), Instant::now()));
+            std::thread::sleep(Duration::from_millis(20));
+            assert!((0..20).any(|_| {
+                let was = looks.load(Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(60));
+                was > 0 && looks.load(Ordering::SeqCst) == was
+            }));
+            let at = {
+                let _l = on.0.lock().unwrap();
+                stop.store(true, Ordering::SeqCst);
+                on.1.notify_all();
+                Instant::now()
+            };
+            let (went_on, end) = sleeper.join().unwrap();
+            assert!(!went_on && end.saturating_duration_since(at) < Duration::from_millis(50));
+        });
+        assert!(!nap_on(&on, &stop, Duration::ZERO, look));
+    }
 }

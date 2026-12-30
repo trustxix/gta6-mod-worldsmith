@@ -437,22 +437,45 @@ pub fn refill(g: &Game) -> String {
     tr("Refilled {n} weapons").replacen("{n}", &n.to_string(), 1)
 }
 
+fn guid_of(b: u64, ped: u64, w: u32) -> Option<[u64; 2]> {
+    let item = crate::gamethread::call(move || unsafe { std::mem::transmute::<u64, unsafe extern "system" fn(u64, u32) -> u64>(b + WEAPON_ITEM_BY_HASH.0)(ped, w) })?;
+    read::<[u64; 2]>(item + crate::gd::ITEM_GUID).filter(|_| crate::mem::ptr_ok(item))
+}
+
+fn script_guid(q: [u64; 2]) -> [u32; 4] {
+    [(q[0] >> 32) as u32, q[0] as u32, (q[1] >> 32) as u32, q[1] as u32]
+}
+
+pub(crate) fn item_guids(g: &Game, who: Vec<(u64, u32)>) -> Vec<Option<[u32; 4]>> {
+    let (n, b) = (who.len(), g.base);
+    if !code_ok(b, &WEAPON_ITEM_BY_HASH) {
+        return vec![None; n];
+    }
+    crate::gamethread::call(move || {
+        let find = unsafe { std::mem::transmute::<u64, unsafe extern "system" fn(u64, u32) -> u64>(b + WEAPON_ITEM_BY_HASH.0) };
+        who.into_iter()
+            .map(|(ped, w)| {
+                let item = if ped != 0 && w != 0 { unsafe { find(ped, w) } } else { 0 };
+                read::<[u64; 2]>(item + crate::gd::ITEM_GUID).filter(|_| crate::mem::ptr_ok(item)).map(script_guid)
+            })
+            .collect()
+    })
+    .unwrap_or_else(|| vec![None; n])
+}
+
 pub fn remove_all(g: &Game) -> String {
     let (b, Ok(ped)) = (g.base, crate::game::player_ped(g)) else { return tr("Nothing found").into() };
     if !code_ok(b, &WEAPON_ITEM_BY_HASH) {
         return tr("Nothing found").into();
     }
-    let guid = move |w: u32| {
-        let item = crate::gamethread::call(move || unsafe { std::mem::transmute::<u64, unsafe extern "system" fn(u64, u32) -> u64>(b + WEAPON_ITEM_BY_HASH.0)(ped, w) })?;
-        read::<[u64; 2]>(item + crate::gd::ITEM_GUID).filter(|_| crate::mem::ptr_ok(item))
-    };
+    let guid = move |w: u32| guid_of(b, ped, w);
     let tools: Vec<u32> = list(g).iter().filter(|w| KINDS[w.kind].1 == "Tools").map(|w| w.hash).collect();
     let (kept, sent): (Vec<u32>, Vec<u32>) = carried(g).into_iter().partition(|w| tools.contains(w));
     log!("weapons: tools kept {kept:08x?}");
     let items: Vec<(u32, [u64; 2])> = sent.into_iter().filter_map(|w| Some((w, guid(w)?))).collect();
     let hooked = crate::events::hook(g, crate::events::Event::InventoryChanged);
     let mut since = crate::events::count(crate::events::Event::InventoryChanged);
-    let sent: Vec<(u32, [u32; 4])> = items.iter().map(|(w, q)| (*w, [(q[0] >> 32) as u32, q[0] as u32, (q[1] >> 32) as u32, q[1] as u32])).collect();
+    let sent: Vec<(u32, [u32; 4])> = items.iter().map(|(w, q)| (*w, script_guid(*q))).collect();
     let reason = u64::from(crate::garage::joaat("default"));
     crate::scriptthread::call(move || {
         let p = me()?;
@@ -534,6 +557,8 @@ pub static SILENT: AtomicBool = AtomicBool::new(false);
 static SILENT_NEXT: AtomicU64 = AtomicU64::new(0);
 pub static FUN: AtomicUsize = AtomicUsize::new(0);
 pub const FUN_KINDS: [(&str, u64); 8] = [("Off", 0), ("Fire", 2), ("Explosion", 0), ("Water", 10), ("Firework", 21), ("Airstrike", AIRSTRIKE), ("Delete people", DELETE), ("Vehicle cannon", CANNON)];
+#[cfg(test)]
+const FUN_WATER: usize = 3;
 const AIRSTRIKE: u64 = u64::MAX;
 const DELETE: u64 = u64::MAX - 1;
 const CANNON: u64 = u64::MAX - 2;
@@ -629,7 +654,7 @@ pub fn toggle_nuke() -> String {
 pub fn step_fun(up: bool) -> String {
     let n = FUN_KINDS.len();
     let k = (FUN.load(Ordering::Relaxed) + if up { 1 } else { n - 1 }) % n;
-    FUN.store(k, Ordering::Relaxed);
+    fun_set(k);
     format!("{}: {}", tr("Fun guns"), tr(FUN_KINDS[k].0))
 }
 
@@ -646,6 +671,10 @@ fn probe(p: [u64; 2], from: [f32; 3], to: [f32; 3]) -> Option<([f32; 3], [u64; 2
     let (mut hit, mut end, mut normal, mut ent) = (0u64, V4([0.0; 4]), V4([0.0; 4]), [0u64; 2]);
     let r = native(GET_SHAPE_TEST_RESULT, &[test, &raw mut hit as u64, &raw mut end as u64, &raw mut normal as u64, ent.as_mut_ptr() as u64, 0])?;
     (r[0] as u32 == 2 && hit & 0xff != 0).then(|| ([end.0[0], end.0[1], end.0[2]], ent))
+}
+
+pub(crate) fn probe_from(p: [u64; 2], from: [f32; 3], to: [f32; 3]) -> Option<([f32; 3], [u64; 2])> {
+    probe(p, from, to)
 }
 
 pub fn surface(from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
@@ -891,9 +920,14 @@ pub fn keep_armed(ped: [u64; 2]) {
     log!("weapons: weapons were disabled for the player; enabled again (Weapons anywhere)");
 }
 
+fn fun_set(k: usize) {
+    FUN.store(k, Ordering::Relaxed);
+}
+
 pub fn install(g: &Game) {
     *GAME.lock().unwrap() = Some(*g);
     BASE.store(g.base, Ordering::Relaxed);
+    fun_set(FUN.load(Ordering::Relaxed));
     crate::events::on(g, crate::events::Event::PlayerShot, on_shot);
     if NO_SPREAD.load(Ordering::Relaxed) && !patch_spread(g.base, true) {
         NO_SPREAD.store(false, Ordering::Relaxed);
@@ -935,12 +969,26 @@ pub fn from_settings(text: &str) {
     NO_SPREAD.store(get("weapons.no_spread") == Some("1"), Ordering::Relaxed);
     NO_WEAR.store(get("weapons.no_wear") == Some("1"), Ordering::Relaxed);
     SILENT.store(get("weapons.silent") == Some("1"), Ordering::Relaxed);
-    FUN.store(get("weapons.fun").and_then(|v| v.parse().ok()).filter(|&k| k < FUN_KINDS.len()).unwrap_or(0), Ordering::Relaxed);
+    fun_set(get("weapons.fun").and_then(|v| v.parse().ok()).filter(|&k| k < FUN_KINDS.len()).unwrap_or(0));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_clear_of_you() {
+        let p = hold_at([-0.3, -0.25, -1.0], [0.3, 0.25, 0.9]);
+        assert!((p[1] - 0.9).abs() < 1e-5 && (p[2] - 0.9).abs() < 1e-5);
+        assert!((hold_at([-1.0, -2.4, -0.5], [1.0, 2.2, 0.9])[1] - 3.0).abs() < 1e-5);
+        assert!((hold_at([0.0; 3], [0.0; 3])[1] - 0.7).abs() < 1e-5);
+    }
+
+    #[test]
+    fn thrown_from_the_side_it_flies_to() {
+        assert_eq!(start_at([1.0, 2.0], 3.0, [0.0, -0.5, 0.8]), Some([1.0, -1.0]));
+        assert_eq!(start_at([1.0, 2.0], 3.0, [0.0, 0.0, 1.0]), None);
+    }
 
     #[test]
     fn gun_and_melee_kinds() {
@@ -965,34 +1013,70 @@ mod tests {
         from_settings(&s);
         assert_eq!(*SAVED.lock().unwrap(), vec![(0x6390_0e61, 250, 0), (0x1fef_3cbd, 3, 0x161f_97be)]);
         assert_eq!(FUN.load(Ordering::Relaxed), 3);
+        assert_eq!(FUN_KINDS[FUN_WATER], ("Water", 10));
         assert_eq!(kind_of(0x451B_04BC), 6);
         assert_eq!(kind_of(1), KINDS.len() - 1);
     }
 }
 
-static CARRIED: Mutex<Option<([u64; 2], f32)>> = Mutex::new(None);
+#[derive(Clone, Copy)]
+struct Carried {
+    e: [u64; 2],
+    person: bool,
+    lent: bool,
+}
+static CARRIED: Mutex<Option<Carried>> = Mutex::new(None);
 const CARRY_REACH: f32 = 30.0;
 const THROW_SPEED: f32 = 30.0;
+const THROW_PERSON: f32 = 13.0;
+const LIMP_MS: u32 = 3000;
+
+fn hold_at(min: [f32; 3], max: [f32; 3]) -> [f32; 3] {
+    let reach = max[0].max(-min[0]).max(max[1]).max(-min[1]).clamp(0.1, 10.0);
+    [0.0, 0.6 + reach, -min[2].clamp(-10.0, 0.0) - 0.1]
+}
 
 pub fn carry(g: &Game) -> String {
     let Some((from, dir)) = crate::esp::view(g) else { return tr("the game refused it").into() };
-    if let Some((e, _)) = CARRIED.lock().unwrap().take() {
-        crate::scriptthread::call(move || {
-            native(crate::gd::FREEZE_ENTITY_POSITION, &[e[0], e[1], 0]);
-            native(crate::gd::SET_ENTITY_COLLISION, &[e[0], e[1], 1, 0, 0]);
-            let v = crate::scriptthread::v3([dir[0] * THROW_SPEED, dir[1] * THROW_SPEED, dir[2] * THROW_SPEED]);
-            native(crate::gd::SET_ENTITY_VELOCITY, &[e[0], e[1], v[0], v[1]]);
+    if let Some(c) = CARRIED.lock().unwrap().take() {
+        let e = c.e;
+        let thrown = crate::scriptthread::call(move || {
+            let there = let_go(c);
+            if there {
+                ahead_of_you(e, dir);
+            }
+            there
         });
-        return tr("Thrown").into();
+        if thrown == Some(true) {
+            if c.person {
+                crate::scriptthread::call(move || {
+                    #[repr(C, align(16))]
+                    struct Limp([u32; 32]);
+                    let mut r = Limp([0; 32]);
+                    r.0[..3].copy_from_slice(&[crate::garage::joaat("relax"), LIMP_MS, LIMP_MS]);
+                    native(crate::gd::_REQUEST_RAGDOLL_FOR_PED, &[e[0], e[1], r.0.as_mut_ptr() as u64]);
+                });
+            }
+            crate::scriptthread::call(move || {
+                let v = if c.person { THROW_PERSON } else { THROW_SPEED };
+                let v = crate::scriptthread::v3([dir[0] * v, dir[1] * v, dir[2] * v]);
+                native(crate::gd::SET_ENTITY_VELOCITY, &[e[0], e[1], v[0], v[1]]);
+                give_back(c);
+            });
+        }
+        if thrown != Some(false) {
+            return tr("Thrown").into();
+        }
     }
     let to = [from[0] + dir[0] * CARRY_REACH, from[1] + dir[1] * CARRY_REACH, from[2] + dir[2] * CARRY_REACH];
     let got = crate::scriptthread::call(move || {
         let p = me()?;
-        let (at, e) = probe(p, from, to)?;
+        let (_, e) = probe(p, from, to)?;
         if e[1] == 0 || e[1] == p[1] {
             return None;
         }
-        if native(IS_ENTITY_A_VEHICLE, &e).is_some_and(|r| r[0] & 0xff != 0) {
+        let yes = |id: u64| native(id, &e).is_some_and(|r| r[0] & 0xff != 0);
+        if yes(IS_ENTITY_A_VEHICLE) {
             let mine = native(GET_VEHICLE_PED_IS_USING, &[p[0], p[1], 0]).is_some_and(|r| r[1] == e[1]);
             let passengers = native(GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS, &e).map_or(0, |r| (r[0] as u32 as i32).clamp(0, 16) as u64);
             let busy = std::iter::once(u64::from(u32::MAX)).chain(0..passengers).any(|s| native(VEHICLE_SEAT_OCCUPANT, &[e[0], e[1], s]).is_some_and(|r| r[0] != 0));
@@ -1000,10 +1084,18 @@ pub fn carry(g: &Game) -> String {
                 return None;
             }
         }
-        native(crate::gd::FREEZE_ENTITY_POSITION, &[e[0], e[1], 1]);
+        let person = yes(crate::gd::IS_ENTITY_A_PED);
+        let lent = person && !yes(crate::gd::IS_ENTITY_A_MISSION_ENTITY);
+        if lent {
+            native(crate::gd::SET_ENTITY_AS_MISSION_ENTITY, &[e[0], e[1], 1, 0]);
+        }
+        let (mut min, mut max) = (V4([0.0; 4]), V4([0.0; 4]));
+        let model = native(crate::gd::GET_ENTITY_MODEL, &e)?[0];
+        native(crate::gd::GET_MODEL_DIMENSIONS, &[model, &raw mut min as u64, &raw mut max as u64]);
+        let at = crate::scriptthread::v3(hold_at([min.0[0], min.0[1], min.0[2]], [max.0[0], max.0[1], max.0[2]]));
         native(crate::gd::SET_ENTITY_COLLISION, &[e[0], e[1], 0, 0, 0]);
-        let d = ((at[0] - from[0]).powi(2) + (at[1] - from[1]).powi(2) + (at[2] - from[2]).powi(2)).sqrt();
-        Some((e, d.clamp(4.0, 12.0)))
+        native(crate::gd::ATTACH_ENTITY_TO_ENTITY, &[e[0], e[1], p[0], p[1], 0, at[0], at[1], 0, 0, 0, 0, 0, u64::from(person), 2]);
+        Some(Carried { e, person, lent })
     })
     .flatten();
     match got {
@@ -1015,26 +1107,55 @@ pub fn carry(g: &Game) -> String {
     }
 }
 
-pub fn carry_label() -> String {
-    if CARRIED.lock().unwrap().is_some() { tr("Carry / throw: throw").into() } else { tr("Carry / throw: pick up").into() }
+fn ahead_of_you(e: [u64; 2], dir: [f32; 3]) {
+    let at = |h: [u64; 2]| native(crate::gd::GET_ENTITY_COORDS, &[h[0], h[1], 0]).map(|r| crate::scriptthread::to_v3(&r));
+    let Some((p, q)) = me().and_then(|p| at(p).zip(at(e))) else { return };
+    if let Some([x, y]) = start_at([p[0], p[1]], (q[0] - p[0]).hypot(q[1] - p[1]), dir) {
+        let v = crate::scriptthread::v3([x, y, q[2]]);
+        native(crate::gd::SET_ENTITY_COORDS_NO_OFFSET, &[e[0], e[1], v[0], v[1], 0, 1, 1, f(-1.0)]);
+    }
 }
 
-pub fn carry_frame() {
-    let Some((e, d)) = *CARRIED.lock().unwrap() else { return };
-    let Some(g) = *GAME.lock().unwrap() else { return };
-    let Some((from, dir)) = crate::esp::view(&g) else { return };
+fn start_at(you: [f32; 2], reach: f32, dir: [f32; 3]) -> Option<[f32; 2]> {
+    let k = dir[0].hypot(dir[1]);
+    (k > 0.1).then(|| [you[0] + dir[0] / k * reach, you[1] + dir[1] / k * reach])
+}
+
+fn let_go(c: Carried) -> bool {
+    let e = c.e;
     if !native(crate::gd::DOES_ENTITY_EXIST, &e).is_some_and(|r| r[0] & 0xff != 0) {
-        CARRIED.lock().unwrap().take();
-        return;
+        return false;
     }
-    let at = crate::scriptthread::v3([from[0] + dir[0] * d, from[1] + dir[1] * d, from[2] + dir[2] * d]);
-    native(crate::gd::SET_ENTITY_COORDS_NO_OFFSET, &[e[0], e[1], at[0], at[1], 0, 1, 1, f(-1.0)]);
+    native(crate::gd::DETACH_ENTITY, &[e[0], e[1], 1, 1]);
+    native(crate::gd::SET_ENTITY_COLLISION, &[e[0], e[1], 1, 0, 0]);
+    true
+}
+
+fn give_back(c: Carried) {
+    if c.lent {
+        let mut p = c.e;
+        native(crate::gd::SET_PED_AS_NO_LONGER_NEEDED, &[p.as_mut_ptr() as u64]);
+    }
+}
+
+pub fn carrying() -> bool {
+    CARRIED.lock().unwrap().is_some()
+}
+
+pub fn put_down() -> String {
+    crate::scriptthread::call(carry_drop);
+    carry_label()
+}
+
+pub fn carry_label() -> String {
+    if carrying() { tr("Carry / throw: throw").into() } else { tr("Carry / throw: pick up").into() }
 }
 
 pub fn carry_drop() {
-    if let Some((e, _)) = CARRIED.lock().unwrap().take() {
-        native(crate::gd::FREEZE_ENTITY_POSITION, &[e[0], e[1], 0]);
-        native(crate::gd::SET_ENTITY_COLLISION, &[e[0], e[1], 1, 0, 0]);
+    let Some(c) = CARRIED.lock().unwrap().take() else { return };
+    if let_go(c) {
+        native(crate::gd::PLACE_ENTITY_ON_GROUND_PROPERLY, &[c.e[0], c.e[1], 0]);
+        give_back(c);
     }
 }
 
