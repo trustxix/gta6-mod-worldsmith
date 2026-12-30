@@ -1851,6 +1851,7 @@ rtl = true
 "{body} body" = "هيكل {body}"
 "{failed} of {n} bank stacks refused" = "رُفضت {failed} من أصل {n} من دفعات الإيداع"
 "{file} tried to take worldsmith's keys. worldsmith kept them." = "حاول {file} الاستيلاء على أزرار Worldsmith. احتفظ بها Worldsmith."
+"{file} changed game code worldsmith uses. What needs that code stays off." = "غيّر {file} شيفرة في اللعبة يستخدمها Worldsmith. ما يحتاج إلى تلك الشيفرة يبقى معطّلاً."
 "{file} wrote over game code worldsmith uses. worldsmith put its own back." = "كتب {file} فوق شيفرة في اللعبة يستخدمها Worldsmith. أعاد Worldsmith شيفرته."
 "{key} is taken: press another key" = "الزر {key} مستخدم. اختر زرًا آخر"
 "{key} moves the menu: press another key" = "الزر {key} مخصص للتنقل في القائمة. اختر زرًا آخر."

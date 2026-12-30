@@ -1854,6 +1854,7 @@ rtl = true
 "{body} body" = "بدنه‌ی {body}"
 "{failed} of {n} bank stacks refused" = "{failed} از {n} پشته‌ی بانک رد شد"
 "{file} tried to take worldsmith's keys. worldsmith kept them." = "{file} خواست کلیدهای worldsmith را بگیرد. worldsmith آن‌ها را نگه داشت."
+"{file} changed game code worldsmith uses. What needs that code stays off." = "{file} کد بازی را که worldsmith استفاده می‌کند تغییر داد. هر چیزی که به آن کد نیاز دارد خاموش می‌ماند."
 "{file} wrote over game code worldsmith uses. worldsmith put its own back." = "{file} روی کد بازی که worldsmith استفاده می‌کند نوشت. worldsmith کد خودش را برگرداند."
 "{key} is taken: press another key" = "{key} گرفته شده: کلید دیگری بزن"
 "{key} moves the menu: press another key" = "{key} منو را جابه‌جا می‌کند: کلید دیگری بزن"
